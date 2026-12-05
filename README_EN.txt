@@ -1,7 +1,7 @@
 [Language / 言語] Help (ヘルプ) > Language / 言語 switches between English and 日本語. 日本語の説明: README.txt
 
 MusashiGB v0.8.4 - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
-Author
+Author: KuroiLoliko (MusashiGBProject) - otayori@kuroiloliko.com
 =======================================================================================
 
 FOLDERS

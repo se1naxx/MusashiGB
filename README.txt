@@ -114,6 +114,7 @@ MusashiGB v0.8.4 — プラグイン方式のゲームボーイ / ゲームボ�
 ■ 不具合があったら
   logs フォルダの musashigb.log（落ちた場合は musashigb.prev.log も）と、
   ROM名・操作手順を添えて報告してください。
+  連絡先: otayori@kuroiloliko.com
 
 ■ 精度の目安
   ・自前マニフェスト（Mooneye・Mealybug・Blargg・dmg-acid2 など全163本）: 143本合格
