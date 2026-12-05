@@ -1,0 +1,1 @@
+Put your own dumped ROMs (.gb / .gbc / .zip) in this folder.

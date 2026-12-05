@@ -1,0 +1,123 @@
+package main
+
+import (
+	"strconv"
+	"strings"
+)
+
+// Controller device identity strings (config.ini pad1=/pad2=).
+//
+// A player is assigned one device by a stable identity, not by a
+// transient number:
+//
+//	xinput:<escaped device path>  — XInput device, resolved by its
+//	                                SetupDi device-interface path
+//	xinput#<n>                    — XInput device by user index
+//	                                (fallback when no path is known)
+//	ds4:<escaped HID path>        — DualShock 4, resolved by its HID path
+//
+// "" means no controller (keyboard only).
+//
+// The path is stored escaped because a device-interface path contains
+// '#' (e.g. \\?\hid#vid_054c&pid_05c4#...) and config.ini treats '#'
+// as a comment start. '%' is escaped first so the encoding round-trips.
+
+// escapePadPath escapes a device path for storage in config.ini.
+func escapePadPath(s string) string {
+	r := strings.NewReplacer("%", "%25", "#", "%23")
+	return r.Replace(s)
+}
+
+// normalizePadPath canonicalises a device path for comparison. Windows
+// device paths are case-insensitive, but the two APIs that produce
+// them disagree on case: SetupDi (ps4Scan, enumerateDeviceInterfaces)
+// returns lowercase (\\?\hid#vid_054c&pid_05c4#...), while
+// GetRawInputDeviceInfo(RIDI_DEVICENAME) returns uppercase
+// (\\?\HID#VID_054C&PID_05C4#...). A DS4 adopted through the
+// DEVICENAME fallback (v0.7.1, when RIDI_DEVICEINFO fails with
+// GetLastError=87) therefore stores an uppercase path, while the
+// player's assignment (built from the SetupDi scan) holds the
+// lowercase one — and an exact == comparison in ps4SlotByPath never
+// matched, so the DS4's input never reached the game (v0.7.1 Windows
+// test: adopted + assigned, but linktest SENT stayed 00). Compare
+// normalised paths everywhere a stored path meets a looked-up one.
+func normalizePadPath(s string) string {
+	return strings.ToLower(s)
+}
+
+// unescapePadPath reverses escapePadPath. It decodes %XX sequences in a
+// single pass, so a literal "%23" in the original path (stored as
+// "%2523") comes back as "%23", not '#'.
+func unescapePadPath(s string) string {
+	if !strings.Contains(s, "%") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			switch s[i+1 : i+3] {
+			case "23":
+				b.WriteByte('#')
+				i += 2
+				continue
+			case "25":
+				b.WriteByte('%')
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// padIDForXInput builds the identity for an XInput device from its
+// device-interface path ("" when the path is unknown; use
+// padIDForXInputIndex then).
+func padIDForXInput(path string) string {
+	return "xinput:" + escapePadPath(path)
+}
+
+// padIDForXInputIndex builds the index-fallback identity for an XInput
+// device (used when the device path could not be determined).
+func padIDForXInputIndex(n int) string {
+	return "xinput#" + strconv.Itoa(n)
+}
+
+// padIDForDS4 builds the identity for a DualShock 4 from its HID path.
+func padIDForDS4(path string) string {
+	return "ds4:" + escapePadPath(path)
+}
+
+// parsePadID splits an identity into its kind and argument. kind is one
+// of "xinput" (arg = unescaped device path), "xinput-index" (arg = the
+// user index as a decimal string) or "ds4" (arg = unescaped HID path).
+// ok is false for "" and for unrecognised values.
+func parsePadID(id string) (kind, arg string, ok bool) {
+	if strings.HasPrefix(id, "xinput:") {
+		return "xinput", unescapePadPath(id[len("xinput:"):]), true
+	}
+	if strings.HasPrefix(id, "xinput#") {
+		n, err := strconv.Atoi(id[len("xinput#"):])
+		if err != nil || n < 0 || n > 15 {
+			return "", "", false
+		}
+		return "xinput-index", strconv.Itoa(n), true
+	}
+	if strings.HasPrefix(id, "ds4:") {
+		return "ds4", unescapePadPath(id[len("ds4:"):]), true
+	}
+	return "", "", false
+}
+
+// legacyPadValue reports whether a config.ini pad1=/pad2= value is the
+// old integer form (XInput index 0-3, -1 = none) and returns it. The old
+// form is only used once, to migrate to a name-based identity.
+func legacyPadValue(v string) (int, bool) {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < -1 || n > 3 {
+		return 0, false
+	}
+	return n, true
+}

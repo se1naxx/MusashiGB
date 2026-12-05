@@ -1,0 +1,105 @@
+# MusashiGB .gitignore — public-repo hygiene
+# Prepared 2026-12-05 for the 0.8.4 GitHub publication (preparation only;
+# no commit yet). Rules in order: broad ignores first, re-inclusions last
+# (in gitignore, the LAST matching pattern wins).
+
+# --- build outputs ---
+*.exe
+*.dll
+*.o
+*.a
+*.so
+*.dylib
+*.zip
+*.7z
+
+# --- emulator runtime data (never public) ---
+*.gb
+*.gbc
+*.sav
+*.log
+*.lock
+*.bin
+*.ppm
+*.bak
+*.tmp
+*~
+
+# --- generated / local dirs ---
+dist/
+logs/
+saves/
+states/
+src/tests/
+
+# --- bios folder: boot ROMs live here (user-provided, never public) ---
+# Boot ROMs may be named *.bin, *.rom, or extensionless, so exclude the
+# whole folder and re-include only the README.
+bios/*
+!bios/README_bios.txt
+
+# --- internal work notes (contain personal names; keep private) ---
+/TODO.md
+
+# --- editor / OS junk ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.orig
+*.rej
+
+# --- test-probe binaries in src/test (extensionless build outputs) ---
+# Only *.c sources are kept; everything else in src/test is generated.
+src/test/*
+!src/test/*.c
+
+# --- probes that hardcode local research-file paths (not public) ---
+# These reference research ROMs and boot ROMs in the local user-files
+# folder that are never distributed. Exclude them from the public repo.
+src/test/probe_bootrom.c
+src/test/probe_bootstate.c
+src/test/probe_nasty.c
+src/test/probe_nasty_rtc.c
+src/test/probe_tama5_year.c
+
+# --- tests/ : only the curated docs from the distribution zip are public ---
+# Everything else in tests/ stays private: 88 .gb/.gbc ROMs (incl. research
+# ROMs, LSDJ, tobu.gb), 11,198 .ppm screenshots, .sav fixtures, and 77
+# .md records that mention personal names. The public set below is exactly
+# the tests/ file set of tests/stage_083.sh (0.8.3 zip), already verified
+# clean of personal names — except the firmware patches, which are GPL-3.0
+# (CheapDumperJP/OSCR derivative) and stay out of the MIT repo per Riko's
+# decision (A) of 2026-12-05. Both save_dump_firmware.patch and
+# save_restore_firmware.patch are ignored by the tests/* rule above.
+tests/*
+!tests/accuracy_package.md
+!tests/accuracy_ch4_research.md
+!tests/accuracy_ch4_impl.md
+!tests/accuracy_ppu_phase_research.md
+!tests/accuracy_divc6_research.md
+!tests/save_restore_protocol.md
+!tests/save_restore_firmware_flash.md
+!tests/save_restore_patch_verify.md
+!tests/dump_verify_v0711.md
+!tests/sc83_revert.md
+!tests/sameboy_license.md
+!tests/cart_api_core.md
+!tests/cart_api_host.md
+!tests/cart_ext_test.md
+!tests/two_ext_check.md
+!tests/cart_ext_test.gb
+!tests/run_cart_ext_test.sh
+
+# --- self-made check ROMs in roms/ (the only .gb files that ship) ---
+# tobu.gb is NOT shipped (Riko's decision 2026-12-05: it would need a
+# license). It stays in tests/ for testing only and is ignored above.
+!roms/musashigb_check.gb
+!roms/linktest.gb
+
+# --- Windows-only test fixtures (DLLs the Go tests load from testdata) ---
+# The fake DLLs are built from the .c sources in the same directory.
+# dumper_cheapdumperjp.dll is Claude's plugin binary (test fixture only,
+# no source in this tree) — see tests/github_plan.md, open question.
+!src/host/testdata/dumper/*.dll

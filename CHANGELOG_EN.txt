@@ -1,0 +1,335 @@
+MusashiGB Change Log
+====================
+
+CHANGES IN v0.8.4 (built-in boot logo is now MusashiGB)
+  - The built-in boot logo sequence now shows the MusashiGB logo.
+    With your own boot ROM in the bios folder, the Nintendo logo
+    is shown as on real hardware. The VRAM and registers handed
+    to the game are unchanged
+  - The menu item "Nintendo logo boot sequence" is now "Boot logo
+    sequence"
+
+CHANGES IN v0.8.3 (dumper plugin interface, dumper API v1)
+  - Dumper plugins: put a dumper_*.dll in the plugins folder
+    and it appears in the "Dump ROM" menu. The built-in dumper
+    stays as it is
+  - The dumper plugin interface is v1, handling supported
+    systems (gb, gbc, ...), cart info and the clock. Old v3
+    DLLs are skipped with a one-line log reason
+  - "Plugin information" now shows four sections (game machine,
+    cart, dumper, not loaded). The cart the current game uses
+    is marked
+  - Putting a dumper_*.dll in plugins no longer logs a wrong
+    "not a MusashiGB plugin API v1" error when loading game
+    machines
+
+CHANGES IN v0.8.2 (cartridge extension polish)
+  - The extension how-to guide and template are now in sdk/
+    (sdk/cart_ext_guide.md and sdk/cart_template/), so you can
+    build your own cart_*.dll from the template
+  - Opening a cartridge with no extension now shows a one-line
+    on-screen message ("This cartridge (type $XX) needs an
+    extension") instead of a silent blank screen
+  - Opening and closing the calibration window now writes one
+    log line each
+  - Calibration now excludes the axis that carried gravity when
+    level from the tilt axis candidates, so the right axis is
+    chosen whether the DS4 is held upright or lying down
+  - The position of g.mbc (141920) is now guarded by a build-time
+    check (_Static_assert)
+  - Fixed three comments in gb.c that still said "0.7.2" to "0.8.1"
+  - Save dumping no longer writes the .sav from the background
+    thread; once the dump finishes, the main thread writes the
+    .sav (via a temporary file and rename), so the dump and the
+    autosave can no longer write the same .sav at the same time
+
+CHANGES IN v0.8.1 (cartridge extension interface, cart API v1)
+  - Cartridge extensions: put a cart_*.dll in the plugins folder
+    and cartridges of the type it handles will run. Only types the
+    core does not handle go to an extension; built-in types keep
+    running on the core. Extension state is included in save
+    states and never mixes between players in link play
+  - DS4 tilt input: the DS4 accelerometer is read in milli-g and
+    passed to the extension every frame. Calibrate it in three
+    steps (level, tilt right, top away) from "Calibrate tilt...";
+    the values are saved in config.ini under [tilt]. Without a
+    DS4, an Xbox controller's right stick works as a substitute
+  - A Bluetooth DS4 sends short reports without acceleration, so
+    its tilt is treated as "no tilt source" and the XInput
+    fallback can take over. The calibration window says "Connect
+    via USB" when a DS4 is connected but carries no acceleration
+    data
+  - The DS4 wireless adapter (PID 0x0BA0) is now accepted too
+  - A state saved with an extension is refused when no extension
+    is present, with a message to put the matching cart_*.dll in
+    the plugins folder
+  - Extensions are attached and detached on every ROM open: a DLL
+    is attached only for a ROM of a type it handles, so opening a
+    different type never leaves the previous extension attached
+  - Fixed before distribution: the calibration window crashed on
+    open, and the default left/right tilt direction
+
+CHANGES IN v0.7.17g (summary of the 0.7.17a-g builds)
+  - 0.7.17a: Tamagotchi (TAMA5) now boots, with its 32-byte
+    internal memory and save support
+  - 0.7.17b: Fixed debugger resume bugs (a removed BP/WP
+    stayed in the core; read watchpoints fired wrongly)
+  - 0.7.17c: Tamagotchi clock (TC8521) support. An old
+    32-byte save now starts with the game's own fresh
+    date defaults instead of all zeros
+  - 0.7.17d: HuC1 (Pokemon Card GB) support
+  - 0.7.17e: Fixed the CH4 counter (ch4Align) overflowing
+    after about 17 minutes of play
+  - 0.7.17f: Save lock (a save already in use by another
+    MusashiGB cannot be opened), single-instance guard,
+    and a confirmation dialog after a ROM dump
+  - 0.7.17g: Tamagotchi year tens digit now counts in
+    decimal. Added MBC30, HuC3, infrared $FF56 (R key),
+    and the RTC dump receiver
+
+CHANGES IN v0.7.17 (DS4 rumble send method switched to WriteFile)
+  - The v0.7.16 diagnostic logs proved that HidD_SetOutputReport
+    returned TRUE on every send while the DS4 never vibrated. The
+    cause is the send method: HidD_SetOutputReport sends the report
+    as a USB control transfer (SET_REPORT), but the DS4 expects
+    output report 0x05 on its interrupt OUT endpoint (0x03) and
+    ignores the control transfer. The control transfer is ACKed at
+    USB level, so the call returns TRUE while the DS4 stays still
+  - The send method is now WriteFile (interrupt OUT). The report
+    contents ([0]=0x05, [1]=0x01, [4]=small motor, [5]=large motor,
+    32 bytes) are unchanged. If WriteFile fails, the old
+    HidD_SetOutputReport path is tried as a fallback (for other
+    devices; it is known not to vibrate a DS4)
+  - The log now shows which method sent the report:
+    "sent (WriteFile)" or "sent (SetOutputReport)"
+  - Whether vibration now works can only be confirmed on real
+    hardware (Windows + DS4)
+  - A note on the version number: this was meant to be "0.7.1.7",
+    but the author mistyped it as "0.7.17" (recorded here for the
+    shame of it). It stays "0.7.17", and later intermediate builds
+    get letter suffixes (0.7.17a, 0.7.17b, ...)
+
+CHANGES IN v0.7.16 (DS4 rumble diagnostic logging)
+  - To find why the DS4 does not vibrate even when Pokemon Pinball or
+    rumble_test.gb shows MOTOR:ON, diagnostic logging was added for
+    rumble (the rumble fix itself will follow once the logs show the
+    cause)
+    - One log line per rumble level change: level, the 1P controller,
+      the Bluetooth check, the DS4 slot, and the send result
+    - A failed send now names the failing call (CreateFileW or
+      HidD_SetOutputReport) and its Windows error code (GetLastError)
+    - Skipped sends (a Bluetooth DS4, or a DS4 not yet recognised)
+      are now logged instead of skipped silently
+    - Logs only on level changes, never every frame
+    - No change to game behaviour (logging only)
+
+CHANGES IN v0.7.15 (MBC7 save dump double-check fix)
+  - The v0.7.14 fix was incomplete. The session accepted 256 bytes,
+    but the caller (dumpRunSave) still expected 512, so the dump
+    still failed on real hardware with a size mismatch. The caller
+    now accepts 256 or 512 bytes for MBC7 too (no firmware change)
+    - No behaviour change for other cartridge types
+
+CHANGES IN v0.7.14 (MBC7 save dump size check)
+  - MBC7 (Korokoro Kirby etc.) save dumping now succeeds even when
+    the device sends no PROGRESS packet
+    - An MBC7 EEPROM is 256 or 512 bytes, which the header cannot
+      distinguish; the host assumed 512. A 256-byte stream used to
+      fail with a size mismatch, but either 256 or 512 received bytes
+      are now accepted
+    - No behaviour change for other cartridge types
+
+CHANGES IN v0.7.13 ($83 revert + SameBoy license attribution)
+  - CGB fast serial (SC=$83) transfer time reverted from the wrong
+    512 M-cycles to the correct 32 M-cycles (confirmed by Pan Docs
+    "Serial Data Transfer": $83 is 262,144 Hz, 128 T-cycles/byte)
+    - In v0.7.10-v0.7.12, link transfers using $83 ran 16x slower than
+      real hardware. Link DT is improved or unchanged
+  - Added SameBoy license attribution
+    - Part of the APU (CH4 counter model etc.) is derived from SameBoy
+      (Expat License). See LICENSE-SameBoy.txt for details
+
+CHANGES IN v0.7.12 (accuracy package)
+  - Noise channel (CH4) trigger timing is now closer to real hardware
+    - Adopted SameBoy's counter model, reproducing the first countdown
+      and alignment (phase). SameSuite channel_4 improved from 4/13
+      to 11/13
+  - The PPU power-on phase is now per-hardware: DMG0 starts at LY=145,
+    DMG/MGB at LY=153, fixing one boot test (142 to 143 passing)
+  - The DIV counter +6 offset was not added: it is already absorbed by
+    the Phase 7 per-hardware DIV values (a real-boot-path-only
+    correction with no effect on the test score)
+
+CHANGES IN v0.7.11 (save restore)
+  - Save data (SRAM) can now be written back to a cartridge
+    - "Dump ROM > Restore save data..." or the "Restore save" button in
+      the dump window. The save to restore belongs to the game currently
+      loaded (load the ROM first)
+    - Before the restore, the cartridge's current save is dumped to
+      .sav.bak, and after the restore it is re-dumped and compared
+      byte for byte
+    - The Arduino firmware must be updated (re-flashed). Restoring with
+      old firmware shows a "please update the firmware" error
+    - Save restore is not supported for MBC6 cartridges (dumping still works)
+  - ROM dumping now checks that the received byte count matches the
+    ROM size (an error is raised on a mismatch)
+
+CHANGES IN v0.7.10 (link play improvements)
+  - CGB fast serial (SC=$83) transfer time fixed: about 128 T-cycles per
+    byte before, now about 2,048 T-cycles per byte as on real hardware
+    (the fast link used by Pokemon Gold/Silver/Crystal, 2nd generation)
+  - Link play now tolerates "passing each other": even if the partner
+    is not ready at the exact moment a transfer starts, its byte is
+    received if it joins mid-transfer (master-side tolerance widened
+    from about 0T to one transfer time: STD about 4,096T, FAST about
+    2,048T)
+
+CHANGES IN v0.7.9 (test build)
+  - MBC5 rumble bit fixed: on rumble cartridges (e.g. Pokemon Pinball)
+    the rumble bit no longer leaks into the RAM bank number (RAM bank
+    is bits 0-2 only; bit 3 is the rumble motor)
+  - Wired (USB) DualShock 4 vibration supported (test build)
+    - A rumble game vibrates the 1P DualShock 4
+    - Bluetooth DualShock 4 is not supported yet (USB only)
+  - Xbox controller (XInput) vibration supported (test build)
+    - A rumble game vibrates the 1P Xbox controller (via XInput's
+      XInputSetState)
+  - Vibration strength is now three levels, weak / medium / strong
+    (stepped vibration is an emulator extension; the original Game
+    Boy has no strength levels)
+    - The game only outputs a 1-bit on/off signal, so the strength
+      is decided by the on-rate (duty ratio) over the last 8 frames:
+      0 frames on -> off, 1-2 -> weak, 3-5 -> medium, 6-8 -> strong
+      (thresholds 1/3 and 2/3)
+    - Weak = small motor only, medium = small-motor assist + large
+      motor, strong = both motors (Xbox: weak small 40000 / large 0,
+      medium small 18000 / large 38000, strong small 60000 / large
+      55000. DS4 is the Xbox value divided by 257: weak 156/0,
+      medium 70/148, strong 233/214)
+    - The large motor is slow to spin up (about 30-50 ms), so
+      vibration is held for at least 4 frames (about 65 ms) to make
+      even a short 1-2 frame pulse felt. The hold is extended when
+      the next vibration arrives before it expires
+    - The strength is decided automatically; there is no setting
+      to choose it
+
+CHANGES IN v0.7.3.3
+  - Debugger "Jump" and "Watchpoint" buttons widened as well
+
+CHANGES IN v0.7.3.2
+  - Debugger button labels fixed
+    - Widened the "Watchpoint" and "Breakpoint" buttons so their
+      right edge is no longer clipped
+  - Paused-state display overlap fixed
+    - Pausing showed "❚❚ Paused" at the top-left and "Paused" at
+      the bottom at the same time. The bottom one is no longer
+      shown (the "Resumed" message still appears)
+
+CHANGES IN v0.7.3.1
+  - Save data (SRAM) can now be dumped from a cartridge
+    - "Dump ROM > Dump save data..." or the "Dump save" button in the
+      dump window. The dumped save belongs to the game currently
+      loaded (load the ROM first)
+    - The dumped save is written to saves\<ROM name>.sav and applied
+      to the game currently loaded. An existing .sav is moved aside
+      to .sav.bak first
+    - Read-only: there is no way to write a dumped save back to the
+      cartridge
+    - The Arduino firmware must be re-flashed. Dumping with the old
+      firmware fails with a "please update the firmware" error
+    - Note: for clock cartridges such as Pokemon Crystal, a dumped
+      save loads fine but the in-game clock restarts from the
+      beginning (the dumper cannot read the clock state)
+    - MBC6 dumps the 32 KB SRAM plus the 1 MB flash, so the save file
+      is 0x108000 bytes
+
+CHANGES IN v0.7.3
+  - Fixed DMG-only games showing a blank white screen with black sprite
+    blobs when "Hardware: GBC" was selected
+    - Root cause: selecting GBC hardware forced CGB mode for any
+      cartridge. A DMG-only game never writes the CGB palettes, so the
+      background palette stayed white and the sprite palette stayed
+      black. Real hardware runs a DMG cartridge in a Game Boy Color in
+      DMG compatibility mode
+    - GBC hardware now follows the cartridge flag: DMG-only cartridges
+      run in DMG compatibility mode (CGB cartridges still run in CGB
+      mode as before)
+
+CHANGES IN v0.7.2
+  - DualShock 4 (DS4) input not reaching the game fixed
+    - Root cause: Windows device paths are case-insensitive, but the
+      two APIs return them in different cases. SetupDi returns
+      lowercase (\\?\hid#vid_054c&pid_05c4#...), while
+      GetRawInputDeviceInfo (DEVICENAME) returns uppercase
+      (\\?\HID#VID_054C&PID_05C4#...). The DS4 was adopted via
+      DEVICENAME, so its slot stored the uppercase path, while the
+      player's assignment (from the SetupDi scan) held the lowercase
+      one — and an exact comparison never matched, so no input reached
+      the game. Path comparison is now case-insensitive
+    - Diagnostic logging added to the input path: when a slot lookup
+      fails, the looked-up path and every adopted slot's path are
+      logged once; a successful lookup logs the slot number once; the
+      first nonzero keys and the first report stored in a slot are
+      each logged once
+    - The GetRawInputDeviceInfo (RIDI_DEVICEINFO) call now follows
+      the reference pattern (Chromium etc.): query the required size
+      first, then call with an exactly-sized buffer. v0.7.1 failed
+      with ERROR_INVALID_PARAMETER (87); this call shape may have
+      been the cause. On failure the existing fallback (DEVICENAME /
+      ps4Scan) still adopts the DS4
+  - Version strings updated to 0.7.2
+
+CHANGES IN v0.7.1
+  - DualShock 4 (DS4) input fixed
+    - DS4 detected but unresponsive: the Windows error code at adoption
+      is now captured correctly, and when GetRawInputDeviceInfo fails
+      the DS4 is still identified and adopted via the device name
+      (DEVICENAME) and the SetupDi scan (ps4Scan)
+    - A device is only adopted after its report parses as a DS4 HID
+      report, so a non-DS4 HID device can no longer be mistaken for a DS4
+    - Hot-plug fixed: registered for WM_INPUT_DEVICE_CHANGE
+      (RIDEV_DEVNOTIFY) so replugging is noticed, and a failed adoption
+      is forgotten on arrival so it is retried. A replugged DS4 now works
+    - DS4 turbo (Square=Turbo B, Triangle=Turbo A) and R2 fast-forward
+      are unchanged
+  - Audio stutter fixed: controller list re-enumeration (SetupDi) no
+    longer runs every frame (every 2 s); it now runs only on device
+    arrival/removal and from the dialog. The enumeration was blocking
+    the main thread and starving the audio pump
+  - Controller list display improved: the SetupDi GUID for XInput
+    devices is corrected, so friendly names (e.g. CE2040) are shown.
+    The repeated identical log line is now logged only when it changes
+  - Version strings updated to 0.7.1
+
+CHANGES IN v0.7.0
+  - Unified controller selection: detected controllers are listed by name
+    and can be assigned to 1P or 2P with a click (Emulation > Controller
+    settings...). The old controller 1-4 number selection and the separate
+    PS4 toggle are gone; Xbox-style controllers and DualShock 4s are in one
+    list. 1P/2P only, no limit on the number of controllers. Assignments
+    are saved by device name, so they survive reconnecting. An old
+    config.ini (pad1=/pad2= numbers and ps4=) is migrated automatically
+    to name-based assignments on first start.
+  - PS4 diagnostic logging improved: when adopting a DS4 fails, the check
+    now correctly detects the 32-bit -1 failure return, and the Windows
+    error code (GetLastError) is logged, so the true reason a detected
+    DS4 is unusable shows in the log (e.g. "PS4: adopt failed for device
+    ...: GetRawInputDeviceInfo failed (GetLastError=...)").
+  - Version strings updated to 0.7.0
+
+CHANGES IN v0.6.2
+  - PS4 (DualShock 4) diagnostic logging added, to investigate why a
+    detected DS4 is not usable. When you use the DS4, the log should show
+    "PS4: WM_INPUT from HID device ..." if WM_INPUT arrives, and
+    "PS4: adopt failed for device ...: reason" if adoption fails.
+    If neither appears, WM_INPUT is not arriving at all. Each line is
+    logged at most once per device, so the log does not flood.
+  - Version strings updated to 0.6.2
+
+CHANGES IN v0.6.1
+  - Volume slider fixed: the slider thumb used to stick at 0% and clicking it
+    set the volume to 0% (a wrong trackbar constant: TBM_SETTICFREQ was 0x0408
+    instead of 0x0414. The wrong value was the range-max message, so the slider
+    range collapsed to 0..0)
+  - Version strings fixed: the startup log and plugin used to say 0.5.0
+

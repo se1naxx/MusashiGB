@@ -1,0 +1,122 @@
+[Language / 言語] Help (ヘルプ) > Language / 言語 switches between English and 日本語. 日本語の説明: README.txt
+
+MusashiGB v0.8.3 - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
+Author
+=======================================================================================
+
+FOLDERS
+  MusashiGB.exe        the program
+  plugins\gb.dll   Game Boy / Game Boy Color emulation core (plugin)
+  roms\            put your ROMs here (.gb / .gbc / .zip); two self-made check ROMs are included
+  saves\           battery saves (.sav, saved automatically)
+  states\          save states (slots 1-9)
+  bios\            (optional) your own boot ROM dumps (dmg_boot.bin 256 B / cgb_boot.bin 2304 B)
+  logs\            log files (musashigb.log and the previous run's musashigb.prev.log)
+  config.ini       settings (written on exit)
+  sdk\             header for writing plugins
+  src\             full source code and build script
+
+LANGUAGE
+  Help > Language / 言語 switches between Japanese and English.
+  On first start the language follows the Windows display language.
+
+GETTING STARTED
+  1. Put ROMs you dumped yourself into the roms folder.
+  2. Start MusashiGB.exe and press Ctrl+O (or drag & drop a ROM onto the window or the exe).
+  If Windows shows "Windows protected your PC", choose "More info" > "Run anyway"
+  (the exe is not code-signed). Some antivirus tools may also flag unsigned programs;
+  the complete source is included if you prefer to build it yourself.
+
+CONTROLS (defaults, change them in Emulation > Key bindings...)
+  D-pad: arrow keys   A: X   B: Z   START: Enter   SELECT: Backspace
+  Xbox-style controllers (XInput); right trigger = fast forward
+  PS4 controllers (DualShock 4):
+  cross = A, circle = B, square = turbo B, triangle = turbo A,
+  Share = SELECT, Options = START, R2 = fast forward; D-pad and left stick act as the D-pad
+  Detected controllers are listed by name in Emulation > Controller settings...;
+  click one to assign it to player 1 or player 2 (link play). There is no
+  limit on the number of controllers. Assignments are saved by device name,
+  so they survive reconnecting even if the number changes.
+
+  Ctrl+O        open ROM            Ctrl+R      reset
+  F5 / F7       save / load state   1-9         select state slot
+  Ctrl+1-6      window size         F9          cycle filters
+  F11/Alt+Enter full screen (Esc)   Tab (hold)  fast forward
+  P pause   M mute   F2 switch controlled console during link play
+
+FEATURES
+  - Game Boy and Game Boy Color (colour-compatible black cartridges can also be played
+    in monochrome: Emulation > Play colour-compatible cartridges in monochrome)
+  - Cartridges: ROM only, MBC1, MBC1M (multi-game collections), MBC2, MBC3 (with clock), MBC30 (Pokemon Crystal JP, 64 KB RAM), MBC5, TAMA5 (Tamagotchi, with clock), HuC1, HuC3 (with clock)
+  - Cartridge extensions: put a cart_*.dll in the plugins folder and cartridges of the type
+    it handles will run (for types the core does not handle, such as MBC7. MBC7 is not
+    built in; the separately distributed cart_mbc7.dll is required)
+    The clock on clock cartridges (MBC3 / MBC30 / TAMA5 / HuC3) runs on emulated time while you play
+    (sub-second behaviour as on hardware); the time the game was closed is added when it is loaded again
+  - Infrared (the GBC infrared port $FF56): emulated as a light sensor only (R key = remote control light).
+    In Chee Chai Alien, hold the R key and the light reaches the game
+  - Battery saves are written every 3 seconds and on exit (same .sav format as BGB / VBA-M)
+  - A save cannot be opened by two MusashiGB instances at once (save lock).
+    Only one MusashiGB can run per folder (starting a second one brings the first window forward)
+  - Boot logo sequence re-implemented from scratch (no Nintendo code included),
+    showing the MusashiGB logo; your own boot ROM in the bios folder is used instead if present
+  - Link cable play on one PC: Emulation > Start link play (2P). Two screens side by side;
+    the keyboard controls one console (F2 switches), and the first detected controller
+    drives player 1 by default (see Controller settings...).
+    With the same ROM on both sides, player 2 saves to <ROM>.2p.sav.
+  - Filters: none / smooth / scanlines / LCD grid / Scale2x, five monochrome palettes,
+    LCD ghosting (2-frame blend for flicker effects, or handheld LCD look)
+  - Pop reduction for clicks when channels switch (can be turned off for exact hardware sound)
+  - Save state format is v5 (same as GBEmu 1.0); GBEmu 1.0 states still load
+  - ROM Debug menu: a live debugger (disassembly, registers, memory view,
+    up to 16 breakpoints and 8 watchpoints, including I/O registers) and a live
+    audio log (NR52 and per-channel state plus an NR write log, read-only)
+    Note: the debugger is read-only by design. It cannot rewrite memory
+    values (no cheat functionality).
+  - ROM dumping: dump a Game Boy cartridge with a CheapDumperJP-based dumper
+    straight into the roms folder (ROM Dumping menu)
+  - Clock cartridges (MBC3 / MBC30): the save dump also imports the clock
+    (requires firmware that supports clock dumping)
+  - Hardware selection (Emulation > Hardware): Auto / DMG0 / DMG / MGB / SGB / SGB2 / CGB,
+    each with its own power-on state (also settable with hardware= in config.ini)
+  - Super Game Boy: SGB cartridges run in SGB mode (colour palettes, border,
+    core-side multiplayer; host-side multiplayer with a 2nd gamepad is not supported yet)
+
+CHANGE HISTORY
+  See CHANGELOG_EN.txt for the full change history.
+
+ACCURACY
+  Own manifest (Mooneye, Mealybug, Blargg, dmg-acid2 and more, 163 tests): 143 pass.
+  Mooneye test suite: 82/105 (with the hardware selected explicitly).
+  Passes Blargg's cpu_instrs, instr_timing, mem_timing, mem_timing-2, halt_bug,
+  dmg_sound (DMG), cgb_sound and interrupt_time (CGB), and matches dmg-acid2 pixel for pixel.
+  The PPU draws dot by dot (pixel FIFO) so mid-scanline palette/scroll/window changes appear
+  at the right position. mealybug-tearoom-tests (DMG): all 24 pass, pixel for pixel against the
+  DMG-blob reference photos (mid-scanline palette/scroll/window/LCDC/object changes land on the
+  same dot as on hardware).
+  Not supported: OAM corruption bug, tilt / camera cartridges,
+  infrared communication between Game Boys (GBC-to-GBC, HuC1/HuC3 cartridge IR
+  such as Pokémon Card GB's Card Pop! and Robopon's GB KISS),
+  the CGB-only boot animation (unless cgb_boot.bin is provided).
+
+REPORTING PROBLEMS
+  Please attach logs\musashigb.log (and musashigb.prev.log if MusashiGB crashed) together with the game
+  name and what you did.
+
+CHECK ROMS (self-made, included in roms)
+  musashigb_check.gb  SELECT = next page: input, sound (channels / left-centre-right),
+                  scrolling smoothness, battery save + real-time clock + frames per second
+  linktest.gb     load it on both sides in link play and press A on one side:
+                  200 transfers, RESULT: OK when the link works
+
+PLUGINS
+  All DLLs in the plugins folder are loaded at start-up; a ROM is matched to a plugin by
+  its file extension. See sdk\emu_plugin.h. Only put DLLs you trust in that folder.
+
+LICENSE
+  MusashiGB is licensed under the MIT License. See the LICENSE file for details.
+  Part of the APU (the CH4 counter model, and the square-channel trigger delay
+  and startup suppression) is derived from SameBoy under the Expat License.
+  See LICENSE-SameBoy.txt for details.
+
+Request: Please do not use this software for harmful purposes. If you create a plugin, please include the MusashiGBProject credit.

@@ -1,0 +1,1925 @@
+//go:build windows
+
+package main
+
+import (
+	"archive/zip"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+func init() { runtime.LockOSThread() }
+
+const appName = "MusashiGB"
+
+// menu command IDs
+const (
+	idOpen = 100 + iota
+	idReset
+	idClose
+	idExit
+	idOpenRomDir
+	idOpenSaveDir
+	idOpenLogDir
+	idPickRom
+)
+const (
+	idStateSave       = 200
+	idStateLoad       = 201
+	idSlotBase        = 210 // +1..9
+	idSizeBase        = 300 // +1..6
+	idFull            = 310
+	idFilterBase      = 320
+	idPalBase         = 330
+	idGhost           = 340 // unused
+	idGhostBase       = 350
+	idHwBase          = 353 // +0..6 (hardware model: auto, dmg0, dmg, mgb, sgb, sgb2, cgb; Core Phase 7)
+	idColorCorr       = 341
+	idPopReduce       = 342
+	idForceDMG        = 343
+	idBootAnim        = 344
+	idLinkStart       = 345
+	idLinkStop        = 346
+	idKeyBind         = 347
+	idKeyReset        = 348
+	idPadSelect       = 349 // unified controller selection dialog (v0.7.0)
+	idTiltCalib       = 363 // tilt calibration dialog (cart API v1, 0.8.1)
+	idLinkAudioBase   = 360 // +0..2
+	idLangJa          = 370
+	idLangEn          = 371
+	idPause           = 400
+	idFast            = 401
+	idMute            = 402
+	idVolDialog       = 410 // 音量スライダー（モデルレスウィンドウ）を開く
+	idPluginBase      = 500
+	idPluginDir       = 590
+	idPluginInfo      = 591 // プラグイン情報... (all four sections, 0.8.3)
+	idKeys            = 600
+	idAbout           = 601
+	idRecentBase      = 700
+	idDebugOpen       = 801 // ROMデバッグメニュー（UI Phase 4 で有効化。ROM 未ロード時はグレー表示）
+	idDumpOpen        = 802 // ROM吸い出しメニュー（UI Phase 7）
+	idDumpSaveOpen    = 804 // セーブデータの吸い出しメニュー（v0.7.3.1）
+	idDumpRestoreOpen = 805 // セーブデータの書き戻しメニュー（v0.7.11）
+	idDumpPluginBase  = 810 // +0..N (dumper plugins, 0.8.3)
+	idAudioLog        = 803 // 音声ログメニュー（UI Phase 6。ROM 未ロード時はグレー表示）
+)
+
+type App struct {
+	exeDir     string
+	hwnd       uintptr
+	menu       uintptr
+	recentMenu uintptr
+	cfg        Config
+	plugins    []*Plugin
+	pluginErrs []string // loadPlugins errs (DLLs not loaded as cores)
+	core       *Plugin
+	romPath    string
+	romBase    string
+	romTitle   string
+	romCGB     bool // the loaded ROM's header marks a CGB cartridge (dumper menu filtering)
+	paused     bool
+	fastHold   bool
+	tabDown    bool
+	dualGame   bool
+	fastToggle bool
+	muted      bool
+	inMenu     bool
+	fullscreen bool
+	savedRect  RECT
+	savedStyle uintptr
+	keys       uint32
+	padKeys    uint32
+	frame      Image
+	prev       []uint32
+	work       Image
+	shown      *Image
+	smooth     bool
+	osd        string
+	osdUntil   time.Time
+	font       uintptr
+	audio      *Audio
+	sramTimer  time.Time
+	saveLock   *saveLock // exclusive lock on saves/<rom>.sav, held while the ROM is open
+	// cartridge extensions (cart API v1, 0.8.1)
+	cartExts    []*cartExt // loaded plugins/cart_*.dll (startup order)
+	cartExtErrs []string   // loadCartExts errs (DLLs not loaded as cart extensions)
+	cartExt     *cartExt   // extension attached to the open ROM (nil when none)
+	// tilt input for extension cartridges (tilt.go / cart_windows.go)
+	tilt1, tilt2    tiltState
+	tiltTouchFrames int
+	tiltTouchStart  time.Time
+	tiltTouchLong   bool
+	// modeless tilt calibration window (tiltwin.go)
+	tiltWin        uintptr
+	tiltStepLabel  uintptr
+	tiltReadLabel  uintptr
+	tiltReadTick   int
+	xinput         *syscall.LazyProc
+	xinputSetState *syscall.LazyProc // XInputSetState (same DLL as XInputGetState)
+	audioBuf       []int16
+	p2             *Player2
+	active         int // which console the keyboard controls in link play
+	bindIdx        int // key binding wizard step (-1 = off)
+	bindBackup     [8]int
+	// modeless volume slider window (volwin.go)
+	volWin   uintptr
+	volTrack uintptr
+	volLabel uintptr
+	volMute  uintptr
+	// modeless ROM picker window (pickrom.go)
+	pickWin   uintptr
+	pickList  uintptr
+	pickHint  uintptr
+	pickOK    uintptr
+	pickPaths []string
+	// modeless ROM dumper window (dumpwin.go, UI Phase 7)
+	dumpWin        uintptr
+	dumpCombo      uintptr
+	dumpPortLabel  uintptr
+	dumpStatus     uintptr
+	dumpBar        uintptr
+	dumpLog        uintptr
+	dumpStartBtn   uintptr
+	dumpSaveBtn    uintptr
+	dumpRestoreBtn uintptr
+	dumpCancelBtn  uintptr
+	dumpRefreshBtn uintptr
+	dumpPorts      []dumpPortInfo
+	dumpLogShown   int
+	// dumper plugins (dumper API v1, 0.8.3): loaded plugins/dumper_*.dll
+	// and the plugin the dump window is showing (nil = built-in).
+	dumperPlugins []*dumperPlugin
+	dumperErrs    []string // loadDumperPlugins errs (DLLs not loaded as dumpers)
+	dumpPlugin    *dumperPlugin
+	// modeless controller selection window (padselect.go, v0.7.0)
+	padWin      uintptr
+	padList     uintptr
+	padP1Label  uintptr
+	padP2Label  uintptr
+	padHint     uintptr
+	padListDevs []padDevice
+}
+
+var app App
+
+func main() {
+	exe, _ := os.Executable()
+	app.exeDir = filepath.Dir(exe)
+	// Single-instance guard (one MusashiGB per folder): a second
+	// launch forwards its ROM argument to the first instance,
+	// brings its window forward, and exits. The save lock stays as
+	// a separate guard for the same .sav.
+	romArg := ""
+	if len(os.Args) > 1 {
+		romArg = os.Args[1]
+	}
+	if ensureSingleInstance(app.exeDir, romArg) {
+		return
+	}
+	for _, d := range []string{"plugins", "roms", "saves", "states", "bios"} {
+		os.MkdirAll(filepath.Join(app.exeDir, d), 0755)
+	}
+	app.cfg = loadConfig(filepath.Join(app.exeDir, "config.ini"))
+	app.bindIdx = -1
+	openLog()
+	defer logPanic("main")
+	if app.cfg.Lang < 0 {
+		app.cfg.Lang = detectLanguage()
+	}
+	cleanupTempPlugins()
+	pSetProcessDPIAware.Call()
+	pTimeBeginPeriod.Call(1)
+
+	var errs []string
+	app.plugins, errs = loadPlugins(filepath.Join(app.exeDir, "plugins"))
+	app.pluginErrs = errs
+	for _, p := range app.plugins {
+		v := ""
+		if p.Has("emu_core_version") {
+			v = cstr(p.Call("emu_core_version"))
+		}
+		logf("plugin %s: %s %s [%s]", filepath.Base(p.Path), p.Name, v, strings.Join(p.Exts, ","))
+	}
+	for _, e := range errs {
+		logf("plugin error: %s", e)
+	}
+	// Cartridge extensions (cart API v1, 0.8.1): plugins/cart_*.dll.
+	// A DLL that fails to load never stops the host; without one the
+	// emulator runs exactly as before.
+	app.cartExts, errs = loadCartExts(filepath.Join(app.exeDir, "plugins"))
+	app.cartExtErrs = errs
+	for _, e := range app.cartExts {
+		logf("cart extension: %s (API v%d)", e.name, e.version)
+	}
+	for _, e := range errs {
+		logf("cart extension error: %s", e)
+	}
+	// Dumper plugins (dumper API v1, 0.8.3): plugins/dumper_*.dll.
+	// A DLL that fails to load never stops the host; without one the
+	// built-in dumper runs exactly as before. A refused DLL (bad
+	// version, missing export, not a DLL at all) is logged with its
+	// reason, one line each, and the host keeps running (robustness:
+	// an unknown DLL must never break the emulator).
+	app.dumperPlugins, errs = loadDumperPlugins(filepath.Join(app.exeDir, "plugins"))
+	app.dumperErrs = errs
+	for _, p := range app.dumperPlugins {
+		logf("dumper plugin: %s %s (API v%d)", p.dispName, p.dispVersion, p.version)
+	}
+	for _, e := range errs {
+		logf("dumper plugin error: %s", e)
+	}
+
+	for _, name := range []string{"xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"} {
+		d := syscall.NewLazyDLL(name)
+		if d.Load() == nil {
+			app.xinput = d.NewProc("XInputGetState")
+			app.xinputSetState = d.NewProc("XInputSetState")
+			break
+		}
+	}
+
+	createWindow()
+	ps4Init(app.hwnd)
+	// Unified controller selection (v0.7.0): migrate a pre-v0.7.0
+	// config (XInput indices + PS4 toggle) to name-based assignments,
+	// or auto-assign the first connected device to 1P on a fresh
+	// install. Needs XInput (loaded above) and the DS4 scan.
+	migratePadConfig()
+	app.audio = openAudio()
+	if !app.audio.ok {
+		logf("audio: waveOutOpen failed, running without sound")
+	}
+	app.audioBuf = make([]int16, 8192*2)
+
+	if len(app.plugins) == 0 {
+		msg := L("plugins フォルダにエミュレーションプラグイン(.dll)が見つかりません。\n\n") + filepath.Join(app.exeDir, "plugins")
+		if len(errs) > 0 {
+			msg += "\n\n" + strings.Join(errs, "\n")
+		}
+		msgBox(app.hwnd, msg, appName, MB_ICONERROR)
+	}
+	if len(os.Args) > 1 {
+		loadROM(os.Args[1])
+	} else {
+		// no ROM argument: show the ROM picker (auto-loads a single ROM,
+		// shows the list window otherwise; see pickrom.go).
+		showRomPicker()
+	}
+	run()
+
+	closeROM()
+	app.audio.Close()
+	saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
+	closeLog()
+}
+
+// ------------------------------------------------------------------ window
+
+func createWindow() {
+	hinst, _, _ := pGetModuleHandleW.Call(0)
+	cursor, _, _ := pLoadCursorW.Call(0, 32512)
+	// Pomeranian icon embedded in the exe (app.rc: 1 ICON "pomeranian_icon.ico").
+	// Load it from our own module so the title bar (HIconSm) and Alt-Tab/taskbar
+	// (HIcon) show it instead of the default IDI_APPLICATION icon.
+	icon, _, _ := pLoadIconW.Call(hinst, 1)
+	if icon == 0 {
+		icon, _, _ = pLoadIconW.Call(0, 32512)
+	}
+	brush, _, _ := pGetStockObject.Call(4) // BLACK_BRUSH
+	cls := u16(mainWindowClass)
+	wc := WNDCLASSEXW{
+		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
+		Style:         3,
+		LpfnWndProc:   syscall.NewCallback(wndProc),
+		HInstance:     hinst,
+		HIcon:         icon,
+		HCursor:       cursor,
+		HbrBackground: brush,
+		LpszClassName: cls,
+		HIconSm:       icon,
+	}
+	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+	app.menu = buildMenu()
+	hwnd, _, _ := pCreateWindowExW.Call(0x10, // WS_EX_ACCEPTFILES
+		uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16(appName))),
+		WS_OVERLAPPEDWINDOW|WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 640, 576, 0, app.menu, hinst, 0)
+	app.hwnd = hwnd
+	pDragAcceptFiles.Call(hwnd, 1)
+	// disable the IME for this window so Z/X/Enter reach the game even when Japanese input is on
+	if pImmAssociateContext.Find() == nil {
+		pImmAssociateContext.Call(hwnd, 0)
+	}
+	app.font, _, _ = pCreateFontW.Call(uintptr(uint32(0xFFFFFFE8)), 0, 0, 0, 700, 0, 0, 0, 128, 0, 0, 4, 0,
+		uintptr(unsafe.Pointer(u16("Meiryo UI"))))
+	setWindowScale(app.cfg.Scale)
+	refreshMenuChecks()
+	updateTitle()
+}
+
+func clientSize() (int, int) {
+	var r RECT
+	pGetClientRect.Call(app.hwnd, uintptr(unsafe.Pointer(&r)))
+	return int(r.Right - r.Left), int(r.Bottom - r.Top)
+}
+
+func setWindowScale(s int) {
+	if app.fullscreen {
+		toggleFullscreen()
+	}
+	app.cfg.Scale = s
+	// Core Phase 8 Stage 3: the base size follows the core's frame size
+	// (256x224 in SGB mode, 160x144 otherwise). No core loaded yet
+	// (startup) means the 160x144 default.
+	w, h := 160*s, 144*s
+	if app.core != nil {
+		if cw := int(app.core.Call("emu_width")); cw > 0 {
+			w = cw * s
+		}
+		if ch := int(app.core.Call("emu_height")); ch > 0 {
+			h = ch * s
+		}
+	}
+	if app.p2 != nil {
+		w = 2*w + 8
+	}
+	for i := 0; i < 2; i++ { // second pass corrects for menu bar wrapping
+		r := RECT{0, 0, int32(w), int32(h)}
+		pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&r)), WS_OVERLAPPEDWINDOW, 1, 0x10)
+		cw, ch := clientSize()
+		if i == 1 {
+			r.Bottom += int32(h - ch)
+			r.Right += int32(w - cw)
+			if ch == h && cw == w {
+				break
+			}
+		}
+		pSetWindowPos.Call(app.hwnd, 0, 0, 0, uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), SWP_NOMOVE|SWP_NOZORDER|SWP_NOOWNERZORDER)
+	}
+	refreshMenuChecks()
+}
+
+func toggleFullscreen() {
+	gwlStyle := -16
+	if !app.fullscreen {
+		pGetWindowRect.Call(app.hwnd, uintptr(unsafe.Pointer(&app.savedRect)))
+		app.savedStyle, _, _ = pGetWindowLongPtrW.Call(app.hwnd, uintptr(gwlStyle))
+		mon, _, _ := pMonitorFromWindow.Call(app.hwnd, MONITOR_DEFAULTTONEAREST)
+		mi := MONITORINFO{CbSize: uint32(unsafe.Sizeof(MONITORINFO{}))}
+		pGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi)))
+		pSetMenu.Call(app.hwnd, 0)
+		pSetWindowLongPtrW.Call(app.hwnd, uintptr(gwlStyle), WS_POPUP|WS_VISIBLE)
+		r := mi.RcMonitor
+		pSetWindowPos.Call(app.hwnd, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), SWP_FRAMECHANGED|SWP_NOOWNERZORDER)
+		app.fullscreen = true
+	} else {
+		pSetWindowLongPtrW.Call(app.hwnd, uintptr(gwlStyle), app.savedStyle)
+		pSetMenu.Call(app.hwnd, app.menu)
+		r := app.savedRect
+		pSetWindowPos.Call(app.hwnd, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), SWP_FRAMECHANGED|SWP_NOOWNERZORDER)
+		app.fullscreen = false
+	}
+	refreshMenuChecks()
+	pInvalidateRect.Call(app.hwnd, 0, 1)
+}
+
+// ------------------------------------------------------------------ menu
+
+func addItem(m uintptr, id int, text string) {
+	pAppendMenuW.Call(m, MF_STRING, uintptr(id), uintptr(unsafe.Pointer(u16(text))))
+}
+func addSub(m, sub uintptr, text string) {
+	pAppendMenuW.Call(m, MF_POPUP, sub, uintptr(unsafe.Pointer(u16(text))))
+}
+func addSep(m uintptr) { pAppendMenuW.Call(m, MF_SEPARATOR, 0, 0) }
+func popup() uintptr   { h, _, _ := pCreatePopupMenu.Call(); return h }
+
+func buildMenu() uintptr {
+	bar, _, _ := pCreateMenu.Call()
+
+	file := popup()
+	addItem(file, idOpen, L("ROMを開く...\tCtrl+O"))
+	addItem(file, idPickRom, L("roms フォルダから選ぶ..."))
+	app.recentMenu = popup()
+	addSub(file, app.recentMenu, L("最近使ったROM"))
+	addSep(file)
+	addItem(file, idReset, L("リセット\tCtrl+R"))
+	addItem(file, idClose, L("ROMを閉じる"))
+	addSep(file)
+	addItem(file, idOpenRomDir, L("roms フォルダを開く"))
+	addItem(file, idOpenSaveDir, L("saves フォルダを開く"))
+	addItem(file, idOpenLogDir, L("logs フォルダを開く"))
+	addSep(file)
+	addItem(file, idExit, L("終了\tAlt+F4"))
+	addSub(bar, file, L("ファイル(&F)"))
+
+	st := popup()
+	addItem(st, idStateSave, L("ステートセーブ\tF5"))
+	addItem(st, idStateLoad, L("ステートロード\tF7"))
+	addSep(st)
+	for i := 1; i <= 9; i++ {
+		addItem(st, idSlotBase+i, fmt.Sprintf(L("スロット %d\t%d"), i, i))
+	}
+	addSub(bar, st, L("ステート(&S)"))
+
+	view := popup()
+	size := popup()
+	for i := 1; i <= 6; i++ {
+		addItem(size, idSizeBase+i, fmt.Sprintf(L("%d倍 (%d×%d)\tCtrl+%d"), i, 160*i, 144*i, i))
+	}
+	addSub(view, size, L("画面サイズ"))
+	addItem(view, idFull, L("フルスクリーン\tF11 / Alt+Enter"))
+	addSep(view)
+	flt := popup()
+	for i, n := range filterNames {
+		label := L(n)
+		if i == 0 {
+			label += L("\tF9で切替")
+		}
+		addItem(flt, idFilterBase+i, label)
+	}
+	addSub(view, flt, L("フィルター"))
+	pal := popup()
+	for i, p := range palettes {
+		addItem(pal, idPalBase+i, L(p.Name))
+	}
+	addSub(view, pal, L("カラーパレット（白黒ソフト用）"))
+	gh := popup()
+	addItem(gh, idGhostBase+0, L("なし（くっきり）"))
+	addItem(gh, idGhostBase+1, L("2フレーム合成（点滅による半透明・多重スクロール向け）"))
+	addItem(gh, idGhostBase+2, L("実機液晶風（2フレーム合成＋動く物に残像）"))
+	addSub(view, gh, L("液晶の残像"))
+	addItem(view, idColorCorr, L("GBC液晶の色味を再現（色補正）"))
+	addSub(bar, view, L("表示(&V)"))
+
+	emu := popup()
+	addItem(emu, idPause, L("一時停止\tP"))
+	addItem(emu, idFast, L("早送り（切替）\tTab長押しでも可"))
+	addSep(emu)
+	addItem(emu, idForceDMG, L("カラー対応ソフト（黒カートリッジ）を白黒で遊ぶ"))
+	// Core Phase 7: hardware model selection (GBHardware). Takes effect on
+	// the next load/reset; changing it while a ROM is loaded restarts it.
+	hw := popup()
+	for i, n := range []string{"自動", "DMG0", "DMG", "MGB", "SGB", "SGB2", "CGB"} {
+		addItem(hw, idHwBase+i, L(n))
+	}
+	addSub(emu, hw, L("機種選択"))
+	addItem(emu, idBootAnim, L("起動時のロゴ演出"))
+	addSep(emu)
+	addItem(emu, idLinkStart, L("通信プレイ（2P）を開始..."))
+	addItem(emu, idLinkStop, L("通信プレイを終了"))
+	la := popup()
+	addItem(la, idLinkAudioBase+0, L("操作中の側だけ（F2で切替）"))
+	addItem(la, idLinkAudioBase+1, L("1Pだけ"))
+	addItem(la, idLinkAudioBase+2, L("両方を混ぜる"))
+	addSub(emu, la, L("通信プレイの音声"))
+	addSep(emu)
+	addItem(emu, idKeyBind, L("キー設定..."))
+	// Unified controller selection (v0.7.0): detected controllers are
+	// listed by name; click to assign one to 1P or 2P. This replaces
+	// the old controller-number submenu (1-4) and the separate PS4
+	// toggle; XInput and DualShock 4 are the same list now.
+	addItem(emu, idPadSelect, L("コントローラーの設定..."))
+	// Tilt calibration (cart API v1): DS4 accelerometer to milli-g.
+	// Always available — it works before opening an extension cart,
+	// and the values apply when one is opened.
+	addItem(emu, idTiltCalib, L("傾きの校正..."))
+	addItem(emu, idKeyReset, L("キー設定を初期値に戻す"))
+	addSep(emu)
+	addItem(emu, idMute, L("ミュート\tM"))
+	addItem(emu, idPopReduce, L("ポップノイズ軽減（音の切り替え時のプチッを消す）"))
+	addItem(emu, idVolDialog, L("音量..."))
+	addSub(bar, emu, L("エミュレーション(&E)"))
+
+	pl := popup()
+	if len(app.plugins) == 0 {
+		pAppendMenuW.Call(pl, MF_STRING|MF_GRAYED, 0, uintptr(unsafe.Pointer(u16(L("（プラグインなし）")))))
+	}
+	for i, p := range app.plugins {
+		addItem(pl, idPluginBase+i, fmt.Sprintf("%s  [%s]  %s", p.Name, strings.Join(p.Exts, ", "), filepath.Base(p.Path)))
+	}
+	addSep(pl)
+	addItem(pl, idPluginInfo, L("プラグイン情報..."))
+	addItem(pl, idPluginDir, L("plugins フォルダを開く"))
+	addSub(bar, pl, L("プラグイン(&L)"))
+
+	// ROMデバッグ（ヘルプの左。Windows の慣例でヘルプを最右にする）。
+	// UI Phase 4 で GUI ライブデバッガを搭載し、項目は有効化された。
+	// ROM がロードされていない間は refreshMenuChecks() がグレー表示にする。
+	dbg := popup()
+	pAppendMenuW.Call(dbg, MF_STRING, idDebugOpen, uintptr(unsafe.Pointer(u16(L("デバッガを開く...")))))
+	pAppendMenuW.Call(dbg, MF_STRING, idAudioLog, uintptr(unsafe.Pointer(u16(L("音声ログを開く...")))))
+	addSub(bar, dbg, L("ROMデバッグ(&D)"))
+
+	// ROM吸い出し（ROMデバッグの隣、ヘルプの左。UI Phase 7）。
+	dump := popup()
+	pAppendMenuW.Call(dump, MF_STRING, idDumpOpen, uintptr(unsafe.Pointer(u16(L("吸い出しを開始...")))))
+	pAppendMenuW.Call(dump, MF_STRING, idDumpSaveOpen, uintptr(unsafe.Pointer(u16(L("セーブデータの吸い出し...")))))
+	pAppendMenuW.Call(dump, MF_STRING, idDumpRestoreOpen, uintptr(unsafe.Pointer(u16(L("セーブデータの書き戻し...")))))
+	// Dumper plugins (dumper API v1, 0.8.3): one item per plugin, named
+	// from dumper_info()->name with the host's "(plugin)" marker.
+	if len(app.dumperPlugins) > 0 {
+		addSep(dump)
+		for i, p := range app.dumperPlugins {
+			addItem(dump, idDumpPluginBase+i, p.dispName+L("（プラグイン）")+"...")
+		}
+	}
+	addSub(bar, dump, L("ROM吸い出し(&R)"))
+
+	help := popup()
+	addItem(help, idKeys, L("操作方法"))
+	addItem(help, idAbout, L("MusashiGBについて"))
+	lang := popup()
+	pAppendMenuW.Call(lang, MF_STRING, idLangJa, uintptr(unsafe.Pointer(u16("日本語"))))
+	pAppendMenuW.Call(lang, MF_STRING, idLangEn, uintptr(unsafe.Pointer(u16("English"))))
+	pAppendMenuW.Call(help, MF_SEPARATOR, 0, 0)
+	pAppendMenuW.Call(help, MF_POPUP, lang, uintptr(unsafe.Pointer(u16("Language / 言語"))))
+	addSub(bar, help, L("ヘルプ(&H)"))
+
+	rebuildRecent()
+	return bar
+}
+
+func rebuildRecent() {
+	m := app.recentMenu
+	n, _, _ := pGetMenuItemCount.Call(m)
+	for i := int(n) - 1; i >= 0; i-- {
+		pDeleteMenu.Call(m, uintptr(i), MF_BYPOSITION)
+	}
+	if len(app.cfg.Recent) == 0 {
+		pAppendMenuW.Call(m, MF_STRING|MF_GRAYED, 0, uintptr(unsafe.Pointer(u16(L("（なし）")))))
+	}
+	for i, r := range app.cfg.Recent {
+		addItem(m, idRecentBase+i, fmt.Sprintf("&%d  %s", i+1, filepath.Base(r)))
+	}
+}
+
+func check(id int, on bool) {
+	f := uintptr(MF_BYCOMMAND | MF_UNCHECKED)
+	if on {
+		f = MF_BYCOMMAND | MF_CHECKED
+	}
+	pCheckMenuItem.Call(app.menu, uintptr(id), f)
+}
+
+func enable(id int, on bool) {
+	f := uintptr(MF_BYCOMMAND | MF_ENABLED)
+	if !on {
+		f = MF_BYCOMMAND | MF_GRAYED
+	}
+	pEnableMenuItem.Call(app.menu, uintptr(id), f)
+}
+
+func refreshMenuChecks() {
+	if app.menu == 0 {
+		return
+	}
+	for i := 1; i <= 9; i++ {
+		check(idSlotBase+i, app.cfg.Slot == i)
+	}
+	w, h := clientSize()
+	for i := 1; i <= 6; i++ {
+		check(idSizeBase+i, !app.fullscreen && w == 160*i && h == 144*i)
+	}
+	check(idFull, app.fullscreen)
+	for i := 0; i < FilterCount; i++ {
+		check(idFilterBase+i, app.cfg.Filter == i)
+	}
+	colorGame := app.core != nil && app.core.Has("emu_is_color") && app.core.Call("emu_is_color") != 0
+	for i := range palettes {
+		check(idPalBase+i, app.cfg.Palette == i)
+		enable(idPalBase+i, !colorGame) // colour games use their own 15-bit palettes
+	}
+	enable(idColorCorr, app.core == nil || colorGame)
+	for i := 0; i < 3; i++ {
+		check(idGhostBase+i, app.cfg.Ghost == i)
+	}
+	check(idColorCorr, app.cfg.ColorCorrection)
+	check(idPopReduce, app.cfg.PopReduction)
+	check(idForceDMG, app.cfg.ForceDMG)
+	for i := 0; i < 7; i++ {
+		check(idHwBase+i, app.cfg.Hardware == i)
+	}
+	check(idBootAnim, app.cfg.BootAnim)
+	check(idLangJa, app.cfg.Lang == 0)
+	check(idLangEn, app.cfg.Lang == 1)
+	enable(idLinkStart, app.core != nil && app.p2 == nil)
+	enable(idLinkStop, app.p2 != nil)
+	for i := 0; i < 3; i++ {
+		check(idLinkAudioBase+i, app.cfg.LinkAudio == i)
+	}
+	enable(idForceDMG, app.core == nil || app.dualGame)
+	check(idPause, app.paused)
+	check(idFast, app.fastToggle)
+	check(idMute, app.muted)
+	syncVolWindow(true) // mute checkbox / label / thumb of the modeless slider
+	for i, p := range app.plugins {
+		check(idPluginBase+i, app.core == p)
+	}
+	loaded := app.core != nil
+	for _, id := range []int{idReset, idClose, idStateSave, idStateLoad, idDebugOpen, idAudioLog} {
+		enable(id, loaded)
+	}
+	refreshDumperMenu()
+	if !app.fullscreen {
+		pDrawMenuBar.Call(app.hwnd)
+	}
+}
+
+// currentDumperSystem returns the system of the currently loaded ROM
+// for dumper-plugin menu filtering ("gb" or "gbc"; "gb" when nothing
+// is loaded). The dump menu shows only the plugins whose systems
+// include it (dumper API v1 v4).
+func currentDumperSystem() string {
+	if app.romPath == "" || !app.romCGB {
+		return "gb"
+	}
+	return "gbc"
+}
+
+// refreshDumperMenu greys the menu items of dumper plugins whose
+// systems do not include the currently loaded ROM's system. A greyed
+// item cannot be clicked, so a dumper for another system can never be
+// used on the wrong game. (The menu is built once at startup, so
+// non-matching plugins are greyed rather than removed — the same
+// pattern refreshMenuChecks already uses for the other menus.) Called
+// from refreshMenuChecks, which runs on every ROM open/close.
+func refreshDumperMenu() {
+	if app.menu == 0 {
+		return
+	}
+	sys := currentDumperSystem()
+	for i, p := range app.dumperPlugins {
+		enable(idDumpPluginBase+i, dumperPluginServesSystem(p, sys))
+	}
+}
+
+func updateTitle() {
+	t := appName
+	if app.romTitle != "" {
+		t = app.romTitle + " - " + appName
+	}
+	if app.core != nil {
+		t += fmt.Sprintf(L("   [スロット%d]"), app.cfg.Slot)
+		if app.p2 != nil {
+			t += fmt.Sprintf(L(" [通信中: キーボード→%dP  F2で切替]"), app.active+1)
+		}
+		if app.paused {
+			t += L(" [一時停止]")
+		}
+	}
+	pSetWindowTextW.Call(app.hwnd, uintptr(unsafe.Pointer(u16(t))))
+}
+
+func showOSD(s string) {
+	app.osd = s
+	app.osdUntil = time.Now().Add(2 * time.Second)
+	if app.paused || app.core == nil {
+		draw()
+	}
+}
+
+// ------------------------------------------------------------------ ROM / saves
+
+func readROMFile(path string) ([]byte, string, error) {
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext != ".zip" {
+		b, err := os.ReadFile(path)
+		return b, ext, err
+	}
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, "", err
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		e := strings.ToLower(filepath.Ext(f.Name))
+		if pluginFor(app.plugins, e) == nil {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, "", err
+		}
+		b, err := io.ReadAll(io.LimitReader(rc, 64<<20))
+		rc.Close()
+		return b, e, err
+	}
+	return nil, "", fmt.Errorf("%s", L("zip内に対応するROMがありません"))
+}
+
+// setPaused changes the pause state shared by the menu (一時停止)
+// and the debugger's 一時停止/再開 button. A no-op when the state
+// is already what was asked for, so callers never need to check
+// first. While paused the debugger freezes its memory snapshot
+// (dbgOnPause); while running the game steps normally.
+func setPaused(paused bool) {
+	if app.core == nil || app.paused == paused {
+		return
+	}
+	app.paused = paused
+	if paused {
+		// No OSD here: the persistent "❚❚ 一時停止" overlay (drawStatus)
+		// and the "[一時停止]" title already show the state. Showing
+		// "一時停止" a third time at the bottom only duplicates it.
+		dbgOnPause()
+	} else {
+		showOSD(L("再開"))
+	}
+	refreshMenuChecks()
+	updateTitle()
+}
+
+func loadROM(path string) {
+	data, ext, err := readROMFile(path)
+	if err == nil {
+		logf("load ROM %s (%s)", path, romInfo(data))
+	} else {
+		logf("load ROM %s failed: %v", path, err)
+	}
+	if err != nil {
+		msgBox(app.hwnd, L("ROMを読み込めませんでした。\n")+path+"\n\n"+err.Error(), appName, MB_ICONERROR)
+		return
+	}
+	p := pluginFor(app.plugins, ext)
+	if p == nil && len(app.plugins) > 0 {
+		p = app.plugins[0]
+	}
+	if p == nil {
+		msgBox(app.hwnd, L("対応するプラグインがありません。"), appName, MB_ICONERROR)
+		return
+	}
+	// Save lock (one exclusive lock per .sav, held from ROM open to
+	// close): another MusashiGB already playing this game must stop
+	// this open instead of letting both processes write the same
+	// .sav every 3 s. Acquired before closeROM() so a failed open
+	// leaves the current game running.
+	newBase := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	newSave := filepath.Join(app.exeDir, "saves", newBase+".sav")
+	lock, err := acquireSaveLock(newSave)
+	if err != nil {
+		if errors.Is(err, errSaveLockBusy) {
+			msgBox(app.hwnd, L("このセーブは別のムサシが使っています"), appName, MB_ICONERROR)
+			return
+		}
+		logf("save lock %s: %v (continuing unlocked)", newSave, err)
+		lock = nil
+	}
+	closeROM()
+	setOption(p, "force_dmg", app.cfg.ForceDMG)
+	setOption(p, "boot_anim", app.cfg.BootAnim)
+	setOptionInt(p, "hardware", app.cfg.Hardware)
+	loadBootROMs(p)
+	// Cartridge extension (cart API v1): attach the extension for this
+	// ROM's type before emu_load_rom, or detach any previous one
+	// (attachCartExtForROM always settles it — see cart.go).
+	attached, note := attachCartExtForROM(p, app.cartExts, data)
+	if note != "" {
+		logf("%s", note)
+	}
+	// Extension needed (cart API v1, 0.8.2): the type is not built-in
+	// and no extension handles it. Without the DLL the ROM opens to a
+	// silent white screen, so warn with an OSD after the ROM loads
+	// (instead of the title) below.
+	needsExt := false
+	var cartType byte
+	if attached == nil {
+		if t, ok := cartTypeOf(data); ok {
+			cartType = t
+			if p.Has("emu_cart_builtin") && p.Call("emu_cart_builtin", uintptr(t)) == 0 {
+				needsExt = true
+			}
+		}
+	}
+	app.dualGame = len(data) > 0x143 && data[0x143] == 0x80
+	p.Call("emu_set_time", uintptr(time.Now().Unix()))
+	if len(data) == 0 || p.Call("emu_load_rom", uintptr(unsafe.Pointer(&data[0])), uintptr(len(data))) == 0 {
+		detachCartExt(p)
+		if lock != nil {
+			lock.Release()
+		}
+		msgBox(app.hwnd, L("このROMは読み込めませんでした（サイズまたは形式が不正）。"), appName, MB_ICONERROR)
+		return
+	}
+	app.core = p
+	app.cartExt = attached
+	app.romPath = path
+	app.romBase = newBase
+	app.romTitle = app.romBase
+	app.romCGB = gbIsCGB(data)
+	app.saveLock = lock
+	// Core Phase 8 Stage 3: an SGB game renders 256x224, so resize the
+	// window to the SGB base size on load. Other games keep the current
+	// window size (a manual resize survives a ROM reload).
+	if p.Call("emu_width") == 256 {
+		setWindowScale(app.cfg.Scale)
+	}
+	p.Call("emu_set_audio_rate", audioRate)
+	p.Call("emu_set_time", uintptr(time.Now().Unix()))
+	applyPalette()
+	// battery save
+	if n := p.Call("emu_sram_size"); n > 0 {
+		if b, err := os.ReadFile(savePath()); err == nil && len(b) > 0 {
+			p.Call("emu_sram_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
+		}
+	}
+	if needsExt {
+		showOSD(fmt.Sprintf(L("このカートリッジ（種類 $%02X）は拡張が必要です"), cartType))
+	} else if p.Has("emu_is_color") && p.Call("emu_is_color") != 0 {
+		showOSD(app.romTitle + L("（カラーモード）"))
+	} else {
+		showOSD(app.romTitle)
+	}
+	tiltReset(1) // extension carts: re-take the level (neutral) for tilt
+	app.prev = nil
+	app.paused = false
+	app.sramTimer = time.Now()
+	addRecent(path)
+	refreshMenuChecks()
+	updateTitle()
+	dbgInvalidateMem()   // new ROM: re-seed the debugger's memory snapshot
+	audioLogInvalidate() // new ROM: re-seed the audio log's NR snapshot
+}
+
+func addRecent(path string) {
+	abs, err := filepath.Abs(path)
+	if err == nil {
+		path = abs
+	}
+	list := []string{path}
+	for _, r := range app.cfg.Recent {
+		if !strings.EqualFold(r, path) && len(list) < 8 {
+			list = append(list, r)
+		}
+	}
+	app.cfg.Recent = list
+	rebuildRecent()
+}
+
+func savePath() string { return filepath.Join(app.exeDir, "saves", app.romBase+".sav") }
+func statePath(slot int) string {
+	return filepath.Join(app.exeDir, "states", fmt.Sprintf("%s.st%d", app.romBase, slot))
+}
+
+func writeSRAM() {
+	p := app.core
+	if p == nil {
+		return
+	}
+	n := p.Call("emu_sram_size")
+	if n == 0 {
+		return
+	}
+	buf := make([]byte, n)
+	if p.Call("emu_sram_save", uintptr(unsafe.Pointer(&buf[0])), n) == 0 {
+		return
+	}
+	tmp := savePath() + ".tmp"
+	if os.WriteFile(tmp, buf, 0644) == nil {
+		os.Rename(tmp, savePath())
+	}
+}
+
+func closeROM() {
+	if app.core == nil {
+		return
+	}
+	stopLink()
+	writeSRAM()
+	detachCartExt(app.core) // the extension's sram_save ran above; now detach
+	app.cartExt = nil
+	if app.saveLock != nil {
+		app.saveLock.Release()
+		app.saveLock = nil
+	}
+	app.core = nil
+	app.romTitle = ""
+	app.romCGB = false
+	app.prev = nil
+	app.shown = nil
+	refreshMenuChecks()
+	updateTitle()
+	pInvalidateRect.Call(app.hwnd, 0, 1)
+}
+
+func saveState() {
+	p := app.core
+	if p == nil || !p.Has("emu_state_save") {
+		return
+	}
+	n := p.Call("emu_state_size")
+	buf := make([]byte, n)
+	if n == 0 || p.Call("emu_state_save", uintptr(unsafe.Pointer(&buf[0])), n) == 0 {
+		showOSD(L("ステートセーブに失敗しました"))
+		return
+	}
+	err := os.WriteFile(statePath(app.cfg.Slot), buf, 0644)
+	logf("save state slot %d: %v", app.cfg.Slot, err)
+	if err != nil {
+		showOSD(L("書き込みに失敗: ") + err.Error())
+		return
+	}
+	writeSRAM()
+	if app.p2 != nil {
+		if err := saveState2(app.cfg.Slot); err != nil {
+			showOSD(L("2P側のステートセーブに失敗しました"))
+			return
+		}
+		writeSRAM2()
+		showOSD(fmt.Sprintf(L("スロット%d に 1P・2P をセーブしました"), app.cfg.Slot))
+		return
+	}
+	showOSD(fmt.Sprintf(L("スロット%d にセーブしました"), app.cfg.Slot))
+}
+
+func loadState() {
+	p := app.core
+	if p == nil || !p.Has("emu_state_load") {
+		return
+	}
+	b, err := os.ReadFile(statePath(app.cfg.Slot))
+	if err != nil || len(b) == 0 {
+		showOSD(fmt.Sprintf(L("スロット%d は空です"), app.cfg.Slot))
+		return
+	}
+	// A state saved with a cartridge extension (g.mbc == 7) cannot be
+	// loaded without that extension: the core would run it as ROM-only
+	// and the cartridge banks would break. Refuse, and point at the
+	// missing cart_*.dll, instead of leaving a broken game running.
+	// (Claude's caution 2, 2026-12-05.)
+	if mbc, ok := stateMBC(b, p.Call("emu_state_size")); ok && mbc == cartMBCExternal && app.cartExt == nil {
+		logf("load state slot %d refused: state needs a cartridge extension (mbc=7), none attached", app.cfg.Slot)
+		msgBox(app.hwnd, L("このステートはカートリッジ拡張を使って保存されています。\n対応する cart_*.dll を plugins フォルダに置いてください。"), L("ステートの読み込み"), MB_ICONERROR)
+		return
+	}
+	// a state also contains battery RAM: back up the current .sav before it gets overwritten
+	if cur, err := os.ReadFile(savePath()); err == nil && len(cur) > 0 {
+		os.WriteFile(savePath()+".bak", cur, 0644)
+	}
+	ok := p.Call("emu_state_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b))) != 0
+	logf("load state slot %d: ok=%v size=%d", app.cfg.Slot, ok, len(b))
+	if !ok {
+		showOSD(L("このステートは読み込めません（別のROM/バージョン）"))
+		return
+	}
+	app.prev = nil
+	dbgInvalidateMem()   // new state: no false "changed" bytes in the debugger
+	audioLogInvalidate() // new state: no false changes in the audio log
+	if app.p2 != nil {
+		loaded2, refused2 := loadState2(app.cfg.Slot)
+		if loaded2 {
+			app.p2.prev = nil
+			showOSD(fmt.Sprintf(L("スロット%d の 1P・2P をロードしました"), app.cfg.Slot))
+		} else if refused2 {
+			showOSD(fmt.Sprintf(L("スロット%d をロードしました（2P側のステートは拡張が必要です）"), app.cfg.Slot))
+		} else {
+			showOSD(fmt.Sprintf(L("スロット%d をロードしました（2P側のステートなし）"), app.cfg.Slot))
+		}
+		return
+	}
+	showOSD(fmt.Sprintf(L("スロット%d をロードしました"), app.cfg.Slot))
+}
+
+// loadBootROMs passes the user's own boot ROM dumps (if any) from the bios folder to the core.
+// It does nothing when the bios option is off (config.ini: bios=0).
+func loadBootROMs(p *Plugin) {
+	if !app.cfg.Bios {
+		return
+	}
+	if !p.Has("emu_load_bootrom") {
+		return
+	}
+	for _, name := range []string{"dmg_boot.bin", "DMG_ROM.bin", "dmg.bin", "cgb_boot.bin", "CGB_ROM.bin", "cgb.bin"} {
+		b, err := os.ReadFile(filepath.Join(app.exeDir, "bios", name))
+		if err == nil && (len(b) == 0x100 || len(b) == 0x900) {
+			p.Call("emu_load_bootrom", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
+		}
+	}
+}
+
+func setOption(p *Plugin, key string, on bool) {
+	if p == nil || !p.Has("emu_set_option") {
+		return
+	}
+	v := 0
+	if on {
+		v = 1
+	}
+	k := append([]byte(key), 0)
+	p.Call("emu_set_option", uintptr(unsafe.Pointer(&k[0])), uintptr(v))
+}
+
+// setOptionInt passes an integer-valued option to the core (same channel as
+// setOption; used for "hardware", the GBHardware model number, Core Phase 7).
+func setOptionInt(p *Plugin, key string, v int) {
+	if p == nil || !p.Has("emu_set_option") {
+		return
+	}
+	k := append([]byte(key), 0)
+	p.Call("emu_set_option", uintptr(unsafe.Pointer(&k[0])), uintptr(v))
+}
+
+func applyPalette() {
+	applyPaletteTo(app.core)
+	if app.p2 != nil {
+		applyPaletteTo(app.p2.core)
+		app.p2.prev = nil
+	}
+}
+
+func applyPaletteTo(core *Plugin) {
+	if core == nil {
+		return
+	}
+	saved := app.core
+	app.core = core
+	defer func() { app.core = saved }()
+	if app.core != nil && app.core.Has("emu_set_option") {
+		v := 0
+		if app.cfg.ColorCorrection {
+			v = 1
+		}
+		key := []byte("color_correction\x00")
+		app.core.Call("emu_set_option", uintptr(unsafe.Pointer(&key[0])), uintptr(v))
+		pv := 0
+		if app.cfg.PopReduction {
+			pv = 1
+		}
+		key2 := []byte("pop_reduction\x00")
+		app.core.Call("emu_set_option", uintptr(unsafe.Pointer(&key2[0])), uintptr(pv))
+	}
+	if app.core != nil && app.core.Has("emu_set_palette") {
+		c := palettes[app.cfg.Palette].Colors
+		app.core.Call("emu_set_palette", uintptr(unsafe.Pointer(&c[0])))
+	}
+}
+
+func shellOpen(path string) {
+	pShellExecuteW.Call(app.hwnd, uintptr(unsafe.Pointer(u16("open"))), uintptr(unsafe.Pointer(u16(path))), 0, 0, SW_SHOW)
+}
+
+func openDialog() {
+	if p := pickROM(L("ROMを開く")); p != "" {
+		loadROM(p)
+	}
+}
+
+// ------------------------------------------------------------------ input
+
+const (
+	btnRight = 1 << iota
+	btnLeft
+	btnUp
+	btnDown
+	btnA
+	btnB
+	btnSelect
+	btnStart
+)
+
+func keyBit(vk int) uint32 {
+	for i, k := range app.cfg.Keys {
+		if k == vk {
+			return 1 << uint(i)
+		}
+	}
+	return 0
+}
+
+// key binding wizard order: Up, Down, Left, Right, A, B, Start, Select (as bit indexes)
+var bindOrder = []int{2, 3, 1, 0, 4, 5, 7, 6}
+var bindNames = []string{L("右"), L("左"), L("上"), L("下"), "A", "B", "SELECT", "START"}
+
+func bindPrompt() {
+	app.osd = fmt.Sprintf(L("【キー設定 %d/8】「%s」に使うキーを押してください（Escで中止）"), app.bindIdx+1, L(bindNames[bindOrder[app.bindIdx]]))
+	app.osdUntil = time.Now().Add(time.Hour)
+	draw()
+}
+
+// vkFromModifier turns the generic Shift/Ctrl/Alt code into the left/right specific one.
+func vkFromModifier(vk int, down bool) int {
+	l, r := 0xA0, 0xA1
+	if vk == 0x11 {
+		l, r = 0xA2, 0xA3
+	} else if vk == 0x12 {
+		l, r = 0xA4, 0xA5
+	}
+	ls, _, _ := pGetKeyState.Call(uintptr(l))
+	rs, _, _ := pGetKeyState.Call(uintptr(r))
+	lDown, rDown := int16(ls) < 0, int16(rs) < 0
+	if down {
+		if rDown && !lDown {
+			return r
+		}
+		return l
+	}
+	// key released: the side that is no longer down (prefer one that is bound)
+	if !rDown && keyBit(r) != 0 {
+		return r
+	}
+	if !lDown {
+		return l
+	}
+	return r
+}
+
+func ctrlDown() bool {
+	r, _, _ := pGetKeyState.Call(0x11)
+	return int16(r) < 0
+}
+
+func pollPad() {
+	// Unified controller selection (v0.7.0): each player reads from
+	// the device assigned to them by name (XInput or DualShock 4).
+	// An unassigned or disconnected device reads as 0; the keyboard
+	// still drives the player (app.keys).
+	app.padKeys = padKeysForPlayer(1)
+	if app.p2 != nil {
+		app.p2.padKeys = padKeysForPlayer(2)
+	}
+	ps4Tick()
+}
+
+// padConnected reports whether XInput controller index (0-3) is plugged in.
+func padConnected(index int) bool {
+	if app.xinput == nil || index < 0 || index > 3 {
+		return false
+	}
+	var st [16]byte
+	r, _, _ := app.xinput.Call(uintptr(index), uintptr(unsafe.Pointer(&st[0])))
+	return r == 0
+}
+
+func readPad(index int) uint32 {
+	if app.xinput == nil || index < 0 || index > 3 {
+		return 0
+	}
+	var st struct {
+		Packet  uint32
+		Buttons uint16
+		LT, RT  uint8
+		LX, LY  int16
+		RX, RY  int16
+	}
+	r, _, _ := app.xinput.Call(uintptr(index), uintptr(unsafe.Pointer(&st)))
+	if r != 0 {
+		return 0
+	}
+	b := st.Buttons
+	var k uint32
+	if b&0x1 != 0 || st.LY > 16000 {
+		k |= btnUp
+	}
+	if b&0x2 != 0 || st.LY < -16000 {
+		k |= btnDown
+	}
+	if b&0x4 != 0 || st.LX < -16000 {
+		k |= btnLeft
+	}
+	if b&0x8 != 0 || st.LX > 16000 {
+		k |= btnRight
+	}
+	if b&0x2000 != 0 || b&0x8000 != 0 { // B / Y
+		k |= btnA
+	}
+	if b&0x1000 != 0 || b&0x4000 != 0 { // A / X
+		k |= btnB
+	}
+	if b&0x10 != 0 {
+		k |= btnStart
+	}
+	if b&0x20 != 0 {
+		k |= btnSelect
+	}
+	app.fastHold = app.fastHold || st.RT > 128
+	return k
+}
+
+// setIR passes the remote-control (infrared) key state to the core
+// (Chee Chai Alien, $FF56 Stage 1). The core blinks the light at 38kHz;
+// the host only passes on/off. A plugin without emu_set_ir ignores the
+// call (Call returns 0 for a missing export).
+func setIR(on bool) {
+	if app.core == nil {
+		return
+	}
+	v := uintptr(0)
+	if on {
+		v = 1
+	}
+	app.core.Call("emu_set_ir", v)
+}
+
+func onKey(vk int, down, repeat bool) bool {
+	if app.bindIdx >= 0 {
+		if !down || repeat {
+			return true
+		}
+		if vk == 0x1B {
+			app.bindIdx = -1
+			app.cfg.Keys = app.bindBackup
+			showOSD(L("キー設定を中止しました"))
+			return true
+		}
+		if vk == 0x10 || vk == 0x11 || vk == 0x12 { // modifier keys: use the specific key code
+			vk = vkFromModifier(vk, true)
+		}
+		bit := bindOrder[app.bindIdx]
+		for i := range app.cfg.Keys { // a key can only have one function
+			if app.cfg.Keys[i] == vk {
+				app.cfg.Keys[i] = 0
+			}
+		}
+		app.cfg.Keys[bit] = vk
+		app.bindIdx++
+		if app.bindIdx >= len(bindOrder) {
+			app.bindIdx = -1
+			saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
+			showOSD(L("キー設定を保存しました"))
+		} else {
+			bindPrompt()
+		}
+		return true
+	}
+	if vk == 0x10 || vk == 0x11 || vk == 0x12 {
+		if v := vkFromModifier(vk, down); keyBit(v) != 0 {
+			vk = v
+		}
+	}
+	if bit := keyBit(vk); bit != 0 && !(ctrlDown() && vk != 0xA2 && vk != 0xA3) {
+		if down {
+			app.keys |= bit
+		} else {
+			app.keys &^= bit
+		}
+		return true
+	}
+	if vk == 0x09 { // Tab: hold to fast-forward
+		app.tabDown = down
+		return true
+	}
+	if vk == 'R' && !ctrlDown() && !repeat { // R: hold for the IR remote (Chee Chai Alien, $FF56 Stage 1)
+		setIR(down)
+		return true
+	}
+	if !down || repeat {
+		return false
+	}
+	ctrl := ctrlDown()
+	switch {
+	case ctrl && vk == 'O':
+		openDialog()
+	case ctrl && vk == 'R':
+		command(idReset)
+	case ctrl && vk >= '1' && vk <= '6':
+		setWindowScale(vk - '0')
+	case !ctrl && vk >= '1' && vk <= '9':
+		command(idSlotBase + vk - '0')
+	case vk == 0x74: // F5
+		saveState()
+	case vk == 0x76: // F7
+		loadState()
+	case vk == 0x78: // F9
+		command(idFilterBase + (app.cfg.Filter+1)%FilterCount)
+	case vk == 0x71: // F2: which console the keyboard controls in link play
+		if app.p2 != nil {
+			app.active ^= 1
+			app.keys = 0
+			showOSD(fmt.Sprintf(L("キーボードで %dP を操作します"), app.active+1))
+			updateTitle()
+		}
+	case vk == 0x7A: // F11
+		toggleFullscreen()
+	case vk == 0x1B: // Esc
+		if app.fullscreen {
+			toggleFullscreen()
+		}
+	case vk == 'P':
+		command(idPause)
+	case vk == 'M':
+		command(idMute)
+	default:
+		return false
+	}
+	return true
+}
+
+// ------------------------------------------------------------------ commands
+
+func command(id int) {
+	switch {
+	case id == idOpen:
+		openDialog()
+	case id == idPickRom:
+		showRomPicker()
+	case id == idReset:
+		if app.core != nil {
+			writeSRAM()
+			app.core.Call("emu_reset")
+			if app.p2 != nil {
+				writeSRAM2()
+				app.p2.core.Call("emu_reset")
+			}
+			tiltReset(1) // extension carts: re-take the level (neutral)
+			if app.p2 != nil {
+				tiltReset(2)
+			}
+			dbgInvalidateMem()   // new game state: no false "changed" bytes
+			audioLogInvalidate() // new game state: no false changes in the audio log
+			showOSD(L("リセットしました"))
+		}
+	case id >= idLinkAudioBase && id < idLinkAudioBase+3:
+		app.cfg.LinkAudio = id - idLinkAudioBase
+		showOSD([]string{L("通信プレイの音声: 操作中の側だけ"), L("通信プレイの音声: 1Pだけ"), L("通信プレイの音声: 両方")}[app.cfg.LinkAudio])
+	case id == idLinkStart:
+		startLink()
+	case id == idLinkStop:
+		stopLink()
+		showOSD(L("通信プレイを終了しました"))
+	case id == idKeyBind:
+		app.bindBackup = app.cfg.Keys
+		app.bindIdx = 0
+		app.keys = 0
+		bindPrompt()
+	case id == idKeyReset:
+		app.cfg.Keys = defaultConfig().Keys
+		saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
+		showOSD(L("キー設定を初期値に戻しました"))
+	case id == idClose:
+		closeROM()
+	case id == idExit:
+		pDestroyWindow.Call(app.hwnd)
+	case id == idOpenRomDir:
+		shellOpen(filepath.Join(app.exeDir, "roms"))
+	case id == idOpenLogDir:
+		shellOpen(filepath.Join(app.exeDir, "logs"))
+	case id == idLangJa || id == idLangEn:
+		setLanguage(id - idLangJa)
+	case id == idOpenSaveDir:
+		shellOpen(filepath.Join(app.exeDir, "saves"))
+	case id == idPluginDir:
+		shellOpen(filepath.Join(app.exeDir, "plugins"))
+	case id == idStateSave:
+		saveState()
+	case id == idStateLoad:
+		loadState()
+	case id > idSlotBase && id <= idSlotBase+9:
+		app.cfg.Slot = id - idSlotBase
+		showOSD(fmt.Sprintf(L("スロット%d を選択"), app.cfg.Slot))
+		updateTitle()
+	case id > idSizeBase && id <= idSizeBase+6:
+		setWindowScale(id - idSizeBase)
+	case id == idFull:
+		toggleFullscreen()
+	case id >= idFilterBase && id < idFilterBase+FilterCount:
+		app.cfg.Filter = id - idFilterBase
+		showOSD(L("フィルター: ") + L(filterNames[app.cfg.Filter]))
+	case id >= idPalBase && id < idPalBase+len(palettes):
+		app.cfg.Palette = id - idPalBase
+		applyPalette()
+		app.prev = nil
+		showOSD(L("パレット: ") + L(palettes[app.cfg.Palette].Name))
+	case id == idBootAnim:
+		app.cfg.BootAnim = !app.cfg.BootAnim
+		if app.core != nil {
+			setOption(app.core, "boot_anim", app.cfg.BootAnim)
+		}
+		if app.cfg.BootAnim {
+			showOSD(L("起動演出: オン（次のROM読み込み・リセットから）"))
+		} else {
+			showOSD(L("起動演出: オフ"))
+		}
+	case id == idForceDMG:
+		app.cfg.ForceDMG = !app.cfg.ForceDMG
+		if app.core != nil && app.dualGame {
+			writeSRAM()
+			setOption(app.core, "force_dmg", app.cfg.ForceDMG)
+			app.core.Call("emu_reset")
+			applyPalette()
+			app.prev = nil
+			if app.cfg.ForceDMG {
+				showOSD(L("白黒（初代ゲームボーイ）モードで再起動しました"))
+			} else {
+				showOSD(L("カラーモードで再起動しました"))
+			}
+		}
+	case id >= idHwBase && id < idHwBase+7:
+		// Core Phase 7: hardware model selection. Unlike force_dmg this
+		// affects every ROM (JOYP/DIV/NR52 initial values), so a loaded
+		// game restarts on the newly selected model.
+		app.cfg.Hardware = id - idHwBase
+		saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
+		if app.core != nil {
+			writeSRAM()
+			setOptionInt(app.core, "hardware", app.cfg.Hardware)
+			app.core.Call("emu_reset")
+			if app.p2 != nil {
+				writeSRAM2()
+				setOptionInt(app.p2.core, "hardware", app.cfg.Hardware)
+				app.p2.core.Call("emu_reset")
+			}
+			applyPalette()
+			app.prev = nil
+			dbgInvalidateMem()   // new game state: no false "changed" bytes
+			audioLogInvalidate() // new game state: no false changes in the audio log
+			showOSD(L("機種: ") + []string{L("自動"), "DMG0", "DMG", "MGB", "SGB", "SGB2", "CGB"}[app.cfg.Hardware])
+		}
+	case id == idPopReduce:
+		app.cfg.PopReduction = !app.cfg.PopReduction
+		applyPalette()
+		if app.cfg.PopReduction {
+			showOSD(L("ポップノイズ軽減: オン"))
+		} else {
+			showOSD(L("ポップノイズ軽減: オフ（実機どおり）"))
+		}
+	case id == idColorCorr:
+		app.cfg.ColorCorrection = !app.cfg.ColorCorrection
+		applyPalette()
+		app.prev = nil
+	case id >= idGhostBase && id < idGhostBase+3:
+		app.cfg.Ghost = id - idGhostBase
+		app.prev = nil
+		showOSD([]string{L("残像: なし"), L("残像: 2フレーム合成"), L("残像: 実機液晶風")}[app.cfg.Ghost])
+	case id == idPause:
+		setPaused(!app.paused)
+	case id == idDebugOpen:
+		openDebugger()
+	case id == idAudioLog:
+		openAudioLog()
+	case id == idDumpOpen:
+		openDumpWindow()
+	case id == idDumpSaveOpen:
+		dumpSaveMenuAction()
+	case id == idDumpRestoreOpen:
+		dumpRestoreMenuAction()
+	case id >= idDumpPluginBase && id < idDumpPluginBase+len(app.dumperPlugins):
+		openDumpPluginWindow(app.dumperPlugins[id-idDumpPluginBase])
+	case id == idFast:
+		app.fastToggle = !app.fastToggle
+	case id == idMute:
+		app.muted = !app.muted
+		if app.muted {
+			showOSD(L("ミュート"))
+		} else {
+			showOSD(L("ミュート解除"))
+		}
+	case id == idPadSelect:
+		openPadSelectWindow()
+	case id == idTiltCalib:
+		tiltCalibOpen()
+	case id == idVolDialog:
+		openVolumeWindow()
+	case id >= idPluginBase && id < idPluginBase+len(app.plugins):
+		p := app.plugins[id-idPluginBase]
+		msgBox(app.hwnd, fmt.Sprintf(L("%s\n\nファイル: %s\n対応拡張子: %s"), p.Name, p.Path, strings.Join(p.Exts, ", ")), L("プラグイン情報"), MB_ICONINFORMATION)
+	case id == idPluginInfo:
+		msgBox(app.hwnd, pluginInfoFrom(app.plugins, app.cartExts, app.cartExt, app.dumperPlugins, app.pluginErrs, app.cartExtErrs, app.dumperErrs), L("プラグイン情報"), MB_ICONINFORMATION)
+	case id == idKeys:
+		msgBox(app.hwnd, keysHelp(), L("操作方法"), MB_ICONINFORMATION)
+	case id == idAbout:
+		core := ""
+		if app.core != nil && app.core.Has("emu_core_version") {
+			core = cstr(app.core.Call("emu_core_version"))
+		} else if len(app.plugins) > 0 && app.plugins[0].Has("emu_core_version") {
+			core = cstr(app.plugins[0].Call("emu_core_version"))
+		}
+		msgBox(app.hwnd, fmt.Sprintf(L("MusashiGB バージョン %s（コア %s）\nプラグイン方式のゲームボーイ / ゲームボーイカラー エミュレータ\n\nコアは plugins フォルダの DLL として読み込まれます。\n仕様は sdk/emu_plugin.h を参照してください。\n動作記録: logs フォルダ"), appVersion, core), L("MusashiGBについて"), MB_ICONINFORMATION)
+	case id >= idRecentBase && id < idRecentBase+len(app.cfg.Recent):
+		loadROM(app.cfg.Recent[id-idRecentBase])
+	}
+	refreshMenuChecks()
+}
+
+// pluginInfoLabelsCurrent builds the translated labels for the info
+// screen from L().
+func pluginInfoLabelsCurrent() pluginInfoLabels {
+	return pluginInfoLabels{
+		console:  L("ゲーム機"),
+		cart:     L("カート"),
+		dumper:   L("吸い出し機"),
+		refused:  L("読み込まなかったもの"),
+		none:     L("なし"),
+		file:     L("ファイル:"),
+		exts:     L("対応拡張子:"),
+		attached: L("← 今のゲームで使用中"),
+	}
+}
+
+// pluginInfoFrom converts the live plugin registries into the
+// plugin info screen text (four sections). The refused list is the
+// three loaders' errs in startup order (cores, carts, dumpers).
+// The cart types are probed here (cartExtTypes) so the pure builder
+// (pluginInfoText, plugininfo.go) stays testable on Linux.
+func pluginInfoFrom(cores []*Plugin, carts []*cartExt, attached *cartExt, dumpers []*dumperPlugin, coreErrs, cartErrs, dumperErrs []string) string {
+	var cs []pluginInfoCore
+	for _, p := range cores {
+		v := ""
+		if p.Has("emu_core_version") {
+			v = cstr(p.Call("emu_core_version"))
+		}
+		cs = append(cs, pluginInfoCore{name: p.Name, version: v, path: p.Path, exts: p.Exts})
+	}
+	var ca []pluginInfoCart
+	for _, e := range carts {
+		ca = append(ca, pluginInfoCart{name: e.name, types: cartExtTypes(e), attached: e == attached})
+	}
+	var du []pluginInfoDumper
+	for _, d := range dumpers {
+		du = append(du, pluginInfoDumper{name: d.name, dispName: d.dispName, dispVersion: d.dispVersion, systems: d.systems})
+	}
+	var refused []string
+	refused = append(refused, coreErrs...)
+	refused = append(refused, cartErrs...)
+	refused = append(refused, dumperErrs...)
+	return pluginInfoText(pluginInfoLabelsCurrent(), cs, ca, du, refused)
+}
+
+func keysHelp() string {
+	return L("ゲーム操作（初期設定。エミュレーション > キー設定... で変更可）\n  十字キー: 矢印キー\n  A: X    B: Z\n  START: Enter    SELECT: Backspace\n  Xboxコントローラー・PS4コントローラー対応（右トリガーで早送り）\n\n機能\n  Ctrl+O  ROMを開く（ウィンドウへのドラッグ&ドロップも可）\n  Ctrl+R  リセット\n  F5 / F7  ステートセーブ / ロード\n  1～9  スロット選択\n  Ctrl+1～6  画面サイズ\n  F9  フィルター切替\n  F11 / Alt+Enter  フルスクリーン（Escで解除）\n  Tab（長押し）  早送り\n  P  一時停止    M  ミュート\n  R（長押し）  赤外線リモコン（ちっちゃいエイリアン）\n  F2  通信プレイ中に操作する側（1P/2P）を切替")
+}
+
+// ------------------------------------------------------------------ wndproc
+
+func wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
+	defer logPanic("window")
+	switch msg {
+	case WM_COMMAND:
+		command(loword(wp))
+		return 0
+	case WM_KEYDOWN, WM_KEYUP:
+		if onKey(int(wp), msg == WM_KEYDOWN, lp&(1<<30) != 0) {
+			return 0
+		}
+	case WM_SYSKEYDOWN:
+		if wp == 0x0D { // Alt+Enter
+			if lp&(1<<30) == 0 {
+				toggleFullscreen()
+			}
+			return 0
+		}
+	case WM_KILLFOCUS:
+		app.keys = 0
+		app.tabDown = false
+		setIR(false) // release the IR remote key if it was held
+	case WM_INPUT:
+		ps4HandleInput(lp)
+		return 0
+	case WM_INPUT_DEVICE_CHANGE:
+		ps4HandleDeviceChange(wp)
+		return 0
+	case WM_ENTERMENULOOP:
+		app.inMenu = true
+	case WM_EXITMENULOOP:
+		app.inMenu = false
+	case WM_DROPFILES:
+		buf := make([]uint16, 1024)
+		pDragQueryFileW.Call(wp, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+		pDragFinish.Call(wp)
+		loadROM(syscall.UTF16ToString(buf))
+		return 0
+	case WM_COPYDATA:
+		// A second instance forwards its ROM argument here (see
+		// singleinstance.go). Bring this window forward and open
+		// the ROM; loadROM closes the current game first, exactly
+		// as a drag-and-drop does.
+		if path, ok := parseInstanceCopyData(lp); ok {
+			pSetForegroundWindow.Call(hwnd)
+			if path != "" {
+				loadROM(path)
+			}
+		}
+		return 0
+	case WM_SIZE:
+		refreshMenuChecks()
+		pInvalidateRect.Call(hwnd, 0, 0)
+		return 0
+	case WM_ERASEBKGND:
+		return 1
+	case WM_PAINT:
+		var ps PAINTSTRUCT
+		pBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		pEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		draw()
+		return 0
+	case WM_DESTROY:
+		pPostQuitMessage.Call(0)
+		return 0
+	}
+	r, _, _ := pDefWindowProcW.Call(hwnd, uintptr(msg), wp, lp)
+	return r
+}
+
+// ------------------------------------------------------------------ main loop
+
+func run() {
+	var msg MSG
+	next := time.Now()
+	for {
+		for {
+			r, _, _ := pPeekMessageW.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, PM_REMOVE)
+			if r == 0 {
+				break
+			}
+			if msg.Message == WM_QUIT {
+				return
+			}
+			// Modeless child windows (volume slider / ROM picker /
+			// debugger / ROM dumper / controller selection / tilt
+			// calibration) behave like dialogs: Tab navigation, Enter =
+			// default button, Esc = cancel. IsDialogMessage handles those
+			// keys; other messages fall through to the normal pump.
+			if app.volWin != 0 || app.pickWin != 0 || dbgWindow() != 0 || app.dumpWin != 0 || audioLogWindow() != 0 || app.padWin != 0 || app.tiltWin != 0 {
+				handled := false
+				if app.volWin != 0 {
+					if v, _, _ := pIsDialogMessageW.Call(app.volWin, uintptr(unsafe.Pointer(&msg))); v != 0 {
+						handled = true
+					}
+				}
+				if !handled && app.pickWin != 0 {
+					if v, _, _ := pIsDialogMessageW.Call(app.pickWin, uintptr(unsafe.Pointer(&msg))); v != 0 {
+						handled = true
+					}
+				}
+				if !handled && dbgWindow() != 0 {
+					if v, _, _ := pIsDialogMessageW.Call(dbgWindow(), uintptr(unsafe.Pointer(&msg))); v != 0 {
+						handled = true
+					}
+				}
+				if !handled && app.dumpWin != 0 {
+					if v, _, _ := pIsDialogMessageW.Call(app.dumpWin, uintptr(unsafe.Pointer(&msg))); v != 0 {
+						handled = true
+					}
+				}
+				if !handled && audioLogWindow() != 0 {
+					if v, _, _ := pIsDialogMessageW.Call(audioLogWindow(), uintptr(unsafe.Pointer(&msg))); v != 0 {
+						handled = true
+					}
+				}
+				if !handled && app.padWin != 0 {
+					if v, _, _ := pIsDialogMessageW.Call(app.padWin, uintptr(unsafe.Pointer(&msg))); v != 0 {
+						handled = true
+					}
+				}
+				if !handled && app.tiltWin != 0 {
+					if v, _, _ := pIsDialogMessageW.Call(app.tiltWin, uintptr(unsafe.Pointer(&msg))); v != 0 {
+						handled = true
+					}
+				}
+				if handled {
+					continue
+				}
+			}
+			pTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
+			pDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
+		}
+		// ROM dumper progress / completion (main thread only). Runs
+		// every iteration, even with no ROM loaded or while paused.
+		dumpTick()
+		// Tilt calibration readout: live even with no ROM loaded or
+		// while paused (tiltTick also calls it once per emulated frame).
+		tiltCalibFrameTick()
+		now := time.Now()
+		if app.core == nil || app.paused {
+			time.Sleep(15 * time.Millisecond)
+			next = now
+			dbgRefresh() // the debugger stays live while paused
+			audioLogRefresh()
+			continue
+		}
+		if now.Before(next) {
+			d := next.Sub(now)
+			if d > 2*time.Millisecond {
+				d = time.Millisecond
+			}
+			time.Sleep(d)
+			continue
+		}
+		pollPad()
+		fast := app.fastToggle || app.tabDown || app.fastHold
+		app.fastHold = false
+		if app.audio.ok && !fast {
+			// Audio is the master clock: keep ~4 buffers (~67 ms) queued, never drop or starve.
+			ran := 0
+			for app.audio.Queued() < app.cfg.AudioBuffers && ran < 4 {
+				emulateFrame(false)
+				ran++
+			}
+			dbgRefresh()
+			audioLogRefresh()
+			if ran == 0 {
+				time.Sleep(time.Millisecond)
+			}
+			next = time.Now()
+			continue
+		}
+		fps := 59.7275
+		if app.core.Has("emu_fps_milli") {
+			fps = float64(app.core.Call("emu_fps_milli")) / 1000
+		}
+		emulateFrame(fast)
+		dbgRefresh()
+		audioLogRefresh()
+		next = next.Add(time.Duration(float64(time.Second) / fps))
+		if now.Sub(next) > 100*time.Millisecond {
+			next = now
+		}
+	}
+}
+
+func emulateFrame(fast bool) {
+	if app.p2 != nil {
+		emulateLinked(fast)
+		return
+	}
+	// UI Phase 8: the core is the single breakpoint/watchpoint path.
+	// emulateFrame runs the whole frame (emu_run_frame) and checks
+	// DebugStop() after it; a core stop pauses the game. The 64-T
+	// slice-polling path (emulateFrameDbg) was retired: two paths made
+	// "which path stopped it" ambiguous and were a bug nest, so the
+	// core path is the only one now (作者's decision 2026-12-03).
+	// Link play never reaches here (emulateLinked above), so a stop
+	// in one linked core cannot desync the pair.
+	p := app.core
+	frames := 1
+	if fast {
+		frames = 4
+	}
+	p.Call("emu_set_input", uintptr(app.keys|app.padKeys))
+	p.Call("emu_set_time", uintptr(time.Now().Unix()))
+	for i := 0; i < frames; i++ {
+		tiltTick() // extension carts: one tilt input per emulated frame
+		p.Call("emu_run_frame")
+		n := int(p.Call("emu_audio_read", uintptr(unsafe.Pointer(&app.audioBuf[0])), 8192))
+		if i == 0 && !fast && n > 0 {
+			vol := app.cfg.Volume
+			if app.muted {
+				vol = 0 // still queue silence so the audio clock keeps pacing the game
+			}
+			app.audio.Push(app.audioBuf[:n*2], vol)
+		}
+		captureFrame()
+		draw()
+		if time.Since(app.sramTimer) > 3*time.Second {
+			app.sramTimer = time.Now()
+			if p.Call("emu_sram_dirty") != 0 {
+				writeSRAM()
+			}
+		}
+		if stop := p.DebugStop(); stop != 0 {
+			dbgOnStop(stop)
+			setPaused(true)
+			dbgRefresh()
+			return
+		}
+	}
+	// MBC5 rumble -> 1P DS4 vibration (USB only, v0.7.9): once per
+	// emulated frame, sent only when the motor state changed.
+	rumbleTick()
+}
+
+func captureFrame() { app.shown = capture(app.core, &app.frame, &app.prev) }
+
+// capture copies a core's framebuffer and applies the LCD ghosting setting.
+func capture(p *Plugin, frame *Image, prevp *[]uint32) *Image {
+	w, h := int(p.Call("emu_width")), int(p.Call("emu_height"))
+	ptr := p.Call("emu_framebuffer")
+	if ptr == 0 || w <= 0 || h <= 0 {
+		return nil
+	}
+	ensure(frame, w, h)
+	src := unsafe.Slice((*uint32)(unsafe.Pointer(ptr)), w*h)
+	copy(frame.Pix, src)
+	// Core Phase 8 Stage 3: no LCD ghosting on SGB frames (256x224 is
+	// SNES output, not a DMG LCD).
+	if app.cfg.Ghost > 0 && !(w == 256 && h == 224) {
+		// prev holds [raw previous frame | previous output]. The DMG LCD is slow, so games that
+		// draw objects every other frame (flicker multiplexing) are seen blended on hardware.
+		if len(*prevp) != 2*w*h {
+			*prevp = make([]uint32, 2*w*h)
+			copy((*prevp)[:w*h], frame.Pix)
+			copy((*prevp)[w*h:], frame.Pix)
+		}
+		raw, out := (*prevp)[:w*h], (*prevp)[w*h:]
+		for i, c := range frame.Pix {
+			v := blend(c, raw[i]) // exact average of the last two frames: 30 Hz flicker disappears
+			raw[i] = c
+			if app.cfg.Ghost == 2 {
+				v = blendToward(v, out[i]) // extra persistence: trails on moving objects
+			}
+			out[i] = v
+			frame.Pix[i] = v
+		}
+	}
+	return frame
+}
+
+func draw() {
+	hdc, _, _ := pGetDC.Call(app.hwnd)
+	defer pReleaseDC.Call(app.hwnd, hdc)
+	cw, ch := clientSize()
+	if cw <= 0 || ch <= 0 {
+		return
+	}
+	if app.core == nil || app.shown == nil {
+		pPatBlt.Call(hdc, 0, 0, uintptr(cw), uintptr(ch), BLACKNESS)
+		drawText(hdc, 16, 16, L("ROMを開いてください（Ctrl+O またはドラッグ&ドロップ）"))
+		drawOSD(hdc, cw, ch)
+		return
+	}
+	if app.p2 == nil || app.p2.shown == nil {
+		x, y, _, _ := drawScreen(hdc, app.shown, &app.work, 0, 0, cw, ch)
+		drawStatus(hdc, x, y)
+		drawOSD(hdc, cw, ch)
+		return
+	}
+	half := (cw - 8) / 2
+	x1, y1, w1, h1 := drawScreen(hdc, app.shown, &app.work, 0, 0, half, ch)
+	x2, y2, w2, h2 := drawScreen(hdc, app.p2.shown, &app.p2.work, half+8, 0, cw-half-8, ch)
+	pPatBlt.Call(hdc, uintptr(half), 0, 8, uintptr(ch), BLACKNESS)
+	// mark the console the keyboard controls
+	mark := func(x, y, w, h int, on bool) {
+		if !on {
+			return
+		}
+		pPatBlt.Call(hdc, uintptr(x), uintptr(y+h-3), uintptr(w), 3, 0x00FF0062) // WHITENESS
+	}
+	mark(x1, y1, w1, h1, app.active == 0)
+	mark(x2, y2, w2, h2, app.active == 1)
+	drawText(hdc, x1+6, y1+4, "1P")
+	drawText(hdc, x2+6, y2+4, "2P")
+	drawStatus(hdc, x1+40, y1)
+	drawOSD(hdc, cw, ch)
+}
+
+func drawStatus(hdc uintptr, x, y int) {
+	if app.fastToggle || app.tabDown {
+		drawText(hdc, x+8, y+8, L("▶▶ 早送り"))
+	}
+	if app.paused {
+		drawText(hdc, x+8, y+8, L("❚❚ 一時停止"))
+	}
+}
+
+// drawScreen draws src scaled into the area (ax, ay, aw, ah), keeping the aspect ratio, and
+// returns the destination rectangle.
+func drawScreen(hdc uintptr, src *Image, work *Image, ax, ay, aw, ah int) (int, int, int, int) {
+	dw, dh := aw, aw*src.H/src.W
+	if dh > ah {
+		dh = ah
+		dw = ah * src.W / src.H
+	}
+	// prefer exact integer scaling when it fills at least 90% of the space
+	if k := min(aw/src.W, ah/src.H); k >= 1 && k*src.H*10 >= dh*9 {
+		dw, dh = k*src.W, k*src.H
+	}
+	dx, dy := ax+(aw-dw)/2, ay+(ah-dh)/2
+	img, smooth := applyFilter(app.cfg.Filter, src, work, dh)
+	bmi := BITMAPINFO{Header: BITMAPINFOHEADER{
+		BiSize: uint32(unsafe.Sizeof(BITMAPINFOHEADER{})), BiWidth: int32(img.W), BiHeight: -int32(img.H),
+		BiPlanes: 1, BiBitCount: 32,
+	}}
+	if smooth {
+		pSetStretchBltMode.Call(hdc, HALFTONE)
+		pSetBrushOrgEx.Call(hdc, 0, 0, 0)
+	} else {
+		pSetStretchBltMode.Call(hdc, COLORONCOLOR)
+	}
+	pStretchDIBits.Call(hdc, uintptr(dx), uintptr(dy), uintptr(dw), uintptr(dh), 0, 0, uintptr(img.W), uintptr(img.H),
+		uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&bmi)), DIB_RGB_COLORS, SRCCOPY)
+	// black bars inside the area
+	if dx > ax {
+		pPatBlt.Call(hdc, uintptr(ax), uintptr(ay), uintptr(dx-ax), uintptr(ah), BLACKNESS)
+		pPatBlt.Call(hdc, uintptr(dx+dw), uintptr(ay), uintptr(ax+aw-dx-dw), uintptr(ah), BLACKNESS)
+	}
+	if dy > ay {
+		pPatBlt.Call(hdc, uintptr(ax), uintptr(ay), uintptr(aw), uintptr(dy-ay), BLACKNESS)
+		pPatBlt.Call(hdc, uintptr(ax), uintptr(dy+dh), uintptr(aw), uintptr(ay+ah-dy-dh), BLACKNESS)
+	}
+	return dx, dy, dw, dh
+}
+
+func drawText(hdc uintptr, x, y int, s string) {
+	old, _, _ := pSelectObject.Call(hdc, app.font)
+	pSetBkMode.Call(hdc, TRANSPARENT)
+	t := syscall.StringToUTF16(s)
+	n := uintptr(len(t) - 1)
+	pSetTextColor.Call(hdc, 0x000000)
+	pTextOutW.Call(hdc, uintptr(x+2), uintptr(y+2), uintptr(unsafe.Pointer(&t[0])), n)
+	pSetTextColor.Call(hdc, 0xFFFFFF)
+	pTextOutW.Call(hdc, uintptr(x), uintptr(y), uintptr(unsafe.Pointer(&t[0])), n)
+	pSelectObject.Call(hdc, old)
+}
+
+func drawOSD(hdc uintptr, cw, ch int) {
+	if app.osd != "" && time.Now().Before(app.osdUntil) {
+		drawText(hdc, 12, ch-36, app.osd)
+	}
+}
