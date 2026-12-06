@@ -187,3 +187,27 @@ MIT License — KuroiLoliko (MusashiGBProject)
 ホームページ: <https://kuroiloliko.com/>
 
 APUの一部（CH4カウンタモデル、矩形波のトリガ遅延＋起動抑制）はSameBoy（Expatライセンス）から派生しています。詳細は `LICENSE-SameBoy.txt` を参照してください。
+
+## 寄付について
+
+🐾 MusashiGB を気に入ってくれたら
+
+MusashiGB は、非営利で作っているゲームボーイのエミュレータです。開発者への寄付は受け付けていません。
+
+もし「何かお返ししたいな」と思ってくれたら、代わりに、病気と闘う子どもたちを応援してもらえるとうれしいです。
+
+• 🎗️ St. Jude Children's Research Hospital（セントジュード小児研究病院）
+https://www.stjude.org/give.html
+
+寄付をするかどうか、いくらにするかは自由です。寄付しなくても、MusashiGB はすべての機能を使えます。
+寄付はセントジュードの公式ページで直接行われます。MusashiGB の開発者がお金を受け取ることはありません。また、MusashiGB はセントジュードとは関係のない、個人のプロジェクトです。
+
+🐾 If you enjoy MusashiGB
+
+MusashiGB is a non-profit Game Boy emulator. We don't accept donations.
+
+If you'd like to give something back, please consider supporting children fighting illness instead:
+
+• 🎗️ St. Jude Children's Research Hospital — https://www.stjude.org/give.html
+
+Donating is completely optional, and every feature of MusashiGB is free. Donations go directly to St. Jude through their official page; the MusashiGB developers never receive any money. MusashiGB is an independent project and is not affiliated with St. Jude.
