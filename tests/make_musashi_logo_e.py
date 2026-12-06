@@ -4,74 +4,140 @@ tiles (96x16 px, 2bpp) for the built-in boot logo animation. Outputs a C
 array + a PPM preview.
 
 Layout: 24 tiles (tiles 1-24), rows 8-9, cols 4-15 of the BG map.
-  - kanji (32x14 px) at x=20, rows 1-14 of the 16px logo area
-  - "GB" (8x8 glyphs) at x=58, rows 4-11
+  - kanji 武 (14x14) at x=18, rows 1-14
+  - kanji 蔵 (14x14) at x=34, rows 1-14
+  - "G" (12x14) at x=52, rows 1-14
+  - "B" (11x14) at x=66, rows 1-14
+  Total content 59 px wide, margins 18 (left) / 19 (right).
 Colors: bit=1 -> color 1 (dark), bit=0 -> color 0 (light).
 2bpp: low plane = bitmap bits, high plane = 0x00.
 Same tile format as make_musashi_logo.py (the "MusashiGB" text logo).
 
-The kanji bitmap below is the approved variant-E artwork: it was traced
-pixel-for-pixel from the reference sheet logo_kanji3.png (variant E,
-"fixed: kanji MUSASHI + GB", chosen by the author 2026-12-06). Re-rendering
-the kanji from the NotoSansCJK font with PIL does NOT reproduce the sheet
-(the strokes come out thinner; best attempt differed in ~27% of pixels),
-so the approved pixels are embedded here verbatim. The script verifies
-them against the sheet when it is present (see --sheet).
-The "GB" glyphs are the same 8x8 glyphs as make_musashi_logo.py and match
-the sheet exactly.
+The kanji are the author's own hand-drawn 14-dot characters
+("14ドット_武" / "14ドット_蔵", 2026-12-06), embedded here verbatim.
+They replace the font-rendered kanji from the approved sheet
+logo_kanji3.png (variant E). The script verifies the embedded kanji
+against ~/workspace/user/files/14dot_kanji.txt (see --kanji-file).
+Do NOT edit the kanji pixels: the dot positions and row count are the
+author's design; changing them breaks the balance of the characters.
+
+The "GB" glyphs are custom 14-dot-tall letters drawn to match the
+kanji's size and stroke weight (~2 px). They are NOT the 8x8 font
+glyphs: the old 8x8 "GB" (even boldened and raised one line) looked
+small next to the 14-dot kanji.
 """
 
 import argparse
+import hashlib
 import os
 import sys
 
-# Kanji "Musashi" (武蔵), 32 wide x 14 tall, '#' = dark pixel.
-# x=20..51, logo rows 1..14. Traced from logo_kanji3.png variant E
-# (each logical pixel is a uniform 6x6 block in the sheet).
-KANJI = [
-    ".........##.#........#....##....",
-    ".#######.##.##...###############",
-    ".........##..##..##############.",
-    ".........##..........#....#..#..",
-    "################...##.#########.",
-    "################..##############",
-    ".....#....#.......##......##....",
-    ".##.##....##......##########.##.",
-    ".##.#####.##......###.##..##.#..",
-    ".##.#####.##......############..",
-    ".##.##....##......###....#.###..",
-    ".##.##....##......#.######.##...",
-    ".##.##.....##..#.##.#.##...##...",
-    ".##.######.##.##.##.#########.##",
+# Kanji 武 (14x14), '■' = dark pixel. Hand-drawn by the author
+# (14ドット_武, 2026-12-06). Do NOT modify.
+KANJI_TAKE = [
+    "□□□□□□□□□□■■□□",
+    "□■■■■■■■□□■■■□",
+    "□□□□□□□□□□■■□□",
+    "■■■■■■■■■■■■■■",
+    "□□□□■□□□□□■■□□",
+    "□□□□■□□□□□■■□□",
+    "□■□□■■■■□□■■□□",
+    "□■□□■□□□□□■■□□",
+    "□■□□■□□□□■■■□□",
+    "□■□□■□■■■□■■□□",
+    "□■□■■■□□□□■■■□",
+    "□■■■□□□□□□□■■■",
+    "■■■■□□□□□□□□■■",
+    "□□□□□□□□□□□■□■",
 ]
 
-# 8x8 glyphs, one byte per row, MSB = leftmost pixel (same as
-# make_musashi_logo.py).
-GLYPHS = {
-    'G': [0x7C, 0x82, 0x80, 0x80, 0x8E, 0x82, 0x82, 0x7C],
-    'B': [0xFC, 0x82, 0x82, 0xFC, 0x82, 0x82, 0x82, 0xFC],
-}
+# Kanji 蔵 (14x14), '■' = dark pixel. Hand-drawn by the author
+# (14ドット_蔵, 2026-12-06). Do NOT modify.
+KANJI_KURA = [
+    "□□□■■□□□□□■■□□",
+    "■■■■■■■■■■■■■■",
+    "□□□■■□□□□□■■□□",
+    "□□□□□□□□□□■■□□",
+    "□□■■■■■■■■■■■■",
+    "□□■□□■□□■□■■□□",
+    "□□■□■■■■■■■■□□",
+    "□□■□■□■□■□■■□□",
+    "□□■□■■■■■■■□□■",
+    "□□■□■□■□■□■■■□",
+    "□■■□■■■■■■■□□□",
+    "□■□□■□□■□□■■■□",
+    "■□□□□□□□□■□■■■",
+    "□□□□□□□□■□□□■■",
+]
+
+# "G" (12x14) and "B" (11x14), '#' = dark pixel. Custom letters drawn
+# at the kanji's height with ~2 px strokes. B's counters stay 6x4 open,
+# G's interior stays open, top-right mouth open (G, not O).
+GLYPH_G = [
+    "..########..",
+    ".##########.",
+    ".##......##.",
+    ".##.........",
+    ".##.........",
+    ".##.........",
+    ".##.........",
+    ".##...#####.",
+    ".##...#####.",
+    ".##......##.",
+    ".##......##.",
+    ".##......##.",
+    ".##########.",
+    "..########..",
+]
+
+GLYPH_B = [
+    ".########..",
+    "##########.",
+    "##......##.",
+    "##......##.",
+    "##......##.",
+    "##......##.",
+    "##########.",
+    "##########.",
+    "##......##.",
+    "##......##.",
+    "##......##.",
+    "##......##.",
+    "##########.",
+    ".########..",
+]
 
 W, H = 96, 16
-KANJI_X = 20
-GB_X = 58
-GB_Y = 4
+TAKE_X = 18
+KURA_X = 34
+G_X = 52
+B_X = 66
+GLYPH_Y = 1  # all glyphs are 14 tall: rows 1-14
 
 
 def build_bitmap():
     # bitmap[y][x], 1 = dark pixel
     bmp = [[0] * W for _ in range(H)]
-    for r, row in enumerate(KANJI):
-        assert len(row) == 32
+    for r, row in enumerate(KANJI_TAKE):
+        assert len(row) == 14
+        for c, ch in enumerate(row):
+            if ch == '■':
+                bmp[GLYPH_Y + r][TAKE_X + c] = 1
+    for r, row in enumerate(KANJI_KURA):
+        assert len(row) == 14
+        for c, ch in enumerate(row):
+            if ch == '■':
+                bmp[GLYPH_Y + r][KURA_X + c] = 1
+    for r, row in enumerate(GLYPH_G):
+        assert len(row) == 12
         for c, ch in enumerate(row):
             if ch == '#':
-                bmp[1 + r][KANJI_X + c] = 1
-    for ci, ch in enumerate('GB'):
-        g = GLYPHS[ch]
-        for r in range(8):
-            for c in range(8):
-                if (g[r] >> (7 - c)) & 1:
-                    bmp[GB_Y + r][GB_X + ci * 8 + c] = 1
+                bmp[GLYPH_Y + r][G_X + c] = 1
+    for r, row in enumerate(GLYPH_B):
+        assert len(row) == 11
+        for c, ch in enumerate(row):
+            if ch == '#':
+                bmp[GLYPH_Y + r][B_X + c] = 1
     return bmp
 
 
@@ -91,40 +157,43 @@ def to_tiles(bmp):
     return tiles
 
 
-def check_sheet(path, bmp):
-    """Compare the assembled bitmap against the E variant in the sheet.
-    The sheet band is 576x84 at 6x scale, x offset 16, E band y offset 166;
-    it shows logo rows 1..14."""
-    try:
-        from PIL import Image
-    except ImportError:
-        print("sheet check skipped: PIL not available")
-        return True
+def check_kanji_file(path):
+    """Compare the embedded kanji against the author's file
+    14dot_kanji.txt. The file holds the two 14x14 blocks (武 then 蔵);
+    each block is 14 consecutive lines of only ■/□, 14 chars each.
+    Returns True on an exact match, False otherwise."""
     if not os.path.exists(path):
-        print("sheet check skipped: %s not found" % path)
+        print("kanji check skipped: %s not found" % path)
         return True
-    im = Image.open(path).convert('L')
-    diff = 0
-    for r in range(14):
-        for c in range(96):
-            dark = 0
-            for dy in range(6):
-                for dx in range(6):
-                    if im.getpixel((16 + c * 6 + dx, 166 + r * 6 + dy)) < 128:
-                        dark += 1
-            want = 1 if dark >= 18 else 0
-            if bmp[1 + r][c] != want:
-                diff += 1
-    print("sheet check vs %s: %d differing pixels / 1344" % (path, diff))
-    return diff == 0
+    with open(path, encoding='utf-8') as f:
+        lines = [ln.rstrip('\n') for ln in f]
+    blocks = []
+    cur = []
+    for ln in lines:
+        if len(ln) == 14 and set(ln) <= set('■□'):
+            cur.append(ln)
+        else:
+            if cur:
+                blocks.append(cur)
+                cur = []
+    if cur:
+        blocks.append(cur)
+    if len(blocks) != 2 or len(blocks[0]) != 14 or len(blocks[1]) != 14:
+        print("kanji check FAIL: %s does not hold two 14x14 blocks" % path)
+        return False
+    diff_take = sum(1 for a, b in zip(blocks[0], KANJI_TAKE) for x, y in zip(a, b) if x != y)
+    diff_kura = sum(1 for a, b in zip(blocks[1], KANJI_KURA) for x, y in zip(a, b) if x != y)
+    print("kanji check vs %s: 武 %d differing pixels, 蔵 %d differing pixels"
+          % (path, diff_take, diff_kura))
+    return diff_take == 0 and diff_kura == 0
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--sheet', default=os.path.expanduser(
-        '~/workspace/logo_kanji3.png'))
+    ap.add_argument('--kanji-file', default=os.path.expanduser(
+        '~/workspace/user/files/14dot_kanji.txt'))
     ap.add_argument('--ppm', default='/tmp/musashi_logo_e.ppm')
-    ap.add_argument('--no-sheet-check', action='store_true')
+    ap.add_argument('--no-kanji-check', action='store_true')
     args = ap.parse_args()
 
     bmp = build_bitmap()
@@ -134,8 +203,8 @@ def main():
         print(''.join('#' if p else '.' for p in row))
 
     ok = True
-    if not args.no_sheet_check:
-        ok = check_sheet(args.sheet, bmp)
+    if not args.no_kanji_check:
+        ok = check_kanji_file(args.kanji_file)
 
     tiles = to_tiles(bmp)
 
@@ -159,10 +228,10 @@ def main():
                     f.write(bytes([v, v, v]) * S)
     print("\nPPM written to %s" % args.ppm)
 
-    import hashlib
     print("tiles md5: %s" % hashlib.md5(bytes(tiles)).hexdigest())
     if not ok:
-        print("ERROR: bitmap does not match the reference sheet", file=sys.stderr)
+        print("ERROR: embedded kanji does not match the author's file",
+              file=sys.stderr)
         return 1
     return 0
 
