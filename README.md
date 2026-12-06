@@ -1,48 +1,187 @@
 # MusashiGB
 
 プラグイン方式のゲームボーイ / ゲームボーイカラー エミュレータ（Windows 10/11 64bit）。
-カートリッジの吸い出し（ROM・セーブ）→ そのまま起動して遊ぶ → 引っかかったらライブデバッガで調べる、までを 1 本のソフトで。日本語 / 英語の UI。
 
-A plugin-based Game Boy / Game Boy Color emulator for Windows. Dump a cartridge (ROM + save), play it, and inspect it with a live debugger — in one program, with a Japanese UI.
+カートリッジの吸い出し（ROM・セーブ）から、そのまま起動して遊ぶこと、ライブデバッガで動作を調べることまでを1本のソフトで行えます。日本語 / 英語のUIに対応しています。
 
 ## 名前について
 
 MusashiGB という名前は、作者の愛犬ムサシからとりました。
-ムサシの名前がこの先もずっと残るように、という願いをこめています。
-どうか、このソフトを悪いことに使わないでください。
+
+ムサシの名前がこの先もずっと残るように、という願いをこめています。どうか、このソフトを悪いことに使わないでください。
 
 ## 対応範囲
 
-- ゲームボーイ（白黒）とゲームボーイカラー：倍速モード、VRAM/WRAM バンク、HDMA など
+- ゲームボーイ（白黒）とゲームボーイカラー：倍速モード、VRAM/WRAMバンク、HDMAなど
 - スーパーゲームボーイ：カラーパレット・ボーダー表示・マルチプレイ（コア側）
 - 機種選択：自動 / DMG0 / DMG / MGB / SGB / SGB2 / CGB
-- カートリッジ：ROM のみ / MBC1 / MBC1M / MBC2 / MBC3（時計つき）/ MBC30 / MBC5 / TAMA5（時計つき）/ HuC1 / HuC3（時計つき）
-- カートリッジ拡張：plugins フォルダに `cart_*.dll` を置くと、その種類のカートリッジが動きます（MBC7 などは別配布のプラグインが必要です）
-- 吸い出し機プラグイン：`dumper_*.dll` でカートリッジの ROM・セーブを吸い出せます
-- 画面フィルター：内蔵 5 種＋プラグイン（`filter_*.dll`）
+- カートリッジ：ROMのみ / MBC1 / MBC1M / MBC2 / MBC3（時計つき）/ MBC30 / MBC5 / TAMA5（時計つき）/ HuC1 / HuC3（時計つき）
+- カートリッジ拡張：`plugins` フォルダに `cart_*.dll` を置くと、その種類のカートリッジが動きます（MBC7などは別配布のプラグインが必要です）
+- 吸い出し機プラグイン：`dumper_*.dll` でカートリッジのROM・セーブを吸い出せます
+- 画面フィルター：内蔵5種＋プラグイン（`filter_*.dll`）
 
-## 精度の目安
+## 精度・互換性テスト
 
-- 自前マニフェスト（Mooneye・Mealybug・Blargg・dmg-acid2 など全 163 本）：143 本合格
-- Mooneye: 82/105　Mealybug-tearoom-tests（DMG）: 24/24　dmg-acid2: 参照画像と完全一致
-- Blargg: cpu_instrs / instr_timing / mem_timing / halt_bug / dmg_sound / cgb_sound 合格
+MusashiGB v0.8.6 では、自前のテストマニフェスト163本を使用して検証しています。
+
+以下は、各テストスイートの個別結果と、自前マニフェスト全体の測定結果です。テストごとに判定方法や測定条件は異なります。
+
+| テスト | 結果 |
+|---|---:|
+| 自前マニフェスト | 143 PASS / 17 FAIL / 3 no-verdict |
+| Mooneye | 85/105 |
+| Mealybug-tearoom-tests（DMG） | 24/24 |
+| Blargg CPU tests | 6/6 |
+| Blargg DMG sound tests | 13/13 |
+| Blargg CGB sound tests | 12/12 |
+| dmg_sound | PASS |
+| cgb_sound | PASS |
+| dmg-acid2 | PASS（参照画像と完全一致） |
+
+### 測定条件
+
+- 自前マニフェストは、ブートROMを使用しない条件で測定しています。
+- テストランナーは現行の `gb.c` から再ビルドして実行しています。
+- マニフェストはMooneye 105本、Blargg CPU 6本、Blargg DMG音シングル13本、Blargg CGB音シングル12本、dmg_sound 1本、cgb_sound 1本、Mealybug 24本、dmg-acid2 1本の合計163本です。
+- 今回の測定では、ベースラインとの比較で退行が0本となり、GATE PASSを確認しています。全163本が合格したという意味ではありません。
+- STD・CGBの両マニフェストで143 PASS / 17 FAIL / 3 no-verdictを確認しています。ただし、CGBマニフェスト内のMealybug 24本はDMG測定の繰り返しであり、CGBモードでの測定ではありません。
+
+### 個別テストの内容
+
+**Mooneye**
+
+現行の測定結果は85/105です。ブート関連のテストを含むため、ブートROMを使用しない測定条件での結果です。
+
+**Mealybug-tearoom-tests**
+
+DMGの期待画像24枚と、600フレーム実行後の画像をピクセル単位で比較しています。結果は24/24、差分0/23040です。
+
+**Blargg**
+
+CPUテスト6本、DMG音シングル13本、CGB音シングル12本、およびdmg_sound・cgb_soundの合格を確認しています。
+
+CPUテストには以下を含みます。
+
+- cpu_instrs
+- instr_timing
+- mem_timing
+- mem_timing-2
+- halt_bug
+- interrupt_time
+
+**dmg-acid2**
+
+600フレーム実行後の画像を参照画像と比較し、差分0/23040を確認しています。
+
+### HuC1 専用テスト
+
+HuC1については、合成ROMと専用テストプログラムによる17項目の検証で17/17 checks passedを確認しています。
+
+また、自作プローブによる別途の検証では35/35 PASSを確認しています。
+
+これらは合成ROM・自作プローブによる検証であり、実機カートリッジでの検証結果ではありません。
+
+### 既知の制限・未合格項目
+
+自前マニフェストの17 FAILは、ブート関連11本と非ブート関連6本です。
+
+非ブート関連の6本は以下です。
+
+- vblank_stat_intr-C
+- hblank_ly_scx_timing-GS
+- intr_2_mode0_timing_sprites
+- lcdon_timing-GS
+- lcdon_write_timing-GS
+- unused_hwio-C
+
+`unused_hwio-C` はテスト側の誤りとして記録されています。
+
+なお、別途v0.8.4のgb.cで実ブートROMを使用した測定も行っています。この条件では、マニフェスト全体が133 PASS / 26 FAIL / 4 no-verdictとなりました。ブート関連11本が合格する結果にはなっていません。
+
+そのため、本READMEに記載する143/163は、ブートROMを使用しない測定条件での結果です。
+
+## テストの再現方法
+
+### マニフェストランナー
+
+テストランナーは `src/test/run_testrom.c` です。コアの `gb.c` を取り込んでビルドするヘッドレステスト用プログラムです。
+
+ビルド例：
+
+```sh
+cd src/test
+cc -O2 -o run run_testrom.c
+```
+
+実行形式：
+
+```sh
+./run manifest <manifest.tsv> <outdir> [--baseline <baseline.tsv>]
+```
+
+マニフェストTSVには、テスト名、ROM、機種、フレーム数、テストスイート、判定方式、期待値を記載しています。
+
+判定方式は主に以下の2種類です。
+
+- `auto`：シリアル出力と期待値を照合
+- `image-mealybug` / `image-acid2`：期待画像とピクセル単位で比較
+
+`--baseline` を指定すると、ベースライン出力と比較して退行の有無を確認できます。
+
+**測定時の注意**
+
+1. テストランナーは、測定対象の現行 `gb.c` から毎回ビルドしてください。古いバイナリを使用すると、現在のソースと異なる結果になる可能性があります。
+2. テスト ROM が見つからないと「ROM not found」と出て、GATE は FAIL（終了コード 1）になります。
+3. 公開されている143/163の結果は、ブートROMを使用しない条件での測定です。
+
+### テストROMの入手先
+
+- Mooneye：<https://github.com/Gekkio/mooneye-test-suite>
+- Mooneye ビルド済みROM：<https://gekkio.fi/files/mooneye-test-suite/>
+- Mealybug-tearoom-tests：<https://github.com/mattcurrie/mealybug-tearoom-tests>
+- Blargg：<http://blargg.8bitalley.com/parodius/gb-tests/>
+- dmg-acid2：<https://github.com/mattcurrie/dmg-acid2>
+
+Mealybugとdmg-acid2の画像判定では、期待画像を `.shade` ファイルに変換して使用します。変換スクリプトは `tests/gen_shademaps.py` です。
+
+HuC1専用テストは外部ROMを必要とせず、`src/test/huc1_test.c` と `src/test/probe_huc1.c` を使用します。
 
 ## ダウンロード
 
-- 本体：[MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新の zip をダウンロードして展開するだけです。
-- プラグイン：公式プラグイン集 [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases) から zip をダウンロードし、plugins フォルダを MusashiGB のフォルダに上書きしてください。
+- 本体： [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新のzipをダウンロードして展開してください。
+- プラグイン： [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases) からzipをダウンロードし、`plugins` フォルダをMusashiGBのフォルダに上書きしてください。
 
-ROM は同梱されていません。自分で吸い出した ROM を `roms` フォルダに入れて遊んでください。ブート ROM も同梱されていません（自分のダンプを `bios` フォルダに置けます）。
+ROMは同梱されていません。自分で吸い出したROMを `roms` フォルダに入れて遊んでください。
 
-詳しい使い方は zip の中の README.txt（日本語）/ README_EN.txt（英語）を見てください。
+ブートROMも同梱されていません。使用する場合は、自分で用意したものを `bios` フォルダに置いてください。
+
+詳しい使い方は、zipの中のREADME.txt（日本語）/ README_EN.txt（英語）を見てください。
 
 ## プラグイン
 
-公式プラグイン集 [etc_Plug-in](https://github.com/se1naxx/etc_Plug-in)（ジャイロ操作・吸い出し機）。プラグインの作り方は [etc_Plug-in の PLUGIN_GUIDE.md](https://github.com/se1naxx/etc_Plug-in/blob/main/docs/PLUGIN_GUIDE.md) を参照してください。
+公式プラグイン集：[etc_Plug-in](https://github.com/se1naxx/etc_Plug-in)
+
+ジャイロ操作（カートリッジ拡張）・吸い出し機などのプラグインを配布しています。
+
+### プラグインAPI
+
+プラグインAPIは3種類あります。
+
+| API | バージョン | 対応する本体 |
+|---|---|---|
+| cart（カートリッジ拡張） | v1 | v0.8.1以降 |
+| dumper（吸い出し機） | v1 | v0.8.3以降 |
+| filter（画面フィルター） | v1 | v0.8.6以降 |
+
+APIの構造体・関数契約は追加のみ（append-only）を原則としています。既存の順序や意味を変更する場合は、APIバージョンを上げる必要があります。
+
+プラグインの作り方は、[etc_Plug-in の PLUGIN_GUIDE.md](https://github.com/se1naxx/etc_Plug-in/blob/main/docs/PLUGIN_GUIDE.md) を参照してください。
 
 ## ライセンス
 
 MIT License — KuroiLoliko (MusashiGBProject)
-連絡先: otayori@kuroiloliko.com　ホームページ: https://kuroiloliko.com/
 
-APU の一部（CH4 カウンタモデル、矩形波のトリガ遅延＋起動抑制）は SameBoy（Expat ライセンス）から派生しています。詳細は LICENSE-SameBoy.txt を参照してください。
+連絡先: otayori@kuroiloliko.com  
+ホームページ: <https://kuroiloliko.com/>
+
+APUの一部（CH4カウンタモデル、矩形波のトリガ遅延＋起動抑制）はSameBoy（Expatライセンス）から派生しています。詳細は `LICENSE-SameBoy.txt` を参照してください。
