@@ -406,6 +406,12 @@ func dumpValidateRestore() (dumpRestoreParams, bool) {
 		return out, false
 	}
 	savPath := savePath()
+	// 書き戻しの前に、遊んでいるゲームの最新のセーブをファイルへ
+	// 保存する。3 秒ごとの自動保存があるが、進行直後に書き戻すと
+	// ファイルがまだ古い（最大 3 秒）ため、書き戻しは必ず最新の
+	// セーブを使う。writeSRAM は app.core が nil なら何もしない
+	// ので安全（この関数は先頭で app.core==nil を弾いている）。
+	writeSRAM()
 	raw, err := os.ReadFile(savPath)
 	if err != nil {
 		msgBox(app.hwnd, fmt.Sprintf(L("セーブファイルが見つかりません。\n%s\n先にゲームを遊ぶか、セーブデータを吸い出してください。"), savPath), L("セーブデータの書き戻し"), MB_ICONERROR)
@@ -575,7 +581,24 @@ func dumpTick() {
 		}
 		logf("dump save: saved %s (%d bytes, loaded into core: %v)", destPath, len(save), loaded)
 		if loaded {
-			msgBox(app.hwnd, fmt.Sprintf(L("セーブデータを吸い出して、読み込んでいるゲームに反映しました（%d バイト）。\n%s"), snap.received, snap.savedPath), L("セーブデータの吸い出し"), MB_ICONINFORMATION)
+			if app.p2 != nil {
+				// 通信プレイ中はリセットを出さない。1P だけリセット
+				// するとリンクが壊れるため。今までどおりの表示にし、
+				// リセットは出さない（次に ROM を開いたときに反映）。
+				msgBox(app.hwnd, fmt.Sprintf(L("セーブデータを吸い出して、読み込んでいるゲームに反映しました（%d バイト）。\n%s"), snap.received, snap.savedPath), L("セーブデータの吸い出し"), MB_ICONINFORMATION)
+			} else if msgBoxYesNo(app.hwnd, fmt.Sprintf(L("セーブデータを吸い出しました（%d バイト）。\nゲームは起動したときにセーブを読み込むため、今のままでは吸い出したセーブは反映されません。\nゲームをリセットして、吸い出したセーブで始めますか？"), snap.received), L("セーブデータの吸い出し")) {
+				// リセット：idReset と同じ手順だが writeSRAM() は
+				// 呼ばない。dumpSaveFile が書いたばかりのファイルを
+				// 同じ内容で上書きするだけの無駄な書き込みになるため。
+				app.core.Call("emu_reset")
+				tiltReset(1)         // extension carts: re-take the level (neutral)
+				filterResetAll()     // plugin filters: forget the previous screen
+				dbgInvalidateMem()   // new game state: no false "changed" bytes
+				audioLogInvalidate() // new game state: no false changes in the audio log
+				showOSD(L("リセットしました"))
+			} else {
+				msgBox(app.hwnd, fmt.Sprintf(L("セーブデータを吸い出しました（%d バイト）。\n%s\nファイルは更新済みです。次に ROM を開いたときに反映されます。"), snap.received, snap.savedPath), L("セーブデータの吸い出し"), MB_ICONINFORMATION)
+			}
 		} else {
 			msgBox(app.hwnd, fmt.Sprintf(L("セーブデータを吸い出しました（%d バイト）。\n%s\n吸い出し中に別のROMが読み込まれたため、ゲームへの反映はしていません。ROMを開き直すと反映されます。"), snap.received, snap.savedPath), L("セーブデータの吸い出し"), MB_ICONINFORMATION)
 		}
