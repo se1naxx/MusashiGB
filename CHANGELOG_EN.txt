@@ -1,6 +1,19 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.8.7 (save restore and save dump improvements)
+  - Before writing save data back to a cartridge, the host now saves
+    the latest save of the game being played to the file. The 3-second
+    autosave already covers most cases, but a restore right after
+    making progress no longer uses a stale save.
+  - When a save is dumped into the game currently loaded, the host now
+    asks whether to reset the game. A game reads its save at startup,
+    so the dumped save does not show on screen until a reset. Choose
+    Yes to reset and start with the dumped save; No keeps the game
+    running, and the updated file applies the next time the ROM is
+    opened. No reset is offered during link play, since resetting only
+    one side would break the link.
+
 CHANGES IN v0.8.6 (filter plugin support in the host, network DLL check)
   - The host now speaks the filter plugin interface (filter API v1).
     A plugins\filter_*.dll shows up in the View > Filter menu after

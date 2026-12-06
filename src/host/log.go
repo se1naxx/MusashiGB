@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.8.6"
+const appVersion = "0.8.7"
 
 var (
 	logFile *os.File
