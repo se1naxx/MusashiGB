@@ -1,7 +1,7 @@
 MusashiGB Change Log
 ====================
 
-CHANGES IN v0.8.5 (test build: built-in dumper removed, MBC7 restore and plugin loading fixes)
+CHANGES IN v0.8.5 (built-in dumper removed, MBC7 restore, plugin loading and dump window fixes)
   - The built-in dumper was removed; dumping is plugin-only now
     (e.g. dumper_cheapdumperjp.dll from etc_Plug-in). The plugin
     and built-in dump results matched in the comparison (A and B),
@@ -14,6 +14,15 @@ CHANGES IN v0.8.5 (test build: built-in dumper removed, MBC7 restore and plugin 
     and "Cancel" buttons were cut off. Controls are now sized
     from the measured text width in the window font, and the
     layout follows the display scale (125% / 150%)
+  - The dump window's COM port field now shows the port number
+    first ("COM5 — USB-SERIAL CH340"). Before, the number could
+    be hidden ("USB-SERIAL CH340 (COM5)"). The field width is
+    now sized from the text length
+  - The dump window's status line is now two rows tall, so long
+    messages (e.g. the 15-second no-response message on
+    write-back) show both lines without clipping
+  - Fixed the status line ("Done: ...") flickering after a dump
+    finished. It is now rewritten only when the text changes
   - Korokoro Kirby (MBC7) 256-byte saves can now be written back
     to the cartridge. Since 0.8.2, a 256-byte save was rejected as
     "expected 512 bytes", so a dumped save could not be written
@@ -22,8 +31,6 @@ CHANGES IN v0.8.5 (test build: built-in dumper removed, MBC7 restore and plugin 
     loaded (e.g. Dumper_Fake.DLL). Before, they were silently
     ignored. Game machine, cart and dumper loading now all use
     the same mechanism
-  - This is a work-in-progress (WIP) test build. Not for
-    distribution
 
 CHANGES IN v0.8.4 (built-in boot logo is now MusashiGB)
   - The built-in boot logo sequence now shows the MusashiGB logo.
