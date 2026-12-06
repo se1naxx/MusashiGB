@@ -20,6 +20,11 @@ LANGUAGE
   Help > Language / 言語 switches between Japanese and English.
   On first start the language follows the Windows display language.
 
+About the name
+  MusashiGB is named after Musashi, the author's dog.
+  It carries the wish that his name will be remembered for a long time.
+  Please do not use this software for harmful purposes.
+
 GETTING STARTED
   1. Put ROMs you dumped yourself into the roms folder.
   2. Start MusashiGB.exe and press Ctrl+O (or drag & drop a ROM onto the window or the exe).
