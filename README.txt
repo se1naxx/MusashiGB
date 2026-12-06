@@ -133,7 +133,12 @@ MusashiGB v0.8.6 — プラグイン方式のゲームボーイ / ゲームボ�
 
 ■ 精度の目安
   ・自前マニフェスト（Mooneye・Mealybug・Blargg・dmg-acid2 など全163本）: 143本合格
-  ・Mooneye: 82/105　mealybug-tearoom-tests（DMG）: 24/24　dmg-acid2: 参照画像と完全一致
+  ・Mooneye: 85/105　mealybug-tearoom-tests（DMG）: 24/24　dmg-acid2: 参照画像と完全一致
+  ※ 測定条件：ブートROMを使わずに測定しています。143本合格は 143 PASS /
+     17 FAIL / 3 no-verdict のことで、ベースラインと比べて退行が0本
+     （GATE PASS）の意味です。全163本が合格したわけではありません。
+     CGBマニフェストの Mealybug 24本は DMG 測定の繰り返しで、CGBモード
+     での測定ではありません。
   ・Blargg: cpu_instrs / instr_timing / mem_timing / halt_bug / dmg_sound / cgb_sound 合格
   ・未対応: oam_bug（DMG実機のOAM破壊バグ）
   CPUはMサイクル単位、画面は1ドットずつ（ピクセルFIFO）描画し、ライン途中の
