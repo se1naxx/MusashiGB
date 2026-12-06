@@ -104,7 +104,7 @@ int main(int argc, char **argv) {
     CHECK((r & 0x02) != 0, "light off again -> bit1=1 (read $%02X)", r);
 
     /* --- DMG mode: $FF56 reads $FF (unchanged) ---
-       tobudx.gb is CGB-enhanced, so force DMG hardware (2) to get DMG mode. */
+       the test ROM is CGB-enhanced, so force DMG hardware (2) to get DMG mode. */
     if (!load_rom(argv[2], 2)) return 1;
     printf("DMG mode: cgb=%d\n", g.cgb);
     CHECK(g.cgb == 0, "DMG mode on");
