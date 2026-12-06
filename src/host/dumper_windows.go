@@ -173,6 +173,13 @@ func dumperCancelledCB(user uintptr) uintptr {
 // pointers are read from the table and kept (dumperPlugin.api) so
 // the Windows caller (newDumperWindowsCaller) can wrap them.
 func loadDumperPluginDLL(path string) (*dumperPlugin, error) {
+	// Network imports are refused before the DLL is loaded at all:
+	// a DLL that talks to the network must never run inside the
+	// host (pluginimport.go). A file debug/pe cannot read is left
+	// to the normal load path below, which reports it.
+	if lib, err := dllNetworkImport(path); err == nil && lib != "" {
+		return nil, fmt.Errorf("uses network DLL %s", lib)
+	}
 	dll, err := syscall.LoadDLL(path)
 	if err != nil {
 		return nil, err

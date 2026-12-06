@@ -9,7 +9,8 @@ import (
 
 type Config struct {
 	Scale           int
-	Filter          int
+	Filter          int    // built-in filter index (0..FilterCount-1)
+	FilterPlugin    string // plugin filter selection ("<dll-base>:<variant>", e.g. "filter_lcd:0"); "" = built-in
 	Palette         int
 	Ghost           int // 0 off, 1 two-frame blend, 2 LCD-like
 	Slot            int
@@ -93,8 +94,12 @@ func loadConfig(path string) Config {
 				c.Scale = n
 			}
 		case "filter":
-			if n >= 0 && n < FilterCount {
-				c.Filter = n
+			// A plain number (0..4) is a built-in filter;
+			// "plugin:<name>:<variant>" is a plugin filter
+			// (0.8.6). Old numeric values keep working.
+			if b, p, ok := filterParseConfig(v); ok {
+				c.Filter = b
+				c.FilterPlugin = p
 			}
 		case "palette":
 			if n >= 0 && n < len(palettes) {
@@ -231,7 +236,7 @@ func saveConfig(path string, c Config) {
 	var b strings.Builder
 	b.WriteString("# MusashiGB settings\n")
 	b.WriteString("scale=" + strconv.Itoa(c.Scale) + "\n")
-	b.WriteString("filter=" + strconv.Itoa(c.Filter) + "\n")
+	b.WriteString("filter=" + filterFormatConfig(c.Filter, c.FilterPlugin) + " # 0-4 = built-in filter, plugin:<name>:<variant> = plugin filter\n")
 	b.WriteString("palette=" + strconv.Itoa(c.Palette) + "\n")
 	b.WriteString("ghost=" + strconv.Itoa(c.Ghost) + "\n")
 	cc := 0

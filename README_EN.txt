@@ -1,6 +1,6 @@
 [Language / 言語] Help (ヘルプ) > Language / 言語 switches between English and 日本語. 日本語の説明: README.txt
 
-MusashiGB v0.8.5 - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
+MusashiGB v0.8.6 - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
 Author: KuroiLoliko (MusashiGBProject) - otayori@kuroiloliko.com
 =======================================================================================
 
@@ -65,7 +65,9 @@ FEATURES
     drives player 1 by default (see Controller settings...).
     With the same ROM on both sides, player 2 saves to <ROM>.2p.sav.
   - Filters: none / smooth / scanlines / LCD grid / Scale2x, five monochrome palettes,
-    LCD ghosting (2-frame blend for flicker effects, or handheld LCD look)
+    LCD ghosting (2-frame blend for flicker effects, or handheld LCD look).
+    A filter plugin (filter_*.dll, e.g. the LCD filter from etc_Plug-in v1.2)
+    adds its variants to the View > Filter menu ("LCD: Auto" and so on)
   - Pop reduction for clicks when channels switch (can be turned off for exact hardware sound)
   - Save state format is v5 (same as GBEmu 1.0); GBEmu 1.0 states still load
   - ROM Debug menu: a live debugger (disassembly, registers, memory view,
@@ -116,6 +118,9 @@ CHECK ROMS (self-made, included in roms)
 PLUGINS
   All DLLs in the plugins folder are loaded at start-up; a ROM is matched to a plugin by
   its file extension. See sdk\emu_plugin.h. Only put DLLs you trust in that folder.
+  A DLL that statically links a network library (ws2_32, wininet, ...) is refused
+  before loading, but one that loads such a library at runtime cannot be caught,
+  so trust is the real protection.
 
 LICENSE
   MusashiGB is licensed under the MIT License. See the LICENSE file for details.

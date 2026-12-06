@@ -20,21 +20,22 @@ import (
 const linkSlice = 64 // T-cycles per lockstep slice (shorter than the fastest CGB transfer)
 
 type Player2 struct {
-	core     *Plugin
-	cartExt  *cartExt // extension attached to the 2P core (nil when none)
-	tmpPath  string
-	romPath  string
-	romBase  string
-	sameRom  bool
-	saveLock *saveLock // exclusive lock on the 2P save (.2p.sav.lock), held while link play runs
-	frame    Image
-	prev     []uint32
-	work     Image
-	shown    *Image
-	padKeys  uint32
-	pend1    int // byte player 1 is sending
-	pend2    int // byte player 2 is sending
-	buf      []int16
+	core       *Plugin
+	cartExt    *cartExt   // extension attached to the 2P core (nil when none)
+	filterSess filterSess // 2P screen's filter session (its own ghosting)
+	tmpPath    string
+	romPath    string
+	romBase    string
+	sameRom    bool
+	saveLock   *saveLock // exclusive lock on the 2P save (.2p.sav.lock), held while link play runs
+	frame      Image
+	prev       []uint32
+	work       Image
+	shown      *Image
+	padKeys    uint32
+	pend1      int // byte player 1 is sending
+	pend2      int // byte player 2 is sending
+	buf        []int16
 }
 
 func p2SavePath() string {
@@ -173,7 +174,8 @@ func stopLink() {
 		return
 	}
 	writeSRAM2()
-	detachCartExt(p.core) // the extension's sram_save ran above; now detach
+	detachCartExt(p.core)          // the extension's sram_save ran above; now detach
+	p.filterSess.filterSessClose() // filter plugin: free the 2P screen's session
 	if p.saveLock != nil {
 		p.saveLock.Release()
 		p.saveLock = nil

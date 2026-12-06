@@ -43,12 +43,21 @@ type pluginInfoDumper struct {
 	systems     string // dumper_info()->systems, e.g. "gb,gbc"
 }
 
+// pluginInfoFilter is one loaded filter plugin for the info screen.
+type pluginInfoFilter struct {
+	name        string // file base name, e.g. "filter_lcd.dll"
+	dispName    string // filter_info()->name, e.g. "液晶"
+	dispVersion string // filter_info()->version, e.g. "1.0"
+	systems     string // "DMG, CGB" (from the systems bitmask)
+}
+
 // pluginInfoLabels are the translated words the builder uses. The
 // Windows handler fills them from L(); tests pass literals.
 type pluginInfoLabels struct {
 	console  string // "ゲーム機" / "Game console"
 	cart     string // "カート" / "Cartridge"
 	dumper   string // "吸い出し機" / "Dumper"
+	filter   string // "フィルター" / "Filter"
 	refused  string // "読み込まなかったもの" / "Not loaded"
 	none     string // "なし" / "None"
 	file     string // "ファイル:" / "File:"
@@ -68,11 +77,11 @@ func pluginInfoSystems(systems string) string {
 	return strings.Join(parts, ", ")
 }
 
-// pluginInfoText builds the four-section plugin info text. Empty
+// pluginInfoText builds the five-section plugin info text. Empty
 // sections show the labels.none word. refused holds one "file:
-// reason" line per DLL that was not loaded (from the three loaders'
+// reason" line per DLL that was not loaded (from the four loaders'
 // errs).
-func pluginInfoText(lb pluginInfoLabels, cores []pluginInfoCore, carts []pluginInfoCart, dumpers []pluginInfoDumper, refused []string) string {
+func pluginInfoText(lb pluginInfoLabels, cores []pluginInfoCore, carts []pluginInfoCart, dumpers []pluginInfoDumper, filters []pluginInfoFilter, refused []string) string {
 	var b strings.Builder
 	// ゲーム機
 	b.WriteString(lb.console + "\n")
@@ -119,6 +128,21 @@ func pluginInfoText(lb pluginInfoLabels, cores []pluginInfoCore, carts []pluginI
 		}
 		if sys := pluginInfoSystems(d.systems); sys != "" {
 			line += " (" + sys + ")"
+		}
+		b.WriteString(line + "\n")
+	}
+	// フィルター
+	b.WriteString("\n" + lb.filter + "\n")
+	if len(filters) == 0 {
+		b.WriteString("  " + lb.none + "\n")
+	}
+	for _, f := range filters {
+		line := "  " + f.name + "  " + f.dispName
+		if f.dispVersion != "" {
+			line += " " + f.dispVersion
+		}
+		if f.systems != "" {
+			line += " (" + f.systems + ")"
 		}
 		b.WriteString(line + "\n")
 	}

@@ -32,43 +32,44 @@ const (
 	idPickRom
 )
 const (
-	idStateSave      = 200
-	idStateLoad      = 201
-	idSlotBase       = 210 // +1..9
-	idSizeBase       = 300 // +1..6
-	idFull           = 310
-	idFilterBase     = 320
-	idPalBase        = 330
-	idGhost          = 340 // unused
-	idGhostBase      = 350
-	idHwBase         = 353 // +0..6 (hardware model: auto, dmg0, dmg, mgb, sgb, sgb2, cgb; Core Phase 7)
-	idColorCorr      = 341
-	idPopReduce      = 342
-	idForceDMG       = 343
-	idBootAnim       = 344
-	idLinkStart      = 345
-	idLinkStop       = 346
-	idKeyBind        = 347
-	idKeyReset       = 348
-	idPadSelect      = 349 // unified controller selection dialog (v0.7.0)
-	idTiltCalib      = 363 // tilt calibration dialog (cart API v1, 0.8.1)
-	idLinkAudioBase  = 360 // +0..2
-	idLangJa         = 370
-	idLangEn         = 371
-	idPause          = 400
-	idFast           = 401
-	idMute           = 402
-	idVolDialog      = 410 // 音量スライダー（モデルレスウィンドウ）を開く
-	idPluginBase     = 500
-	idPluginDir      = 590
-	idPluginInfo     = 591 // プラグイン情報... (all four sections, 0.8.3)
-	idKeys           = 600
-	idAbout          = 601
-	idRecentBase     = 700
-	idDebugOpen      = 801 // ROMデバッグメニュー（UI Phase 4 で有効化。ROM 未ロード時はグレー表示）
-	idDumpNone       = 802 // 吸い出し機プラグインなしの表示（無効化、0.8.5）
-	idDumpPluginBase = 810 // +0..N (dumper plugins, 0.8.3)
-	idAudioLog       = 803 // 音声ログメニュー（UI Phase 6。ROM 未ロード時はグレー表示）
+	idStateSave        = 200
+	idStateLoad        = 201
+	idSlotBase         = 210 // +1..9
+	idSizeBase         = 300 // +1..6
+	idFull             = 310
+	idFilterBase       = 320
+	idFilterPluginBase = 900 // +0..N (filter plugin variants, 0.8.6)
+	idPalBase          = 330
+	idGhost            = 340 // unused
+	idGhostBase        = 350
+	idHwBase           = 353 // +0..6 (hardware model: auto, dmg0, dmg, mgb, sgb, sgb2, cgb; Core Phase 7)
+	idColorCorr        = 341
+	idPopReduce        = 342
+	idForceDMG         = 343
+	idBootAnim         = 344
+	idLinkStart        = 345
+	idLinkStop         = 346
+	idKeyBind          = 347
+	idKeyReset         = 348
+	idPadSelect        = 349 // unified controller selection dialog (v0.7.0)
+	idTiltCalib        = 363 // tilt calibration dialog (cart API v1, 0.8.1)
+	idLinkAudioBase    = 360 // +0..2
+	idLangJa           = 370
+	idLangEn           = 371
+	idPause            = 400
+	idFast             = 401
+	idMute             = 402
+	idVolDialog        = 410 // 音量スライダー（モデルレスウィンドウ）を開く
+	idPluginBase       = 500
+	idPluginDir        = 590
+	idPluginInfo       = 591 // プラグイン情報... (all four sections, 0.8.3)
+	idKeys             = 600
+	idAbout            = 601
+	idRecentBase       = 700
+	idDebugOpen        = 801 // ROMデバッグメニュー（UI Phase 4 で有効化。ROM 未ロード時はグレー表示）
+	idDumpNone         = 802 // 吸い出し機プラグインなしの表示（無効化、0.8.5）
+	idDumpPluginBase   = 810 // +0..N (dumper plugins, 0.8.3)
+	idAudioLog         = 803 // 音声ログメニュー（UI Phase 6。ROM 未ロード時はグレー表示）
 )
 
 type App struct {
@@ -165,6 +166,13 @@ type App struct {
 	dumperPlugins []*dumperPlugin
 	dumperErrs    []string // loadDumperPlugins errs (DLLs not loaded as dumpers)
 	dumpPlugin    *dumperPlugin
+	// filter plugins (filter API v1, 0.8.6): loaded
+	// plugins/filter_*.dll, their variants in menu order, and the
+	// 1P screen's open session (2P has its own in Player2).
+	filterPlugins []*filterPlugin
+	filterErrs    []string // loadFilterPlugins errs (DLLs not loaded as filters)
+	filterMenu    []filterMenuItem
+	filterSess    filterSess
 	// modeless controller selection window (padselect.go, v0.7.0)
 	padWin      uintptr
 	padList     uintptr
@@ -241,6 +249,31 @@ func main() {
 	}
 	for _, e := range errs {
 		logf("dumper plugin error: %s", e)
+	}
+	// Filter plugins (filter API v1, 0.8.6): plugins/filter_*.dll.
+	// A DLL that fails to load never stops the host; without one the
+	// built-in filters run exactly as before. A refused DLL (bad
+	// version, missing export, not a DLL at all, network imports)
+	// is logged with its reason, one line each, and the host keeps
+	// running (robustness: an unknown DLL must never break the
+	// emulator).
+	app.filterPlugins, errs = loadFilterPlugins(filepath.Join(app.exeDir, "plugins"))
+	app.filterErrs = errs
+	app.filterMenu = filterMenuItems(app.filterPlugins)
+	for _, p := range app.filterPlugins {
+		logf("filter plugin: %s %s (API v%d)", p.dispName, p.dispVersion, p.version)
+	}
+	for _, e := range errs {
+		logf("filter plugin error: %s", e)
+	}
+	// A configured plugin filter whose DLL is missing falls back to
+	// the built-in filter for this run (filterResolveChoice); the
+	// config value itself is kept, so the selection comes back when
+	// the DLL reappears.
+	if app.cfg.FilterPlugin != "" {
+		if _, _, ok := filterLookupPlugin(app.filterPlugins, app.cfg.FilterPlugin); !ok {
+			logf("filter plugin %s not loaded; falling back to built-in filter", app.cfg.FilterPlugin)
+		}
 	}
 
 	for _, name := range []string{"xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"} {
@@ -451,6 +484,11 @@ func buildMenu() uintptr {
 		}
 		addItem(flt, idFilterBase+i, label)
 	}
+	// Filter plugins (filter API v1, 0.8.6): one item per variant,
+	// after the five built-ins ("名前：種類").
+	for i, m := range app.filterMenu {
+		addItem(flt, idFilterPluginBase+i, m.label)
+	}
 	addSub(view, flt, L("フィルター"))
 	pal := popup()
 	for i, p := range palettes {
@@ -600,8 +638,18 @@ func refreshMenuChecks() {
 		check(idSizeBase+i, !app.fullscreen && w == 160*i && h == 144*i)
 	}
 	check(idFull, app.fullscreen)
+	choice := app.currentFilterChoice()
 	for i := 0; i < FilterCount; i++ {
-		check(idFilterBase+i, app.cfg.Filter == i)
+		check(idFilterBase+i, choice.builtin == i)
+	}
+	// Plugin filters: checked when selected, greyed out when the
+	// plugin cannot run on the current screen (SGB screens grey out
+	// DMG/CGB-only filters, FilterApi item 3). With no screen yet,
+	// everything is enabled.
+	sys, sysOK := currentFilterSystem()
+	for i, m := range app.filterMenu {
+		check(idFilterPluginBase+i, choice.plugin == m.plugin && choice.variant == m.variant)
+		enable(idFilterPluginBase+i, !sysOK || filterSupportsSystem(m.plugin, sys))
 	}
 	colorGame := app.core != nil && app.core.Has("emu_is_color") && app.core.Call("emu_is_color") != 0
 	for i := range palettes {
@@ -877,6 +925,7 @@ func closeROM() {
 	writeSRAM()
 	detachCartExt(app.core) // the extension's sram_save ran above; now detach
 	app.cartExt = nil
+	filterCloseAll() // plugin filters: free the sessions for this game
 	if app.saveLock != nil {
 		app.saveLock.Release()
 		app.saveLock = nil
@@ -952,6 +1001,7 @@ func loadState() {
 		return
 	}
 	app.prev = nil
+	filterResetAll()     // plugin filters: forget the pre-load screen
 	dbgInvalidateMem()   // new state: no false "changed" bytes in the debugger
 	audioLogInvalidate() // new state: no false changes in the audio log
 	if app.p2 != nil {
@@ -1244,6 +1294,9 @@ func onKey(vk int, down, repeat bool) bool {
 		return true
 	}
 	if vk == 0x09 { // Tab: hold to fast-forward
+		if app.tabDown != down {
+			filterResetAll() // fast-forward toggle: the plugin's history is stale
+		}
 		app.tabDown = down
 		return true
 	}
@@ -1269,7 +1322,7 @@ func onKey(vk int, down, repeat bool) bool {
 	case vk == 0x76: // F7
 		loadState()
 	case vk == 0x78: // F9
-		command(idFilterBase + (app.cfg.Filter+1)%FilterCount)
+		filterCycle()
 	case vk == 0x71: // F2: which console the keyboard controls in link play
 		if app.p2 != nil {
 			app.active ^= 1
@@ -1293,6 +1346,91 @@ func onKey(vk int, down, repeat bool) bool {
 	return true
 }
 
+// currentFilterChoice resolves the configured filter selection to
+// the filter that actually runs (the named plugin variant when its
+// DLL is loaded, otherwise the built-in filter index).
+func (a *App) currentFilterChoice() filterChoice {
+	return filterResolveChoice(a.cfg.Filter, a.cfg.FilterPlugin, a.filterPlugins)
+}
+
+// currentFilterSystem is the screen system of the current 1P frame
+// (DMG/CGB/SGB), or false when there is no frame yet to tell from.
+func currentFilterSystem() (int, bool) {
+	if app.core == nil || app.shown == nil {
+		return 0, false
+	}
+	isColor := app.core.Has("emu_is_color") && app.core.Call("emu_is_color") != 0
+	return filterSystemFor(app.shown.W, app.shown.H, isColor), true
+}
+
+// filterSelect applies a filter choice from the menu or F9: it
+// stores the selection in the config (saved at once, so it survives
+// a crash as well as a clean exit) and shows it on screen.
+func filterSelect(c filterChoice) {
+	if c.plugin == nil {
+		app.cfg.Filter = c.builtin
+		app.cfg.FilterPlugin = ""
+	} else {
+		app.cfg.Filter = FilterNearest
+		app.cfg.FilterPlugin = filterSelFor(c.plugin, c.variant)
+	}
+	// The plugin sessions stay open across selections, so without a
+	// reset the first frame after switching back to a plugin filter
+	// would mix in the ghosting left over from before the switch.
+	filterResetAll()
+	saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
+	showOSD(L("フィルター: ") + filterLabel(app.currentFilterChoice()))
+}
+
+// filterCycle advances to the next filter in menu order (the five
+// built-ins first, then the plugin variants) and applies it (F9).
+func filterCycle() {
+	total := FilterCount + len(app.filterMenu)
+	if total <= 0 {
+		return
+	}
+	choice := app.currentFilterChoice()
+	idx := -1
+	if choice.plugin == nil {
+		idx = choice.builtin
+	} else {
+		for i, m := range app.filterMenu {
+			if m.plugin == choice.plugin && m.variant == choice.variant {
+				idx = FilterCount + i
+				break
+			}
+		}
+	}
+	next := (idx + 1) % total
+	if next < FilterCount {
+		filterSelect(filterChoice{builtin: next})
+	} else {
+		m := app.filterMenu[next-FilterCount]
+		filterSelect(filterChoice{builtin: -1, plugin: m.plugin, variant: m.variant})
+	}
+}
+
+// filterResetAll forgets both screens' plugin sessions' previous
+// frames (the DLLs' reset): reset, state load, fast-forward toggle,
+// hardware / force-DMG restart (FilterApi item 5). The sessions stay
+// open; only their history is cleared.
+func filterResetAll() {
+	app.filterSess.filterSessReset()
+	if app.p2 != nil {
+		app.p2.filterSess.filterSessReset()
+	}
+}
+
+// filterCloseAll closes both screens' plugin sessions (ROM change /
+// close): the plugin's static session slots are freed, and a
+// previously failed plugin may be tried again on the next game.
+func filterCloseAll() {
+	app.filterSess.filterSessClose()
+	if app.p2 != nil {
+		app.p2.filterSess.filterSessClose()
+	}
+}
+
 // ------------------------------------------------------------------ commands
 
 func command(id int) {
@@ -1313,6 +1451,7 @@ func command(id int) {
 			if app.p2 != nil {
 				tiltReset(2)
 			}
+			filterResetAll()     // plugin filters: forget the previous screen
 			dbgInvalidateMem()   // new game state: no false "changed" bytes
 			audioLogInvalidate() // new game state: no false changes in the audio log
 			showOSD(L("リセットしました"))
@@ -1361,8 +1500,10 @@ func command(id int) {
 	case id == idFull:
 		toggleFullscreen()
 	case id >= idFilterBase && id < idFilterBase+FilterCount:
-		app.cfg.Filter = id - idFilterBase
-		showOSD(L("フィルター: ") + L(filterNames[app.cfg.Filter]))
+		filterSelect(filterChoice{builtin: id - idFilterBase})
+	case id >= idFilterPluginBase && id < idFilterPluginBase+len(app.filterMenu):
+		m := app.filterMenu[id-idFilterPluginBase]
+		filterSelect(filterChoice{builtin: -1, plugin: m.plugin, variant: m.variant})
 	case id >= idPalBase && id < idPalBase+len(palettes):
 		app.cfg.Palette = id - idPalBase
 		applyPalette()
@@ -1384,6 +1525,7 @@ func command(id int) {
 			writeSRAM()
 			setOption(app.core, "force_dmg", app.cfg.ForceDMG)
 			app.core.Call("emu_reset")
+			filterResetAll() // plugin filters: forget the previous screen
 			applyPalette()
 			app.prev = nil
 			if app.cfg.ForceDMG {
@@ -1407,6 +1549,7 @@ func command(id int) {
 				setOptionInt(app.p2.core, "hardware", app.cfg.Hardware)
 				app.p2.core.Call("emu_reset")
 			}
+			filterResetAll() // plugin filters: forget the previous screen
 			applyPalette()
 			app.prev = nil
 			dbgInvalidateMem()   // new game state: no false "changed" bytes
@@ -1439,6 +1582,7 @@ func command(id int) {
 		openDumpPluginWindow(app.dumperPlugins[id-idDumpPluginBase])
 	case id == idFast:
 		app.fastToggle = !app.fastToggle
+		filterResetAll() // fast-forward toggle: the plugin's history is stale
 	case id == idMute:
 		app.muted = !app.muted
 		if app.muted {
@@ -1456,7 +1600,7 @@ func command(id int) {
 		p := app.plugins[id-idPluginBase]
 		msgBox(app.hwnd, fmt.Sprintf(L("%s\n\nファイル: %s\n対応拡張子: %s"), p.Name, p.Path, strings.Join(p.Exts, ", ")), L("プラグイン情報"), MB_ICONINFORMATION)
 	case id == idPluginInfo:
-		msgBox(app.hwnd, pluginInfoFrom(app.plugins, app.cartExts, app.cartExt, app.dumperPlugins, app.pluginErrs, app.cartExtErrs, app.dumperErrs), L("プラグイン情報"), MB_ICONINFORMATION)
+		msgBox(app.hwnd, pluginInfoFrom(app.plugins, app.cartExts, app.cartExt, app.dumperPlugins, app.filterPlugins, app.pluginErrs, app.cartExtErrs, app.dumperErrs, app.filterErrs), L("プラグイン情報"), MB_ICONINFORMATION)
 	case id == idKeys:
 		msgBox(app.hwnd, keysHelp(), L("操作方法"), MB_ICONINFORMATION)
 	case id == idAbout:
@@ -1480,6 +1624,7 @@ func pluginInfoLabelsCurrent() pluginInfoLabels {
 		console:  L("ゲーム機"),
 		cart:     L("カート"),
 		dumper:   L("吸い出し機"),
+		filter:   L("フィルター"),
 		refused:  L("読み込まなかったもの"),
 		none:     L("なし"),
 		file:     L("ファイル:"),
@@ -1489,11 +1634,12 @@ func pluginInfoLabelsCurrent() pluginInfoLabels {
 }
 
 // pluginInfoFrom converts the live plugin registries into the
-// plugin info screen text (four sections). The refused list is the
-// three loaders' errs in startup order (cores, carts, dumpers).
-// The cart types are probed here (cartExtTypes) so the pure builder
-// (pluginInfoText, plugininfo.go) stays testable on Linux.
-func pluginInfoFrom(cores []*Plugin, carts []*cartExt, attached *cartExt, dumpers []*dumperPlugin, coreErrs, cartErrs, dumperErrs []string) string {
+// plugin info screen text (five sections). The refused list is the
+// four loaders' errs in startup order (cores, carts, dumpers,
+// filters). The cart types are probed here (cartExtTypes) so the
+// pure builder (pluginInfoText, plugininfo.go) stays testable on
+// Linux.
+func pluginInfoFrom(cores []*Plugin, carts []*cartExt, attached *cartExt, dumpers []*dumperPlugin, filters []*filterPlugin, coreErrs, cartErrs, dumperErrs, filterErrs []string) string {
 	var cs []pluginInfoCore
 	for _, p := range cores {
 		v := ""
@@ -1510,11 +1656,16 @@ func pluginInfoFrom(cores []*Plugin, carts []*cartExt, attached *cartExt, dumper
 	for _, d := range dumpers {
 		du = append(du, pluginInfoDumper{name: d.name, dispName: d.dispName, dispVersion: d.dispVersion, systems: d.systems})
 	}
+	var fi []pluginInfoFilter
+	for _, f := range filters {
+		fi = append(fi, pluginInfoFilter{name: f.name, dispName: f.dispName, dispVersion: f.dispVersion, systems: filterSystemsText(f.systems)})
+	}
 	var refused []string
 	refused = append(refused, coreErrs...)
 	refused = append(refused, cartErrs...)
 	refused = append(refused, dumperErrs...)
-	return pluginInfoText(pluginInfoLabelsCurrent(), cs, ca, du, refused)
+	refused = append(refused, filterErrs...)
+	return pluginInfoText(pluginInfoLabelsCurrent(), cs, ca, du, fi, refused)
 }
 
 func keysHelp() string {
@@ -1774,7 +1925,18 @@ func capture(p *Plugin, frame *Image, prevp *[]uint32) *Image {
 	copy(frame.Pix, src)
 	// Core Phase 8 Stage 3: no LCD ghosting on SGB frames (256x224 is
 	// SNES output, not a DMG LCD).
-	if app.cfg.Ghost > 0 && !(w == 256 && h == 224) {
+	// Filter plugins with the NO_GHOST cap (filter API v1, 0.8.6)
+	// do their own ghosting, so the host's ghosting stops while one
+	// runs — otherwise the screen would ghost twice. The host's
+	// previous-frame buffer is dropped, so turning the host ghosting
+	// back on re-seeds from the current frame instead of blending a
+	// stale one.
+	isColor := p.Has("emu_is_color") && p.Call("emu_is_color") != 0
+	noGhost := filterNoGhostActive(app.currentFilterChoice(), filterSystemFor(w, h, isColor))
+	if noGhost {
+		*prevp = nil
+	}
+	if app.cfg.Ghost > 0 && !noGhost && !(w == 256 && h == 224) {
 		// prev holds [raw previous frame | previous output]. The DMG LCD is slow, so games that
 		// draw objects every other frame (flicker multiplexing) are seen blended on hardware.
 		if len(*prevp) != 2*w*h {
@@ -1810,14 +1972,14 @@ func draw() {
 		return
 	}
 	if app.p2 == nil || app.p2.shown == nil {
-		x, y, _, _ := drawScreen(hdc, app.shown, &app.work, 0, 0, cw, ch)
+		x, y, _, _ := drawScreen(hdc, app.shown, &app.work, app.core, &app.filterSess, 0, 0, cw, ch)
 		drawStatus(hdc, x, y)
 		drawOSD(hdc, cw, ch)
 		return
 	}
 	half := (cw - 8) / 2
-	x1, y1, w1, h1 := drawScreen(hdc, app.shown, &app.work, 0, 0, half, ch)
-	x2, y2, w2, h2 := drawScreen(hdc, app.p2.shown, &app.p2.work, half+8, 0, cw-half-8, ch)
+	x1, y1, w1, h1 := drawScreen(hdc, app.shown, &app.work, app.core, &app.filterSess, 0, 0, half, ch)
+	x2, y2, w2, h2 := drawScreen(hdc, app.p2.shown, &app.p2.work, app.p2.core, &app.p2.filterSess, half+8, 0, cw-half-8, ch)
 	pPatBlt.Call(hdc, uintptr(half), 0, 8, uintptr(ch), BLACKNESS)
 	// mark the console the keyboard controls
 	mark := func(x, y, w, h int, on bool) {
@@ -1844,8 +2006,10 @@ func drawStatus(hdc uintptr, x, y int) {
 }
 
 // drawScreen draws src scaled into the area (ax, ay, aw, ah), keeping the aspect ratio, and
-// returns the destination rectangle.
-func drawScreen(hdc uintptr, src *Image, work *Image, ax, ay, aw, ah int) (int, int, int, int) {
+// returns the destination rectangle. core is the screen's core (for the DMG/CGB
+// distinction a filter plugin needs); sess is the screen's filter session
+// (1P and 2P in link play have their own, so each ghosts separately).
+func drawScreen(hdc uintptr, src *Image, work *Image, core *Plugin, sess *filterSess, ax, ay, aw, ah int) (int, int, int, int) {
 	dw, dh := aw, aw*src.H/src.W
 	if dh > ah {
 		dh = ah
@@ -1856,7 +2020,7 @@ func drawScreen(hdc uintptr, src *Image, work *Image, ax, ay, aw, ah int) (int, 
 		dw, dh = k*src.W, k*src.H
 	}
 	dx, dy := ax+(aw-dw)/2, ay+(ah-dh)/2
-	img, smooth := applyFilter(app.cfg.Filter, src, work, dh)
+	img, smooth := filterDraw(sess, app.currentFilterChoice(), core, src, work, dh)
 	bmi := BITMAPINFO{Header: BITMAPINFOHEADER{
 		BiSize: uint32(unsafe.Sizeof(BITMAPINFOHEADER{})), BiWidth: int32(img.W), BiHeight: -int32(img.H),
 		BiPlanes: 1, BiBitCount: 32,

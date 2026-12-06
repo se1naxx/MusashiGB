@@ -46,6 +46,13 @@ func loadCartExts(dir string) ([]*cartExt, []string) {
 // loadCartExtDLL opens one cartridge extension DLL and reads its
 // version and function table.
 func loadCartExtDLL(path string) (*cartExt, error) {
+	// Network imports are refused before the DLL is loaded at all:
+	// a DLL that talks to the network must never run inside the
+	// host (pluginimport.go). A file debug/pe cannot read is left
+	// to the normal load path below, which reports it.
+	if lib, err := dllNetworkImport(path); err == nil && lib != "" {
+		return nil, fmt.Errorf("uses network DLL %s", lib)
+	}
 	dll, err := syscall.LoadDLL(path)
 	if err != nil {
 		return nil, err

@@ -68,10 +68,11 @@ func TestPluginInfoFromRealDLLs(t *testing.T) {
 	}
 
 	// The attached mark: the template is the current game's extension.
-	text := pluginInfoFrom(nil, carts, carts[0], dumpers, nil, cartErrs, dumperErrs)
+	text := pluginInfoFrom(nil, carts, carts[0], dumpers, nil, nil, cartErrs, dumperErrs, nil)
 	for _, want := range []string{
-		"ゲーム機", "カート", "吸い出し機", "読み込まなかったもの",
+		"ゲーム機", "カート", "吸い出し機", "フィルター", "読み込まなかったもの",
 		"ゲーム機\n  なし",
+		"フィルター\n  なし",
 		"cart_template.dll  $EE  ← 今のゲームで使用中",
 		"dumper_fake.dll  FakeDumper 1.1 (gb, gbc)",
 		"dumper_fake_short.dll  FakeDumper 1.1 (gb, gbc)",

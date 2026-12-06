@@ -6,13 +6,13 @@ import (
 )
 
 var pluginInfoLabelsJP = pluginInfoLabels{
-	console: "ゲーム機", cart: "カート", dumper: "吸い出し機",
+	console: "ゲーム機", cart: "カート", dumper: "吸い出し機", filter: "フィルター",
 	refused: "読み込まなかったもの", none: "なし",
 	file: "ファイル:", exts: "対応拡張子:", attached: "← 今のゲームで使用中",
 }
 
 var pluginInfoLabelsEN = pluginInfoLabels{
-	console: "Game console", cart: "Cartridge", dumper: "Dumper",
+	console: "Game console", cart: "Cartridge", dumper: "Dumper", filter: "Filter",
 	refused: "Not loaded", none: "None",
 	file: "File:", exts: "Extensions:", attached: "← in use by the current game",
 }
@@ -28,10 +28,13 @@ func TestPluginInfoTextFull(t *testing.T) {
 			{name: "dumper_cheapdumperjp.dll", dispName: "CheapDumperJP", dispVersion: "1.1", systems: "gb,gbc"},
 			{name: "dumper_fake_md.dll", dispName: "FakeDumperMD", dispVersion: "1.1", systems: "md"},
 		},
+		[]pluginInfoFilter{
+			{name: "filter_lcd.dll", dispName: "液晶", dispVersion: "1.0", systems: "DMG, CGB"},
+		},
 		[]string{"dumper_fake_badver.dll: API v2 (host is v1)", "dumper_fake_junk.dll: not a DLL"},
 	)
-	// Four sections, in order.
-	sections := []string{"ゲーム機", "カート", "吸い出し機", "読み込まなかったもの"}
+	// Five sections, in order.
+	sections := []string{"ゲーム機", "カート", "吸い出し機", "フィルター", "読み込まなかったもの"}
 	last := -1
 	for _, s := range sections {
 		i := strings.Index(text, s)
@@ -70,6 +73,10 @@ func TestPluginInfoTextFull(t *testing.T) {
 	if !strings.Contains(text, "dumper_fake_md.dll  FakeDumperMD 1.1 (md)") {
 		t.Errorf("md dumper line missing in:\n%s", text)
 	}
+	// Filters: name, version, systems.
+	if !strings.Contains(text, "filter_lcd.dll  液晶 1.0 (DMG, CGB)") {
+		t.Errorf("filter line missing in:\n%s", text)
+	}
 	// Refused: name + reason, one line each.
 	for _, want := range []string{
 		"dumper_fake_badver.dll: API v2 (host is v1)",
@@ -85,14 +92,14 @@ func TestPluginInfoTextFull(t *testing.T) {
 }
 
 func TestPluginInfoTextEmpty(t *testing.T) {
-	text := pluginInfoText(pluginInfoLabelsJP, nil, nil, nil, nil)
-	for _, s := range []string{"ゲーム機", "カート", "吸い出し機", "読み込まなかったもの"} {
+	text := pluginInfoText(pluginInfoLabelsJP, nil, nil, nil, nil, nil)
+	for _, s := range []string{"ゲーム機", "カート", "吸い出し機", "フィルター", "読み込まなかったもの"} {
 		if !strings.Contains(text, s) {
 			t.Errorf("section %q missing in:\n%s", s, text)
 		}
 	}
-	if n := strings.Count(text, "なし"); n != 4 {
-		t.Errorf("want 4 empty sections (なし x4), got %d in:\n%s", n, text)
+	if n := strings.Count(text, "なし"); n != 5 {
+		t.Errorf("want 5 empty sections (なし x5), got %d in:\n%s", n, text)
 	}
 }
 
@@ -101,24 +108,27 @@ func TestPluginInfoTextEnglish(t *testing.T) {
 		[]pluginInfoCore{{name: "Game Boy / Game Boy Color", version: "0.8.2", path: `C:\MusashiGB\plugins\gb.dll`, exts: []string{"gb", "gbc"}}},
 		[]pluginInfoCart{{name: "cart_mbc7.dll", types: []byte{0x22}, attached: true}},
 		[]pluginInfoDumper{{name: "dumper_cheapdumperjp.dll", dispName: "CheapDumperJP", dispVersion: "1.1", systems: "gb,gbc"}},
+		[]pluginInfoFilter{{name: "filter_lcd.dll", dispName: "液晶", dispVersion: "1.0", systems: "DMG, CGB"}},
 		nil,
 	)
 	for _, want := range []string{
 		"Game console",
 		"Cartridge",
 		"Dumper",
+		"Filter",
 		"Not loaded",
 		"File: ",
 		"Extensions: gb, gbc",
 		"cart_mbc7.dll  $22  ← in use by the current game",
 		"dumper_cheapdumperjp.dll  CheapDumperJP 1.1 (gb, gbc)",
+		"filter_lcd.dll  液晶 1.0 (DMG, CGB)",
 		"Not loaded\n  None",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in:\n%s", want, text)
 		}
 	}
-	for _, jp := range []string{"ゲーム機", "カート", "吸い出し機", "読み込まなかったもの", "なし", "ファイル:", "対応拡張子:", "使用中"} {
+	for _, jp := range []string{"ゲーム機", "カート", "吸い出し機", "フィルター", "読み込まなかったもの", "なし", "ファイル:", "対応拡張子:", "使用中"} {
 		if strings.Contains(text, jp) {
 			t.Errorf("Japanese %q leaked into English text:\n%s", jp, text)
 		}

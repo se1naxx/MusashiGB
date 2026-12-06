@@ -103,3 +103,8 @@ tests/*
 # dumper_cheapdumperjp.dll is Claude's plugin binary (test fixture only,
 # no source in this tree) — see tests/github_plan.md, open question.
 !src/host/testdata/dumper/*.dll
+# filter_lcd.dll is Claude's plugin binary (test fixture only, no
+# source in this tree) and netimport/*.dll are the network-import
+# probe DLLs built from the .c/.def sources in the same directory.
+!src/host/testdata/filter/*.dll
+!src/host/testdata/netimport/*.dll

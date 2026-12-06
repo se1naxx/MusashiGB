@@ -208,17 +208,8 @@ func filterScale2x(src *Image, dst *Image) {
 
 // applyFilter returns the image to blit and whether the final stretch should be smoothed.
 func applyFilter(filter int, src *Image, dst *Image, destH int) (*Image, bool) {
-	k := destH / src.H
+	k := filterScaleK(destH, src.H)
 	exact := destH%src.H == 0
-	if !exact {
-		k++
-	}
-	if k < 2 {
-		k = 2
-	}
-	if k > 8 {
-		k = 8
-	}
 	switch filter {
 	case FilterSmooth:
 		if k > 4 {

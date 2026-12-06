@@ -479,8 +479,8 @@ func TestDumperErrText(t *testing.T) {
 }
 
 // TestIsExtensionDLLName covers the loadPlugins skip predicate
-// (plugin.go): cart_ and dumper_ DLLs are extensions, not cores.
-// The match is case-insensitive (Windows file names are).
+// (plugin.go): cart_, dumper_ and filter_ DLLs are extensions, not
+// cores. The match is case-insensitive (Windows file names are).
 func TestIsExtensionDLLName(t *testing.T) {
 	cases := []struct {
 		name string
@@ -493,9 +493,12 @@ func TestIsExtensionDLLName(t *testing.T) {
 		{"dumper_cheapdumperjp.dll", true},
 		{"Dumper_Fake.DLL", true}, // uppercase, from the Windows test
 		{"DUMPER_FAKE_BADVER.DLL", true},
+		{"filter_lcd.dll", true},
+		{"FILTER_LCD.DLL", true},
 		{"mydumper.dll", false},
 		{"cartoon.dll", false},
 		{"dumper.dll", false},
+		{"filter.dll", false},
 	}
 	for _, c := range cases {
 		if got := isExtensionDLLName(c.name); got != c.want {

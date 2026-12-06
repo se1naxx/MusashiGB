@@ -1,6 +1,40 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.8.6 (filter plugin support in the host, LCD filter)
+  - The host now speaks the filter plugin interface (filter API v1).
+    A plugins\filter_*.dll shows up in the View > Filter menu after
+    the five built-in filters, as "name: variant". The LCD filter
+    (filter_lcd.dll 1.0, from etc_Plug-in v1.2; not bundled in the
+    MusashiGB zip) has five variants: Auto, DMG, Pocket, CGB and
+    No ghosting. The choice is saved in config.ini's filter=
+    (e.g. filter=plugin:filter_lcd:0). Old numeric filter= values
+    (0-4) still work
+  - While a filter plugin with the NO_GHOST cap runs, the host's
+    ghosting (ghost=) stops, so the screen does not ghost twice:
+    the plugin does its own ghosting
+  - On a Super Game Boy screen the LCD filter is greyed out in the
+    menu (like the host ghosting, SGB has no ghosting)
+  - In link play each screen (1P and 2P) ghosts separately (one
+    session per screen)
+  - Reset, state load, ROM change and fast-forward toggle make the
+    filter forget the previous screen's ghosting
+  - Before loading a plugin DLL, the host now refuses DLLs that
+    statically link a network library (ws2_32, wininet, ...). The
+    same check applies to cart, dumper and filter plugins. It
+    cannot catch libraries loaded at runtime (LoadLibrary, ...),
+    so only install DLLs from trusted authors
+  - Plugin info gained a Filter section. DLLs that were not loaded
+    are listed with their reasons under "Not loaded"
+  - Switching filters also forgets the previous screen's ghosting
+    (switching from LCD to a built-in filter and back does not mix
+    the old ghosting into the first frame)
+  - The network DLL check now also catches libraries imported by
+    ordinal only or by delay-loading (a bypass found in Claude's
+    review of the WIP)
+  - The DLLs used by the tests are now in the repository (so the
+    tests also pass for people who take the source from GitHub)
+
 CHANGES IN v0.8.5 (built-in dumper removed, MBC7 restore, plugin loading and dump window fixes)
   - The built-in dumper was removed; dumping is plugin-only now
     (e.g. dumper_cheapdumperjp.dll from etc_Plug-in). The plugin
