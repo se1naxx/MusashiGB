@@ -13,6 +13,9 @@ CHANGES IN v0.8.7 (save restore and save dump improvements)
     running, and the updated file applies the next time the ROM is
     opened. No reset is offered during link play, since resetting only
     one side would break the link.
+  - When the clock is dumped, the log now shows the clock values read
+    (seconds, minutes, hours, day low, day high), so the clock can be
+    checked from the log without sending save files.
 
 CHANGES IN v0.8.6 (filter plugin support in the host, network DLL check)
   - The host now speaks the filter plugin interface (filter API v1).
