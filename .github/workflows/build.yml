@@ -1,0 +1,39 @@
+# MusashiGB の Windows ビルド（GitHub Actions）
+# build.sh と同じものを作ります。SignPath への署名申請にも使います。
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Go を入れる
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: clang と lld を入れる
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+
+      - name: 形を確かめる（gofmt）
+        run: |
+          test -z "$(gofmt -l src/host)"
+
+      - name: Go のテスト
+        run: cd src/host && go test ./...
+
+      - name: ビルド（src/build.sh）
+        run: sh src/build.sh
+
+      - name: できたものを残す
+        uses: actions/upload-artifact@v4
+        with:
+          name: musashigb-windows
+          path: dist/MusashiGB
