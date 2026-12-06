@@ -55,9 +55,9 @@ Thumbs.db
 src/test/*
 !src/test/*.c
 
-# --- probes that hardcode local research-file paths (not public) ---
-# These reference research ROMs and boot ROMs in the local user-files
-# folder that are never distributed. Exclude them from the public repo.
+# --- research-only probes (not public) ---
+# These probes load research ROMs and boot ROMs from paths given on
+# the command line. They stay out of the public repo.
 src/test/probe_bootrom.c
 src/test/probe_bootstate.c
 src/test/probe_nasty.c
