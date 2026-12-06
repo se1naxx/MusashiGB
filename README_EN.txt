@@ -98,7 +98,12 @@ CHANGE HISTORY
 
 ACCURACY
   Own manifest (Mooneye, Mealybug, Blargg, dmg-acid2 and more, 163 tests): 143 pass.
-  Mooneye test suite: 82/105 (with the hardware selected explicitly).
+  Mooneye test suite: 85/105 (with the hardware selected explicitly).
+  Measurement conditions: measured without a boot ROM. 143 pass means
+  143 PASS / 17 FAIL / 3 no-verdict, with 0 regressions against the
+  baseline (GATE PASS); it does not mean all 163 tests pass. The
+  Mealybug 24 in the CGB manifest repeat the DMG measurement and were
+  not run in CGB mode.
   Passes Blargg's cpu_instrs, instr_timing, mem_timing, mem_timing-2, halt_bug,
   dmg_sound (DMG), cgb_sound and interrupt_time (CGB), and matches dmg-acid2 pixel for pixel.
   The PPU draws dot by dot (pixel FIFO) so mid-scanline palette/scroll/window changes appear
