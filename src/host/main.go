@@ -69,6 +69,7 @@ const (
 	idDebugOpen        = 801 // ROMデバッグメニュー（UI Phase 4 で有効化。ROM 未ロード時はグレー表示）
 	idDumpNone         = 802 // 吸い出し機プラグインなしの表示（無効化、0.8.5）
 	idDumpPluginBase   = 810 // +0..N (dumper plugins, 0.8.3)
+	idDumpSysBase      = 850 // dump systems (機種): +0..N, cap 16 -> 850-865 (0.8.7)
 	idAudioLog         = 803 // 音声ログメニュー（UI Phase 6。ROM 未ロード時はグレー表示）
 )
 
@@ -579,8 +580,20 @@ func buildMenu() uintptr {
 	// is a plugin now). Plugin items are always enabled: dumping
 	// does not depend on the loaded game, and a plugin returns
 	// E_UNSUPPORTED for a wrong-machine cartridge. With no plugin,
-	// one disabled item explains where to get one.
+	// one disabled item explains where to get one. The system
+	// submenu (0.8.7) lists the systems the plugins serve
+	// (dumpAvailableSystems); the choice is remembered in
+	// config.ini (dumpsystem=) and passed as DumperCart.system.
 	dump := popup()
+	systems := dumpAvailableSystems()
+	if len(systems) > 0 {
+		sys := popup()
+		for i, s := range systems {
+			addItem(sys, idDumpSysBase+i, L(dumpSystemLabel(s)))
+		}
+		addSub(dump, sys, L("機種"))
+		addSep(dump)
+	}
 	if len(app.dumperPlugins) > 0 {
 		for i, p := range app.dumperPlugins {
 			addItem(dump, idDumpPluginBase+i, p.dispName+"...")
@@ -676,6 +689,12 @@ func refreshMenuChecks() {
 	check(idForceDMG, app.cfg.ForceDMG)
 	for i := 0; i < 7; i++ {
 		check(idHwBase+i, app.cfg.Hardware == i)
+	}
+	// Dump systems (0.8.7): checkmark on the effective system
+	// (the config selection, else the loaded ROM's system).
+	sel := dumpSelectedSystem()
+	for i, s := range dumpAvailableSystems() {
+		check(idDumpSysBase+i, s == sel)
 	}
 	check(idBootAnim, app.cfg.BootAnim)
 	check(idLangJa, app.cfg.Lang == 0)
@@ -1589,6 +1608,14 @@ func command(id int) {
 		openDebugger()
 	case id == idAudioLog:
 		openAudioLog()
+	case id >= idDumpSysBase && id < idDumpSysBase+len(dumpAvailableSystems()):
+		// Dump system (0.8.7): remember the choice and show the
+		// checkmark. ROM dumps use it as DumperCart.system; save
+		// dumps only when it matches the loaded ROM.
+		app.cfg.DumpSystem = dumpAvailableSystems()[id-idDumpSysBase]
+		saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
+		refreshMenuChecks()
+		showOSD(L("吸い出しの機種: ") + L(dumpSystemLabel(app.cfg.DumpSystem)))
 	case id >= idDumpPluginBase && id < idDumpPluginBase+len(app.dumperPlugins):
 		openDumpPluginWindow(app.dumperPlugins[id-idDumpPluginBase])
 	case id == idFast:

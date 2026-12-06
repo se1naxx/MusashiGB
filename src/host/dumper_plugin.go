@@ -167,6 +167,10 @@ type dumperRunCtx struct {
 	sink    dumperSink
 	saveROM func(rom []byte, title string) (string, error)
 	log     func(format string, args ...any)
+	// system is the menu-selected dump system ("" = no selection).
+	// dumpPluginRun resolves it per kind with dumpEffectiveSystem
+	// and passes it as DumperCart.system.
+	system string
 }
 
 // newDumperHost builds the callback host for one dump session. The
@@ -342,6 +346,115 @@ func dumperPluginServesSystem(p *dumperPlugin, system string) bool {
 		return false
 	}
 	return dumperSystemsMatch(p.systems, p.hasSystems, system)
+}
+
+// ------------------------------------------------------------------
+// dump system selection (0.8.7)
+//
+// The dump ("ROM吸い出し") menu lets the user pick the target
+// system (gb, gbc, fc, sfc, md, msx, ...) from the systems the
+// loaded dumper plugins serve. The choice is remembered in
+// config.ini (dumpsystem=) and passed as DumperCart.system when a
+// dump starts. For ROM dumps the header is not known yet, so the
+// selection is used as-is; for save/clock/restore the selection
+// only applies when it matches the loaded ROM (the save belongs to
+// the loaded game).
+
+// dumpSystemOrder is the canonical order for the menu: the Game
+// Boy systems first, then the others the dumper API knows.
+var dumpSystemOrder = []string{"gb", "gbc", "fc", "sfc", "md", "msx"}
+
+// dumpSystemNames maps a system code to its menu label (Japanese;
+// the menu passes it through L() for the English text). Unknown
+// codes are shown as-is (dumpSystemLabel).
+var dumpSystemNames = map[string]string{
+	"gb":  "ゲームボーイ",
+	"gbc": "ゲームボーイカラー",
+	"fc":  "ファミコン",
+	"sfc": "スーパーファミコン",
+	"md":  "メガドライブ",
+	"msx": "MSX",
+}
+
+// dumpSystemLabel returns the menu label for a system code.
+func dumpSystemLabel(system string) string {
+	if n, ok := dumpSystemNames[strings.ToLower(strings.TrimSpace(system))]; ok {
+		return n
+	}
+	return system
+}
+
+// dumpSystemsList merges the systems of several plugins into one
+// deduplicated list in canonical order (dumpSystemOrder first, then
+// anything else alphabetically). Each entry is a plugin's
+// DumperInfo.systems ("gb,gbc"). Codes are lowercased, so "GB" and
+// "gb" are the same system.
+func dumpSystemsList(systemsList []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, systems := range systemsList {
+		for _, s := range strings.Split(systems, ",") {
+			s = strings.ToLower(strings.TrimSpace(s))
+			if s == "" || seen[s] {
+				continue
+			}
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	order := map[string]int{}
+	for i, s := range dumpSystemOrder {
+		order[s] = i
+	}
+	sort.Slice(out, func(i, j int) bool {
+		oi, iOK := order[out[i]]
+		oj, jOK := order[out[j]]
+		if iOK && jOK {
+			return oi < oj
+		}
+		if iOK {
+			return true
+		}
+		if jOK {
+			return false
+		}
+		return out[i] < out[j]
+	})
+	return out
+}
+
+// dumpEffectiveSystem returns the DumperCart.system for a dump.
+// selected is the menu-selected system ("" = no selection). For ROM
+// dumps the header is not known yet, so the selected system is used
+// (default "gb"). For save/clock/restore the selected system is
+// used only when it matches the loaded ROM's system; otherwise the
+// loaded ROM's system (the save belongs to the loaded game). With
+// no selection this is dumperCartFor's rule.
+func dumpEffectiveSystem(header []byte, selected string, romDump bool) string {
+	selected = strings.ToLower(strings.TrimSpace(selected))
+	loaded := "gb"
+	if gbIsCGB(header) {
+		loaded = "gbc"
+	}
+	if romDump {
+		if selected != "" {
+			return selected
+		}
+		return loaded
+	}
+	if selected != "" && selected == loaded {
+		return selected
+	}
+	return loaded
+}
+
+// dumperCartForSystem builds the cart arg for a dump with an
+// explicitly chosen system (the menu selection). It is
+// dumperCartFor with the system overridden.
+func dumperCartForSystem(header []byte, saveSize int, system string) dumperCartArg {
+	c := dumperCartFor(header, saveSize)
+	c.system = system
+	return c
 }
 
 // ------------------------------------------------------------------ extension DLL names
@@ -536,10 +649,11 @@ func dumperCallBuf(initial int, fn func(buf []byte) (int, error)) ([]byte, error
 
 // dumpPluginRunROM runs a ROM dump through a plugin: dumpRom on the
 // open session, retrying on E_TOO_SMALL. The cart has no header (it
-// is not known yet) and system "gb". The caller (dumpPluginRun)
+// is not known yet); the system is the menu-selected one
+// (dumpEffectiveSystem, romDump=true). The caller (dumpPluginRun)
 // validates the header and saves the ROM, mirroring dumpRun.
-func dumpPluginRunROM(call dumperCaller, sess dumperSession, host *dumperHost) ([]byte, error) {
-	cart := dumperCartFor(nil, 0)
+func dumpPluginRunROM(call dumperCaller, sess dumperSession, host *dumperHost, system string) ([]byte, error) {
+	cart := dumperCartForSystem(nil, 0, dumpEffectiveSystem(nil, system, true))
 	return dumperCallBuf(dumperROMBufSize, func(buf []byte) (int, error) {
 		return call.dumpRom(host, sess, cart, buf)
 	})
@@ -551,9 +665,11 @@ func dumpPluginRunROM(call dumperCaller, sess dumperSession, host *dumperHost) (
 // session already marked done). It does NOT write the .sav or touch
 // the core: dumpTick does that on the main thread (via the pending
 // save handed over by dumpPluginRun).
-func dumpPluginRunSave(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, expectedSize int, destPath string, header []byte, rc *dumperRunCtx) []byte {
+func dumpPluginRunSave(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, expectedSize int, destPath string, header []byte, system string, rc *dumperRunCtx) []byte {
 	sink := rc.sink
-	cart := dumperCartFor(header, expectedSize)
+	// The save belongs to the loaded game: the selected system is
+	// used only when it matches the loaded ROM's system.
+	cart := dumperCartForSystem(header, expectedSize, dumpEffectiveSystem(header, system, false))
 	save, err := dumperCallBuf(dumperSaveBufSize, func(buf []byte) (int, error) {
 		return call.dumpSave(host, sess, cart, buf)
 	})
@@ -609,7 +725,7 @@ func dumpPluginRunSave(call dumperCaller, p *dumperPlugin, sess dumperSession, h
 //     <dest>.verify and the restore is reported as failed.
 //
 // It marks the session done on every path.
-func dumpPluginRunRestore(call dumperCaller, sess dumperSession, host *dumperHost, header, save []byte, romPath, destPath string, rc *dumperRunCtx) {
+func dumpPluginRunRestore(call dumperCaller, sess dumperSession, host *dumperHost, header, save []byte, romPath, destPath string, system string, rc *dumperRunCtx) {
 	sink := rc.sink
 	// The backup dumpSave uses the header-derived expected size
 	// (what the cart actually holds); fall back to the .sav length
@@ -619,7 +735,9 @@ func dumpPluginRunRestore(call dumperCaller, sess dumperSession, host *dumperHos
 	if !ok {
 		expected = len(save)
 	}
-	cart := dumperCartFor(header, expected)
+	// The save belongs to the loaded game: the selected system is
+	// used only when it matches the loaded ROM's system.
+	cart := dumperCartForSystem(header, expected, dumpEffectiveSystem(header, system, false))
 	// 1. Retreat: the cart's current save -> .sav.bak.
 	backup, err := dumperCallBuf(dumperSaveBufSize, func(buf []byte) (int, error) {
 		return call.dumpSave(host, sess, cart, buf)
@@ -689,7 +807,7 @@ func dumpPluginRun(ctx context.Context, call dumperCaller, p *dumperPlugin, port
 	defer call.close(sess)
 	switch kind {
 	case dumpKindSave:
-		if save := dumpPluginRunSave(call, p, sess, host, expectedSize, destPath, header, rc); save != nil {
+		if save := dumpPluginRunSave(call, p, sess, host, expectedSize, destPath, header, rc.system, rc); save != nil {
 			// The main thread writes the .sav (dumpTick); the save
 			// lock stays held until then, so it moves with the bytes.
 			sink.setPendingSave(save, destPath, romPath, saveLock)
@@ -699,10 +817,10 @@ func dumpPluginRun(ctx context.Context, call dumperCaller, p *dumperPlugin, port
 		}
 		return
 	case dumpKindRestore:
-		dumpPluginRunRestore(call, sess, host, header, restoreData, romPath, destPath, rc)
+		dumpPluginRunRestore(call, sess, host, header, restoreData, romPath, destPath, rc.system, rc)
 		return
 	default: // ROM
-		rom, err := dumpPluginRunROM(call, sess, host)
+		rom, err := dumpPluginRunROM(call, sess, host, rc.system)
 		if err != nil {
 			rc.log("dump plugin: ROM session failed: %v", err)
 			sink.setDone("", "", err)

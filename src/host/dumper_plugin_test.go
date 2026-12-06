@@ -349,9 +349,18 @@ func testRunCtx(t *testing.T, sink *recDumperSink, romDir string) *dumperRunCtx 
 // a goroutine) with the fake caller and return the sink.
 func runPlugin(t *testing.T, call *fakeDumperCaller, p *dumperPlugin, port string, kind dumpKind, expectedSize int, romPath, destPath string, header []byte, restoreData []byte) (*recDumperSink, *dumperRunCtx) {
 	t.Helper()
+	return runPluginSystem(t, call, p, port, kind, expectedSize, romPath, destPath, header, restoreData, "")
+}
+
+// runPluginSystem is runPlugin with the menu-selected dump system
+// (rc.system): "" keeps the old behaviour (the loaded ROM's
+// system, or "gb" for a ROM dump).
+func runPluginSystem(t *testing.T, call *fakeDumperCaller, p *dumperPlugin, port string, kind dumpKind, expectedSize int, romPath, destPath string, header []byte, restoreData []byte, system string) (*recDumperSink, *dumperRunCtx) {
+	t.Helper()
 	sink := &recDumperSink{}
 	romDir := t.TempDir()
 	rc := testRunCtx(t, sink, romDir)
+	rc.system = system
 	dumpPluginRun(context.Background(), call, p, port, kind, expectedSize, romPath, destPath, header, restoreData, nil, rc)
 	return sink, rc
 }
@@ -561,6 +570,168 @@ func TestDumperCartFor(t *testing.T) {
 	// ROM dump (no header) -> "gb", saveSize 0.
 	if c := dumperCartFor(nil, 0); c.system != "gb" || c.header != nil || c.saveSize != 0 {
 		t.Errorf("ROM cart = %+v", c)
+	}
+}
+
+// ------------------------------------------------------------------
+// dump system selection (0.8.7)
+
+func TestDumpEffectiveSystem(t *testing.T) {
+	dmg := makeSaveHeader(0x03, 0x00, 0x02)
+	cgb := makeSaveHeader(0x03, 0x00, 0x02)
+	cgb[0x143] = 0x80
+	cases := []struct {
+		header   []byte
+		selected string
+		romDump  bool
+		want     string
+	}{
+		// ROM dumps use the selection as-is (the header is not
+		// known yet); no selection means "gb".
+		{nil, "", true, "gb"},
+		{nil, "md", true, "md"},
+		{nil, "gbc", true, "gbc"},
+		// Save/clock/restore: the selection only applies when it
+		// matches the loaded ROM; otherwise the loaded ROM's
+		// system (the save belongs to the loaded game).
+		{dmg, "", false, "gb"},
+		{dmg, "gb", false, "gb"},
+		{dmg, "md", false, "gb"},
+		{dmg, "gbc", false, "gb"},
+		{cgb, "", false, "gbc"},
+		{cgb, "gbc", false, "gbc"},
+		{cgb, "gb", false, "gbc"},
+		{cgb, "md", false, "gbc"},
+	}
+	for _, tc := range cases {
+		if got := dumpEffectiveSystem(tc.header, tc.selected, tc.romDump); got != tc.want {
+			t.Errorf("dumpEffectiveSystem(header CGB=%v, selected %q, romDump %v) = %q, want %q", gbIsCGB(tc.header), tc.selected, tc.romDump, got, tc.want)
+		}
+	}
+}
+
+func TestDumperCartForSystem(t *testing.T) {
+	h := makeSaveHeader(0x03, 0x00, 0x02)
+	c := dumperCartForSystem(h, 0x2000, "md")
+	if c.system != "md" || c.saveSize != 0x2000 || len(c.header) != 0x150 {
+		t.Errorf("cart = %+v", c)
+	}
+}
+
+func TestDumpSystemsList(t *testing.T) {
+	// Dedup, lowercase, canonical order (gb, gbc, fc, sfc, md,
+	// msx), unknown systems last alphabetically.
+	got := dumpSystemsList([]string{"md,gb", "gbc,GB", "msx", "fc,sfc", "zz,aa"})
+	want := []string{"gb", "gbc", "fc", "sfc", "md", "msx", "aa", "zz"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("dumpSystemsList = %v, want %v", got, want)
+	}
+	// Empty and blank entries are skipped.
+	if got := dumpSystemsList([]string{"", "  ", "gb,,gbc"}); !reflect.DeepEqual(got, []string{"gb", "gbc"}) {
+		t.Errorf("dumpSystemsList blanks = %v", got)
+	}
+	if got := dumpSystemsList(nil); len(got) != 0 {
+		t.Errorf("dumpSystemsList nil = %v, want empty", got)
+	}
+}
+
+func TestDumpSystemLabel(t *testing.T) {
+	cases := map[string]string{
+		"gb": "ゲームボーイ", "gbc": "ゲームボーイカラー",
+		"fc": "ファミコン", "sfc": "スーパーファミコン",
+		"md": "メガドライブ", "msx": "MSX",
+		"GB": "ゲームボーイ", // case-insensitive
+		"zz": "zz",     // unknown codes are shown as-is
+	}
+	for code, want := range cases {
+		if got := dumpSystemLabel(code); got != want {
+			t.Errorf("dumpSystemLabel(%q) = %q, want %q", code, got, want)
+		}
+	}
+}
+
+func TestDumpPluginRunROMSystem(t *testing.T) {
+	// ROM dump with a selected system: the selection reaches the
+	// plugin as DumperCart.system. The fake records the cart before
+	// refusing a system it does not serve, so "md" is recorded even
+	// though the dump then fails with E_UNSUPPORTED.
+	call := newFakeDumperCaller()
+	sink, _ := runPluginSystem(t, call, testPlugin(true), "fake:ok", dumpKindROM, 0, "", "", nil, nil, "md")
+	if len(call.carts) != 1 || call.carts[0].system != "md" {
+		t.Fatalf("ROM carts = %+v, want one cart with system md", call.carts)
+	}
+	if sink.doneErr == nil || !strings.Contains(sink.doneErr.Error(), "対応していません") {
+		t.Errorf("ROM doneErr = %v, want unsupported complaint", sink.doneErr)
+	}
+	// "gbc" is served by the fake: the dump succeeds and the cart
+	// carries the selection.
+	call = newFakeDumperCaller()
+	sink, _ = runPluginSystem(t, call, testPlugin(true), "fake:ok", dumpKindROM, 0, "", "", nil, nil, "gbc")
+	if len(call.carts) != 1 || call.carts[0].system != "gbc" {
+		t.Fatalf("ROM carts = %+v, want one cart with system gbc", call.carts)
+	}
+	if sink.doneErr != nil {
+		t.Errorf("ROM doneErr = %v, want nil", sink.doneErr)
+	}
+	// No selection: the old behaviour (system "gb").
+	call = newFakeDumperCaller()
+	sink, _ = runPluginSystem(t, call, testPlugin(true), "fake:ok", dumpKindROM, 0, "", "", nil, nil, "")
+	if len(call.carts) != 1 || call.carts[0].system != "gb" {
+		t.Fatalf("ROM carts = %+v, want one cart with system gb", call.carts)
+	}
+	if sink.doneErr != nil {
+		t.Errorf("ROM doneErr = %v, want nil", sink.doneErr)
+	}
+}
+
+func TestDumpPluginRunSaveSystem(t *testing.T) {
+	dir := t.TempDir()
+	// A selected system that does NOT match the loaded ROM is
+	// ignored for save dumps: the save belongs to the loaded game.
+	header := makeSaveHeader(0x03, 0x00, 0x02) // MBC1, 8 KB RAM
+	call := newFakeDumperCaller()
+	dest := filepath.Join(dir, "GAME.sav")
+	sink, _ := runPluginSystem(t, call, testPlugin(true), "fake:ok", dumpKindSave, 0x2000, filepath.Join(dir, "GAME.gb"), dest, header, nil, "md")
+	if len(call.carts) != 1 || call.carts[0].system != "gb" {
+		t.Fatalf("save carts = %+v, want one cart with system gb", call.carts)
+	}
+	if sink.doneErr != nil {
+		t.Errorf("save doneErr = %v, want nil", sink.doneErr)
+	}
+	// A selected system that matches the loaded ROM is used: a CGB
+	// ROM with "gbc" selected dumps as gbc.
+	hc := makeSaveHeader(0x03, 0x00, 0x02)
+	hc[0x143] = 0x80
+	call = newFakeDumperCaller()
+	sink, _ = runPluginSystem(t, call, testPlugin(true), "fake:ok", dumpKindSave, 0x2000, filepath.Join(dir, "GAME.gb"), dest, hc, nil, "gbc")
+	if len(call.carts) != 1 || call.carts[0].system != "gbc" {
+		t.Fatalf("save carts = %+v, want one cart with system gbc", call.carts)
+	}
+	if sink.doneErr != nil {
+		t.Errorf("save doneErr = %v, want nil", sink.doneErr)
+	}
+}
+
+func TestDumpPluginRunRestoreSystem(t *testing.T) {
+	dir := t.TempDir()
+	// A selected system that does NOT match the loaded ROM is
+	// ignored for restores too: every call (backup, restore,
+	// verify) uses the loaded ROM's system.
+	header := makeSaveHeader(0x03, 0x00, 0x02) // MBC1, 8 KB RAM
+	call := newFakeDumperCaller()
+	dest := filepath.Join(dir, "GAME.sav")
+	save := bytes.Repeat([]byte{0x11}, 0x2000)
+	sink, _ := runPluginSystem(t, call, testPlugin(true), "fake:ok", dumpKindRestore, len(save), filepath.Join(dir, "GAME.gb"), dest, header, save, "md")
+	if len(call.carts) != 3 {
+		t.Fatalf("restore carts = %d, want 3 (backup, restore, verify)", len(call.carts))
+	}
+	for _, c := range call.carts {
+		if c.system != "gb" {
+			t.Fatalf("restore carts = %+v, want all with system gb", call.carts)
+		}
+	}
+	if sink.doneErr != nil {
+		t.Errorf("restore doneErr = %v, want nil", sink.doneErr)
 	}
 }
 

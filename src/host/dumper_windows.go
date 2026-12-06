@@ -323,6 +323,48 @@ func newDumperWindowsCaller(p *dumperPlugin) *dumperWindowsCaller {
 	}
 }
 
+// dumpAvailableSystems returns the systems the loaded dumper
+// plugins serve, deduplicated and in canonical order
+// (dumpSystemsList): the "機種" submenu of the dump menu. Empty
+// when no dumper plugin is loaded.
+func dumpAvailableSystems() []string {
+	var list []string
+	for _, p := range app.dumperPlugins {
+		list = append(list, p.systems)
+	}
+	return dumpSystemsList(list)
+}
+
+// dumpSelectedSystem returns the effective system for dumps: the
+// config selection (dumpsystem=) when it names an available system,
+// else the loaded ROM's system ("gbc" for a CGB ROM, else "gb"),
+// else "gb". The menu shows a checkmark on this system.
+func dumpSelectedSystem() string {
+	avail := dumpAvailableSystems()
+	if app.cfg.DumpSystem != "" {
+		for _, s := range avail {
+			if s == app.cfg.DumpSystem {
+				return s
+			}
+		}
+	}
+	if app.core != nil {
+		if app.romCGB {
+			return "gbc"
+		}
+		return "gb"
+	}
+	return "gb"
+}
+
+// dumpSystemIsGB reports whether the selected dump system is a
+// Game Boy system (gb/gbc): only then are save dump / restore
+// offered (they read/write a GB cartridge's SRAM and clock).
+func dumpSystemIsGB() bool {
+	s := dumpSelectedSystem()
+	return s == "gb" || s == "gbc"
+}
+
 // dumperCartCFor builds the C DumperCart for one call. The returned
 // keep-alives (the NUL-terminated system string, the header slice)
 // must stay alive until the call returns — the caller holds them in
@@ -479,6 +521,11 @@ func dumpStartPluginKind(plugin *dumperPlugin, portName string, kind dumpKind, e
 			return dumpSaveUnique(rom, sanitizeROMName(title), gbIsCGB(rom))
 		},
 		log: logf,
+		// The menu-selected dump system (dumpSelectedSystem): the
+		// drivers pass it as DumperCart.system (ROM dumps use it
+		// as-is; save/clock/restore only when it matches the
+		// loaded ROM).
+		system: dumpSelectedSystem(),
 	}
 	call := newDumperWindowsCaller(plugin)
 	go dumpPluginRun(ctx, call, plugin, portName, kind, expectedSize, romPath, destPath, header, restoreData, saveLock, rc)
