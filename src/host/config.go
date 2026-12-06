@@ -20,17 +20,22 @@ type Config struct {
 	ForceDMG        bool
 	Hardware        int // emulated hardware model: 0 auto, 1 DMG0, 2 DMG, 3 MGB, 4 SGB, 5 SGB2, 6 CGB (Core Phase 7)
 	BootAnim        bool
-	LinkAudio       int        // 0 active console, 1 always 1P, 2 mix
-	Lang            int        // -1 auto, 0 Japanese, 1 English
-	Pad1, Pad2      string     // controller device identity for 1P / 2P (see padid.go; "" = none, keyboard only)
-	Pad1Name        string     // remembered display name for 1P's device (shown when it is disconnected)
-	Pad2Name        string     // remembered display name for 2P's device
-	DumpPort        string     // remembered COM port for the ROM dumper (UI Phase 7)
-	Bios            bool       // use a user-supplied BIOS (boot ROM) from the bios folder if present
-	Keys            [8]int     // VK codes for Right, Left, Up, Down, A, B, Select, Start
-	AudioBuffers    int        // queued ~16.7ms buffers (latency vs. robustness)
-	Tilt            TiltConfig // DS4 tilt calibration for cartridge extensions (cart API v1, 0.8.1)
-	Recent          []string
+	LinkAudio       int    // 0 active console, 1 always 1P, 2 mix
+	Lang            int    // -1 auto, 0 Japanese, 1 English
+	Pad1, Pad2      string // controller device identity for 1P / 2P (see padid.go; "" = none, keyboard only)
+	Pad1Name        string // remembered display name for 1P's device (shown when it is disconnected)
+	Pad2Name        string // remembered display name for 2P's device
+	DumpPort        string // remembered COM port for the ROM dumper (UI Phase 7)
+	// DumpSystem is the target system for ROM dumps (gb, gbc, fc,
+	// sfc, md, msx, ...), chosen in the dump menu's "機種" submenu.
+	// Empty means "follow the loaded ROM" (gb, or gbc for a CGB
+	// ROM). Only a system a loaded dumper plugin serves is used.
+	DumpSystem   string
+	Bios         bool       // use a user-supplied BIOS (boot ROM) from the bios folder if present
+	Keys         [8]int     // VK codes for Right, Left, Up, Down, A, B, Select, Start
+	AudioBuffers int        // queued ~16.7ms buffers (latency vs. robustness)
+	Tilt         TiltConfig // DS4 tilt calibration for cartridge extensions (cart API v1, 0.8.1)
+	Recent       []string
 	// Pre-v0.7.0 config, read once for migration (see padselect.go).
 	// legacyPad1/2 hold the old XInput index (0-3, -1 = none) when the
 	// config file still has integer pad1=/pad2= values; legacyPS4 is
@@ -165,6 +170,8 @@ func loadConfig(path string) Config {
 			c.legacyPS4Set = true
 		case "dumpport":
 			c.DumpPort = v
+		case "dumpsystem":
+			c.DumpSystem = strings.ToLower(strings.TrimSpace(v))
 		case "forcedmg":
 			c.ForceDMG = n != 0
 		case "hardware":
@@ -274,6 +281,7 @@ func saveConfig(path string, c Config) {
 	b.WriteString("bootanim=" + strconv.Itoa(ba) + "\n")
 	b.WriteString("bios=" + strconv.Itoa(bi) + " # use a user-supplied BIOS from the bios folder if present (1 = yes, 0 = no)\n")
 	b.WriteString("dumpport=" + c.DumpPort + " # remembered COM port for the ROM dumper\n")
+	b.WriteString("dumpsystem=" + c.DumpSystem + " # target system for ROM dumps (gb, gbc, fc, sfc, md, msx; empty = follow the loaded ROM)\n")
 	b.WriteString("forcedmg=" + strconv.Itoa(fd) + "\n")
 	hw := 0
 	if c.Hardware >= 0 && c.Hardware <= 6 {

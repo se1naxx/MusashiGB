@@ -20,6 +20,11 @@ CHANGES IN v0.8.7 (save restore and save dump improvements)
     the game actually advanced. Filters use it to count things like
     battery drain. The count never resets until MusashiGB closes, and
     never decreases on reset, state load or ROM change.
+  - ROM dumps can now target a system other than Game Boy: pick it
+    from Dump ROM > System. Non-Game Boy systems (Famicom, Super
+    Famicom, Mega Drive, ...) appear when a dumper plugin that serves
+    them is installed. Save dumping and restore are only offered for
+    Game Boy / Game Boy Color.
 
 CHANGES IN v0.8.6 (filter plugin support in the host, network DLL check)
   - The host now speaks the filter plugin interface (filter API v1).

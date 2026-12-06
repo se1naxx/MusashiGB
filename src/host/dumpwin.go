@@ -471,11 +471,17 @@ func dumpRefreshWindow(snap dumpSnapshot) {
 	if app.dumpStartBtn != 0 {
 		dumpEnable(app.dumpStartBtn, !running && portOK)
 	}
+	// Save dump / restore are Game Boy only (they read/write a GB
+	// cartridge's SRAM and clock): they are enabled only when the
+	// selected dump system is gb or gbc (dumpSystemIsGB, 0.8.7).
+	// The ROM button stays enabled for any system — the plugin
+	// itself refuses a wrong-machine cartridge with E_UNSUPPORTED.
+	gbOK := dumpSystemIsGB()
 	if app.dumpSaveBtn != 0 {
-		dumpEnable(app.dumpSaveBtn, !running && portOK)
+		dumpEnable(app.dumpSaveBtn, !running && portOK && gbOK)
 	}
 	if app.dumpRestoreBtn != 0 {
-		dumpEnable(app.dumpRestoreBtn, !running && portOK)
+		dumpEnable(app.dumpRestoreBtn, !running && portOK && gbOK)
 	}
 	if app.dumpCancelBtn != 0 {
 		dumpEnable(app.dumpCancelBtn, running)
