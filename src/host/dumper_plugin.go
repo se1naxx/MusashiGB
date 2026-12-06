@@ -457,6 +457,45 @@ func dumperCartForSystem(header []byte, saveSize int, system string) dumperCartA
 	return c
 }
 
+// ------------------------------------------------------------------
+// GBA-cartridge safety confirmation (0.8.7, Chibi dumper)
+//
+// The Chibi dumper (GBxCart RW v1.3, MusashiRipper MR_CHIBI) is
+// normally 3.3 V and switches to 5 V only when MusashiGB selects
+// GB. A GBA cartridge is 3.3 V, so 5 V can damage it, and the
+// GBxCart RW has a shared slot that accepts both GB and GBA
+// cartridges. The host therefore asks, before every GB/GBC dump,
+// whether the inserted cartridge is NOT a GBA cartridge.
+//
+// gbaCheckSuppressed is the session-only "don't show again" flag: it
+// lives in memory only and is never saved to config.ini, so the
+// dialog shows again after MusashiGB restarts. The dialog UI itself
+// is Windows-only (gbacheck_windows.go); this file holds only the
+// decision, so it stays testable on Linux.
+
+// gbaCheckSuppressed suppresses the GBA confirmation for the rest of
+// this MusashiGB session (set when the user checks "don't show
+// again" and answers Yes). Never persisted to config.ini.
+var gbaCheckSuppressed bool
+
+// dumpIsGBSystem reports whether a dump system is a Game Boy system
+// (gb/gbc): only then does the dumper switch to 5 V, so only then
+// is the GBA-cartridge confirmation needed. The code is normalised
+// like dumpEffectiveSystem (lowercase, trimmed).
+func dumpIsGBSystem(system string) bool {
+	s := strings.ToLower(strings.TrimSpace(system))
+	return s == "gb" || s == "gbc"
+}
+
+// gbaConfirmNeeded reports whether the GBA-cartridge confirmation
+// dialog must be shown for a dump of the given system: a GB/GBC
+// dump, unless the user already said "don't show again" this
+// session. The user may swap cartridges between dumps, so the
+// dialog is shown before every GB/GBC dump while not suppressed.
+func gbaConfirmNeeded(system string) bool {
+	return dumpIsGBSystem(system) && !gbaCheckSuppressed
+}
+
 // ------------------------------------------------------------------ extension DLL names
 
 // isExtensionDLLName reports whether a DLL file name is a cartridge,

@@ -650,6 +650,49 @@ func TestDumpSystemLabel(t *testing.T) {
 	}
 }
 
+func TestDumpIsGBSystem(t *testing.T) {
+	cases := map[string]bool{
+		"gb": true, "gbc": true,
+		"GB": true, "GBC": true, // case-insensitive
+		" gb ": true, // trimmed
+		"fc":   false, "sfc": false, "md": false, "msx": false,
+		"": false, "zz": false,
+	}
+	for code, want := range cases {
+		if got := dumpIsGBSystem(code); got != want {
+			t.Errorf("dumpIsGBSystem(%q) = %v, want %v", code, got, want)
+		}
+	}
+}
+
+func TestGBAConfirmNeeded(t *testing.T) {
+	// The dialog is Windows-only (gbacheck_windows.go) and cannot
+	// be tested headlessly; what is tested here is the decision:
+	// GB/GBC shows it, other systems do not, and the session-only
+	// "don't show again" flag suppresses it until restart.
+	old := gbaCheckSuppressed
+	defer func() { gbaCheckSuppressed = old }()
+	gbaCheckSuppressed = false
+	for _, sys := range []string{"gb", "gbc", "GB", " gbc "} {
+		if !gbaConfirmNeeded(sys) {
+			t.Errorf("gbaConfirmNeeded(%q) = false, want true (not suppressed)", sys)
+		}
+	}
+	for _, sys := range []string{"fc", "sfc", "md", "msx", "", "zz"} {
+		if gbaConfirmNeeded(sys) {
+			t.Errorf("gbaConfirmNeeded(%q) = true, want false (not a GB system)", sys)
+		}
+	}
+	// "Don't show again" (this session only): every system is
+	// suppressed, including GB/GBC.
+	gbaCheckSuppressed = true
+	for _, sys := range []string{"gb", "gbc", "fc", "md"} {
+		if gbaConfirmNeeded(sys) {
+			t.Errorf("gbaConfirmNeeded(%q) = true, want false (suppressed this session)", sys)
+		}
+	}
+}
+
 func TestDumpPluginRunROMSystem(t *testing.T) {
 	// ROM dump with a selected system: the selection reaches the
 	// plugin as DumperCart.system. The fake records the cart before
