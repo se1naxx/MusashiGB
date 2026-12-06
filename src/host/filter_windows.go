@@ -105,7 +105,7 @@ type filterOpenC struct {
 
 // filterFrameC is the C FilterFrame layout (sdk/filter_plugin.h):
 // structSize(4) + src(8) + srcStride(4) + dst(8) + dstStride(4) +
-// frame(4) + padding(4) = 40 bytes.
+// frame(4) + padding(4) + totalFrame(8) = 48 bytes.
 type filterFrameC struct {
 	structSize uint32
 	src        uintptr
@@ -113,7 +113,7 @@ type filterFrameC struct {
 	dst        uintptr
 	dstStride  uint32
 	frame      uint32
-	_          uint32
+	totalFrame uint64
 }
 
 // filterInfoMinSize is the smallest FilterInfo the host reads safely
@@ -299,8 +299,11 @@ func (c *filterWindowsCaller) reset(sess uintptr) {
 
 // filterApply runs one frame through the session. src/dst are the
 // pixel buffers (heap slices); the FilterFrame struct itself is heap
-// (c.mem). Returns the plugin's return code (0 = ok).
-func (c *filterWindowsCaller) apply(sess uintptr, src *Image, dst *Image, frame uint32) int {
+// (c.mem). totalFrame is the screen's monotonic frame count (the
+// "リアル電池" counter, 0.8.7): it only increases, so a redraw while
+// paused passes the same value. Returns the plugin's return code
+// (0 = ok).
+func (c *filterWindowsCaller) apply(sess uintptr, src *Image, dst *Image, frame uint32, totalFrame uint64) int {
 	m := c.mem
 	m.frame = filterFrameC{
 		structSize: uint32(unsafe.Sizeof(filterFrameC{})),
@@ -309,6 +312,7 @@ func (c *filterWindowsCaller) apply(sess uintptr, src *Image, dst *Image, frame 
 		dst:        uintptr(unsafe.Pointer(&dst.Pix[0])),
 		dstStride:  uint32(dst.W),
 		frame:      frame,
+		totalFrame: totalFrame,
 	}
 	r, _, _ := syscall.SyscallN(c.fnApply, sess, uintptr(unsafe.Pointer(&m.frame)))
 	runtime.KeepAlive(src)
@@ -352,7 +356,7 @@ func (s *filterSess) filterSessReset() {
 // drawScreen (FilterApi item 1): built-in choices go through the
 // old path unchanged; plugin choices open/apply a session, and any
 // failure falls back to "なし" for this play session (one log line).
-func filterDraw(sess *filterSess, choice filterChoice, core *Plugin, src *Image, dst *Image, destH int) (*Image, bool) {
+func filterDraw(sess *filterSess, choice filterChoice, core *Plugin, src *Image, dst *Image, destH int, totalFrame uint64) (*Image, bool) {
 	if choice.plugin == nil {
 		return applyFilter(choice.builtin, src, dst, destH)
 	}
@@ -390,7 +394,7 @@ func filterDraw(sess *filterSess, choice filterChoice, core *Plugin, src *Image,
 		sess.sess = handle
 	}
 	ensure(dst, src.W*scale, src.H*scale)
-	if rc := sess.caller.apply(sess.sess, src, dst, sess.frame); rc < 0 {
+	if rc := sess.caller.apply(sess.sess, src, dst, sess.frame, totalFrame); rc < 0 {
 		logf("filter plugin %s: apply failed (%d); falling back to none", p.name, rc)
 		sess.filterSessClose()
 		sess.failed = true

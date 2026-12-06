@@ -173,6 +173,17 @@ type App struct {
 	filterErrs    []string // loadFilterPlugins errs (DLLs not loaded as filters)
 	filterMenu    []filterMenuItem
 	filterSess    filterSess
+	// totalFrame / totalFrame2: frames the game actually advanced,
+	// per screen (1P / 2P in link play), counted by the host.
+	// Monotonic: +1 per emulated frame (emu_run_frame, one
+	// link-play frame, or one debugger frame step), never reset
+	// until the process exits — not on reset, state load, ROM
+	// change, rewind or filter switch. Passed to the filter as
+	// FilterFrame.totalFrame (the "リアル電池" counter, 0.8.7); a
+	// redraw while paused passes the same value, so the plugin
+	// only drains when it increases.
+	totalFrame  uint64
+	totalFrame2 uint64
 	// modeless controller selection window (padselect.go, v0.7.0)
 	padWin      uintptr
 	padList     uintptr
@@ -1883,6 +1894,7 @@ func emulateFrame(fast bool) {
 	for i := 0; i < frames; i++ {
 		tiltTick() // extension carts: one tilt input per emulated frame
 		p.Call("emu_run_frame")
+		app.totalFrame++ // "リアル電池" counter: one emulated frame
 		n := int(p.Call("emu_audio_read", uintptr(unsafe.Pointer(&app.audioBuf[0])), 8192))
 		if i == 0 && !fast && n > 0 {
 			vol := app.cfg.Volume
@@ -1972,14 +1984,14 @@ func draw() {
 		return
 	}
 	if app.p2 == nil || app.p2.shown == nil {
-		x, y, _, _ := drawScreen(hdc, app.shown, &app.work, app.core, &app.filterSess, 0, 0, cw, ch)
+		x, y, _, _ := drawScreen(hdc, app.shown, &app.work, app.core, &app.filterSess, 0, 0, cw, ch, app.totalFrame)
 		drawStatus(hdc, x, y)
 		drawOSD(hdc, cw, ch)
 		return
 	}
 	half := (cw - 8) / 2
-	x1, y1, w1, h1 := drawScreen(hdc, app.shown, &app.work, app.core, &app.filterSess, 0, 0, half, ch)
-	x2, y2, w2, h2 := drawScreen(hdc, app.p2.shown, &app.p2.work, app.p2.core, &app.p2.filterSess, half+8, 0, cw-half-8, ch)
+	x1, y1, w1, h1 := drawScreen(hdc, app.shown, &app.work, app.core, &app.filterSess, 0, 0, half, ch, app.totalFrame)
+	x2, y2, w2, h2 := drawScreen(hdc, app.p2.shown, &app.p2.work, app.p2.core, &app.p2.filterSess, half+8, 0, cw-half-8, ch, app.totalFrame2)
 	pPatBlt.Call(hdc, uintptr(half), 0, 8, uintptr(ch), BLACKNESS)
 	// mark the console the keyboard controls
 	mark := func(x, y, w, h int, on bool) {
@@ -2009,7 +2021,7 @@ func drawStatus(hdc uintptr, x, y int) {
 // returns the destination rectangle. core is the screen's core (for the DMG/CGB
 // distinction a filter plugin needs); sess is the screen's filter session
 // (1P and 2P in link play have their own, so each ghosts separately).
-func drawScreen(hdc uintptr, src *Image, work *Image, core *Plugin, sess *filterSess, ax, ay, aw, ah int) (int, int, int, int) {
+func drawScreen(hdc uintptr, src *Image, work *Image, core *Plugin, sess *filterSess, ax, ay, aw, ah int, totalFrame uint64) (int, int, int, int) {
 	dw, dh := aw, aw*src.H/src.W
 	if dh > ah {
 		dh = ah
@@ -2020,7 +2032,7 @@ func drawScreen(hdc uintptr, src *Image, work *Image, core *Plugin, sess *filter
 		dw, dh = k*src.W, k*src.H
 	}
 	dx, dy := ax+(aw-dw)/2, ay+(ah-dh)/2
-	img, smooth := filterDraw(sess, app.currentFilterChoice(), core, src, work, dh)
+	img, smooth := filterDraw(sess, app.currentFilterChoice(), core, src, work, dh, totalFrame)
 	bmi := BITMAPINFO{Header: BITMAPINFOHEADER{
 		BiSize: uint32(unsafe.Sizeof(BITMAPINFOHEADER{})), BiWidth: int32(img.W), BiHeight: -int32(img.H),
 		BiPlanes: 1, BiBitCount: 32,
