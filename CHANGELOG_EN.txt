@@ -25,6 +25,12 @@ CHANGES IN v0.8.7 (save restore and save dump improvements)
     Famicom, Mega Drive, ...) appear when a dumper plugin that serves
     them is installed. Save dumping and restore are only offered for
     Game Boy / Game Boy Color.
+  - Before a Game Boy / Game Boy Color dump starts, the host now asks
+    whether the inserted cartridge is not a Game Boy Advance one. The
+    Chibi dumper (GBxCart RW v1.3) is normally 3.3 V and switches to
+    5 V when Game Boy is selected, and 5 V can damage a Game Boy
+    Advance cartridge. Yes starts the dump, No cancels it. Checking
+    "Don't show this again" hides it until MusashiGB restarts.
 
 CHANGES IN v0.8.6 (filter plugin support in the host, network DLL check)
   - The host now speaks the filter plugin interface (filter API v1).

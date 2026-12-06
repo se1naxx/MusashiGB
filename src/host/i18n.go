@@ -130,6 +130,12 @@ var trEN = map[string]string{
 	"スーパーファミコン":   "Super Famicom",
 	"メガドライブ":      "Mega Drive",
 	"吸い出しの機種: ":   "Dump system: ",
+	// GBA-cartridge safety confirmation (0.8.7, Chibi dumper).
+	"GBA のカートリッジではありませんか？\nゲームボーイを選ぶと吸い出し機が 5 V になります。\nGBA のカートリッジに 5 V がかかると壊れるおそれがあります。": "Is this not a Game Boy Advance cartridge?\nSelecting Game Boy switches the dumper to 5 V.\nApplying 5 V to a Game Boy Advance cartridge may damage it.",
+	"今後表示しない": "Don't show this again",
+	"吸い出しの確認": "Dump confirmation",
+	"はい":      "Yes",
+	"いいえ":     "No",
 	"吸い出し機のプラグインがありません（etc_Plug-in を入れてください）": "No dumper plugin installed (put etc_Plug-in in place)",
 	"ROM吸い出し — MusashiGB": "Dump ROM — MusashiGB",
 	"COM ポート:":            "COM port:",

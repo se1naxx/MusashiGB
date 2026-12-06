@@ -511,6 +511,20 @@ func (c *dumperWindowsCaller) restoreSave(h *dumperHost, s dumperSession, cart d
 // released when dumpPluginRun returns (or moves with the pending
 // save, like the built-in).
 func dumpStartPluginKind(plugin *dumperPlugin, portName string, kind dumpKind, expectedSize int, romPath, destPath string, header []byte, restoreData []byte, saveLock *saveLock) {
+	system := dumpSelectedSystem()
+	// GBA-cartridge safety confirmation (0.8.7, Chibi dumper): a
+	// GB/GBC dump switches the dumper to 5 V, which can damage a
+	// GBA cartridge in the shared slot. Ask before the plugin is
+	// invoked (the voltage switches when SELECT (GB) is sent). A
+	// "no" cancels the dump; the save lock (save/restore) is
+	// released, like dumpSessionBegin does when a dump is already
+	// running.
+	if !gbaConfirmDump(system) {
+		if saveLock != nil {
+			saveLock.Release()
+		}
+		return
+	}
 	ctx, ok := dumpSessionBegin(portName, kind, expectedSize, romPath, destPath, saveLock)
 	if !ok {
 		return
@@ -525,7 +539,7 @@ func dumpStartPluginKind(plugin *dumperPlugin, portName string, kind dumpKind, e
 		// drivers pass it as DumperCart.system (ROM dumps use it
 		// as-is; save/clock/restore only when it matches the
 		// loaded ROM).
-		system: dumpSelectedSystem(),
+		system: system,
 	}
 	call := newDumperWindowsCaller(plugin)
 	go dumpPluginRun(ctx, call, plugin, portName, kind, expectedSize, romPath, destPath, header, restoreData, saveLock, rc)
