@@ -19,7 +19,8 @@
  *   - prints one line per test, then totals. With --baseline, compares
  *     against name->verdict pairs and reports REGRESSION (baseline PASS
  *     now FAIL/NO-VERDICT) / IMPROVED (baseline FAIL now PASS).
- *     Exit code is 1 if any regression, else 0.
+ *     Exit code is 1 if any regression or any ROM is missing
+ *     ("ROM not found" forces GATE: FAIL even without --baseline), else 0.
  *   - core is reset per ROM via emu_load_rom (memsets GB struct, serial).
  */
 #include <stdio.h>
@@ -333,7 +334,7 @@ static int run_manifest(const char *mpath, const char *outdir, const char *basep
         return 2;
     }
     char line[1024];
-    int npass = 0, nfail = 0, nnov = 0, nrun = 0, nreg = 0, nimp = 0;
+    int npass = 0, nfail = 0, nnov = 0, nrun = 0, nreg = 0, nimp = 0, nmissing = 0;
     printf("# name\tverdict\tframes\tdetail\n");
     while (fgets(line, sizeof line, f)) {
         if (line[0] == '#' || line[0] == '\n') continue;
@@ -361,7 +362,7 @@ static int run_manifest(const char *mpath, const char *outdir, const char *basep
         RunResult res;
         if (run_one(rom, model_code(model), hw_for_test(name), maxframes, jc, exp, ppm, &res) != 0) {
             printf("%s\tNO-VERDICT\t0\tROM not found: %s\n", name, rom);
-            nnov++; nrun++;
+            nnov++; nrun++; nmissing++;
             continue;
         }
         printf("%s\t%s\t%d\t%s\n", name, res.verdict, res.frames, res.detail);
@@ -387,6 +388,10 @@ static int run_manifest(const char *mpath, const char *outdir, const char *basep
     printf("--- total=%d pass=%d fail=%d no-verdict=%d", nrun, npass, nfail, nnov);
     if (basepath) printf(" regressions=%d improved=%d", nreg, nimp);
     printf("\n");
+    if (nmissing > 0) {
+        printf("GATE: FAIL (%d ROM(s) not found)\n", nmissing);
+        return 1;
+    }
     if (basepath && nreg > 0) {
         printf("GATE: FAIL (%d regression(s))\n", nreg);
         return 1;
