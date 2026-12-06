@@ -116,8 +116,11 @@ cc -O2 -o run run_testrom.c
 実行形式：
 
 ```sh
-./run manifest <manifest.tsv> <outdir> [--baseline <baseline.tsv>]
+./run manifest <manifest.tsv> <outdir> --romdir <romdir> [--baseline <baseline.tsv>]
 ```
+
+- `--romdir` は、テストROMを集めたフォルダを指定します。マニフェスト内のROMパスはこのフォルダからの相対パスです。
+- `--baseline` を指定すると、ベースライン出力と比較して退行の有無を確認できます。退行が0本なら `GATE: PASS` になります。
 
 マニフェストTSVには、テスト名、ROM、機種、フレーム数、テストスイート、判定方式、期待値を記載しています。
 
@@ -126,23 +129,15 @@ cc -O2 -o run run_testrom.c
 - `auto`：シリアル出力と期待値を照合
 - `image-mealybug` / `image-acid2`：期待画像とピクセル単位で比較
 
-`--baseline` を指定すると、ベースライン出力と比較して退行の有無を確認できます。
+詳しい再現手順（テストROMの入手先とフォルダ構成、STD・CGBそれぞれの実行コマンド）は `tests/README.md` を参照してください。
+
+Mealybugとdmg-acid2の画像判定では、期待画像を `.shade` ファイルに変換して使用します。変換スクリプトは `tests/gen_shademaps.py` です。
 
 **測定時の注意**
 
 1. テストランナーは、測定対象の現行 `gb.c` から毎回ビルドしてください。古いバイナリを使用すると、現在のソースと異なる結果になる可能性があります。
 2. テスト ROM が見つからないと「ROM not found」と出て、GATE は FAIL（終了コード 1）になります。
 3. 公開されている143/163の結果は、ブートROMを使用しない条件での測定です。
-
-### テストROMの入手先
-
-- Mooneye：<https://github.com/Gekkio/mooneye-test-suite>
-- Mooneye ビルド済みROM：<https://gekkio.fi/files/mooneye-test-suite/>
-- Mealybug-tearoom-tests：<https://github.com/mattcurrie/mealybug-tearoom-tests>
-- Blargg：<http://blargg.8bitalley.com/parodius/gb-tests/>
-- dmg-acid2：<https://github.com/mattcurrie/dmg-acid2>
-
-Mealybugとdmg-acid2の画像判定では、期待画像を `.shade` ファイルに変換して使用します。変換スクリプトは `tests/gen_shademaps.py` です。
 
 HuC1専用テストは外部ROMを必要とせず、`src/test/huc1_test.c` と `src/test/probe_huc1.c` を使用します。
 
