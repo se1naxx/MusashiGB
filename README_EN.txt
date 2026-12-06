@@ -71,8 +71,8 @@ FEATURES
     With the same ROM on both sides, player 2 saves to <ROM>.2p.sav.
   - Filters: none / smooth / scanlines / LCD grid / Scale2x, five monochrome palettes,
     LCD ghosting (2-frame blend for flicker effects, or handheld LCD look).
-    A filter plugin (filter_*.dll, e.g. the LCD filter from etc_Plug-in v1.2)
-    adds its variants to the View > Filter menu ("LCD: Auto" and so on)
+    A filter plugin (filter_*.dll)
+    adds its name and variants to the View > Filter menu
   - Pop reduction for clicks when channels switch (can be turned off for exact hardware sound)
   - Save state format is v5 (same as GBEmu 1.0); GBEmu 1.0 states still load
   - ROM Debug menu: a live debugger (disassembly, registers, memory view,

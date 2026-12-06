@@ -26,8 +26,8 @@ CHANGES IN v0.8.6 (filter plugin support in the host, network DLL check)
   - Plugin info gained a Filter section. DLLs that were not loaded
     are listed with their reasons under "Not loaded"
   - Switching filters also forgets the previous screen's ghosting
-    (switching from LCD to a built-in filter and back does not mix
-    the old ghosting into the first frame)
+    (switching from a plugin filter to a built-in filter and back
+    does not mix the old ghosting into the first frame)
   - The network DLL check now also catches libraries imported by
     ordinal only or by delay-loading (a bypass found in Claude's
     review of the WIP)
