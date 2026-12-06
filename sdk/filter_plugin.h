@@ -82,6 +82,13 @@ typedef struct FilterFrame {
     uint32_t       *dst;         /* 本体が用意。width*k × height*k */
     uint32_t        dstStride;   /* 1 行の画素数（width*k 以上） */
     uint32_t        frame;       /* 何フレーム目か（1 ずつ増える。飛んだら本体が reset を先に呼ぶ） */
+    uint64_t        totalFrame;  /* ゲームが実際に進めたフレームの通し番号（0.8.7 で追加）。
+                                    emu_run_frame / 通信プレイの 1 フレーム分 / デバッガの 1 フレーム送りの
+                                    たびに 1 増える。MusashiGB を閉じるまで 0 に戻らず、リセット・
+                                    ステートロード・ROM 交換・巻き戻しでも減らない。飛ぶことがある
+                                    （最小化・早送り）が、飛んでも本体は reset を呼ばない。一時停止中の
+                                    再描画では同じ値のまま渡す。古い本体はこの欄を渡さない（structSize が
+                                    小さい）ので、FILTER_FRAME_HAS(f, totalFrame) で確認してから読むこと */
 } FilterFrame;
 
 typedef struct FilterApi {
@@ -98,6 +105,7 @@ typedef struct FilterApi {
 
 #define FILTER_HAS(api, fn) ((api)->structSize >= offsetof(FilterApi, fn) + sizeof((api)->fn) && (api)->fn)
 #define FILTER_INFO_HAS(info, field) ((info)->structSize >= offsetof(FilterInfo, field) + sizeof((info)->field))
+#define FILTER_FRAME_HAS(f, field) ((f)->structSize >= offsetof(FilterFrame, field) + sizeof((f)->field))
 
 #if defined(_WIN32)
 #  define FILTER_EXPORT __declspec(dllexport)

@@ -16,6 +16,10 @@ CHANGES IN v0.8.7 (save restore and save dump improvements)
   - When the clock is dumped, the log now shows the clock values read
     (seconds, minutes, hours, day low, day high), so the clock can be
     checked from the log without sending save files.
+  - The host now passes screen filters a running count of the frames
+    the game actually advanced. Filters use it to count things like
+    battery drain. The count never resets until MusashiGB closes, and
+    never decreases on reset, state load or ROM change.
 
 CHANGES IN v0.8.6 (filter plugin support in the host, network DLL check)
   - The host now speaks the filter plugin interface (filter API v1).

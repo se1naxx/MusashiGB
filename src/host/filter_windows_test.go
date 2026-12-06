@@ -133,7 +133,7 @@ func TestFilterDrawLCD(t *testing.T) {
 	// Frame 1: white. Grid edges darken (150/256); the centre of a
 	// block stays white.
 	src := whiteImage(0xFFFFFF)
-	img, smooth := filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 0}, nil, src, work, 576)
+	img, smooth := filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 0}, nil, src, work, 576, 0)
 	if img != work {
 		t.Fatalf("filterDraw did not return the work buffer")
 	}
@@ -153,7 +153,7 @@ func TestFilterDrawLCD(t *testing.T) {
 	// Frame 2: black. The ghost mixes toward white (128/256):
 	// 0 + (255-0)*128/256 = 127 per channel.
 	src = whiteImage(0x000000)
-	img, _ = filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 0}, nil, src, work, 576)
+	img, _ = filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 0}, nil, src, work, 576, 1)
 	if got := dstPixel(img, 5, 5); got != 0x7F7F7F {
 		t.Errorf("ghost centre (5,5) = 0x%06X, want 0x7F7F7F", got)
 	}
@@ -164,7 +164,7 @@ func TestFilterDrawLCD(t *testing.T) {
 	// Reset: the history is forgotten, so the next black frame is
 	// black (no ghost from the white frame).
 	sess.filterSessReset()
-	img, _ = filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 0}, nil, src, work, 576)
+	img, _ = filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 0}, nil, src, work, 576, 2)
 	if got := dstPixel(img, 5, 5); got != 0x000000 {
 		t.Errorf("after reset centre (5,5) = 0x%06X, want black", got)
 	}
@@ -178,8 +178,8 @@ func TestFilterDrawNoGhostVariant(t *testing.T) {
 	var sess filterSess
 	work := &Image{}
 	choice := filterChoice{builtin: -1, plugin: p, variant: 4} // にじみなし
-	filterDraw(&sess, choice, nil, whiteImage(0xFFFFFF), work, 576)
-	img, _ := filterDraw(&sess, choice, nil, whiteImage(0x000000), work, 576)
+	filterDraw(&sess, choice, nil, whiteImage(0xFFFFFF), work, 576, 0)
+	img, _ := filterDraw(&sess, choice, nil, whiteImage(0x000000), work, 576, 1)
 	if got := dstPixel(img, 5, 5); got != 0x000000 {
 		t.Errorf("no-ghost variant centre = 0x%06X, want black (no ghost)", got)
 	}
@@ -198,7 +198,7 @@ func TestFilterDrawSGBFallsBack(t *testing.T) {
 		src.Pix[i] = 0x112233
 	}
 	// The LCD plugin has no SGB support: the screen draws plain.
-	img, _ := filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 0}, nil, src, work, 896)
+	img, _ := filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 0}, nil, src, work, 896, 0)
 	if img != src {
 		t.Errorf("SGB must fall back to built-in none (return src), got %dx%d", img.W, img.H)
 	}
@@ -216,7 +216,7 @@ func TestFilterDrawOpenFailureFallsBack(t *testing.T) {
 	work := &Image{}
 	src := whiteImage(0xFFFFFF)
 	// Variant 5 does not exist: open fails (E_PARAM).
-	img, _ := filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 5}, nil, src, work, 576)
+	img, _ := filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 5}, nil, src, work, 576, 0)
 	if img != src {
 		t.Errorf("open failure must fall back to built-in none")
 	}
@@ -224,12 +224,12 @@ func TestFilterDrawOpenFailureFallsBack(t *testing.T) {
 		t.Errorf("failed flag must be set after open failure")
 	}
 	// Same choice again: no retry, still plain.
-	img, _ = filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 5}, nil, src, work, 576)
+	img, _ = filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 5}, nil, src, work, 576, 1)
 	if img != src {
 		t.Errorf("failed session must stay on none")
 	}
 	// Another variant: a fresh session opens and draws.
-	img, _ = filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 0}, nil, src, work, 576)
+	img, _ = filterDraw(&sess, filterChoice{builtin: -1, plugin: p, variant: 0}, nil, src, work, 576, 2)
 	if img != work {
 		t.Errorf("new variant must open a fresh session")
 	}
