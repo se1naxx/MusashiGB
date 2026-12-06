@@ -2,7 +2,7 @@
 
 package main
 
-// ROM dumper window (UI Phase 7).
+// ROM dumper window (UI Phase 7), plugin-only since 0.8.5.
 //
 // A small MODELESS window — the host is single-threaded, so a modal
 // dialog would stop the main loop and the dump's progress updates
@@ -15,6 +15,16 @@ package main
 //
 // The dump itself runs in a goroutine (see dumper.go); this file only
 // builds the window and refreshes its controls from dumpTick().
+//
+// Layout (0.8.5): the controls used to have fixed pixel sizes
+// (client 416x228, label 70, buttons 78/86/72/62/78). On Rico's
+// machine the UI font is wider than the design-time font, so the
+// "COM port:" label lost its tail and four of the five buttons lost
+// their first/last characters. The layout is now computed from the
+// display DPI and the measured text widths (GetTextExtentPoint32W
+// with the very font the controls render in) — see
+// dumpwin_layout.go. Fixed values alone would clip again on a wider
+// font or at 125%/150% display scaling.
 
 import (
 	"fmt"
@@ -58,23 +68,120 @@ func registerDumpClass() {
 	dumpWinClassRegistered = true
 }
 
-// openDumpWindow shows the modeless dump window (or brings it to
-// front), anchored at the bottom-right of the main window. It shows
-// the built-in dumper (app.dumpPlugin == nil).
-func openDumpWindow() {
-	openDumpWindowFor(nil)
-}
-
 // openDumpPluginWindow shows the modeless dump window for a dumper
-// plugin (app.dumpPlugin == p). The window is the same one as the
-// built-in dump window, but the buttons follow the plugin's caps and
-// the port field is hidden when the plugin needs no port.
+// plugin (app.dumpPlugin == p). The buttons follow the plugin's caps
+// and the port field is hidden when the plugin needs no port.
 func openDumpPluginWindow(p *dumperPlugin) {
 	openDumpWindowFor(p)
 }
 
-// openDumpWindowFor is the shared opener: plugin == nil is the
-// built-in dumper, otherwise the plugin's window.
+// dumpWinFont is the dump window's UI font (9 pt "Meiryo UI", the
+// main window's font family, scaled to the display DPI). Created once
+// and shared by all the window's controls, so the font the text is
+// measured with is the font it is drawn with.
+var dumpWinFont uintptr
+
+// dumpWindowDPI returns the display DPI of the main window. The
+// process is system-DPI-aware (main.go SetProcessDPIAware), so window
+// coordinates are physical pixels at the system DPI; 96 is 100%.
+// GetDeviceCaps(LOGPIXELSX) on the main window's DC reports that DPI
+// (125% -> 120, 150% -> 144).
+func dumpWindowDPI() int {
+	hdc, _, _ := pGetDC.Call(app.hwnd)
+	if hdc == 0 {
+		return 96
+	}
+	defer pReleaseDC.Call(app.hwnd, hdc)
+	dpi, _, _ := pGetDeviceCaps.Call(hdc, LOGPIXELSX)
+	if dpi <= 0 {
+		return 96
+	}
+	return int(dpi)
+}
+
+// dumpWindowFont returns the dump window's UI font: 9 pt, scaled to
+// the display DPI (9 pt at 96 DPI is 12 px tall, at 144 DPI 18 px).
+func dumpWindowFont(dpi int) uintptr {
+	if dumpWinFont != 0 {
+		return dumpWinFont
+	}
+	h := -(9*dpi + 36) / 72
+	f, _, _ := pCreateFontW.Call(uintptr(uint32(int32(h))), 0, 0, 0, FW_NORMAL,
+		0, 0, 0, SHIFTJIS_CHARSET, 0, 0, 4, 0,
+		uintptr(unsafe.Pointer(u16("Meiryo UI"))))
+	if f == 0 {
+		return 0
+	}
+	dumpWinFont = f
+	return f
+}
+
+// dumpTextWidth measures one string's width in physical pixels with
+// the given font selected into hdc.
+func dumpTextWidth(hdc uintptr, s string) int {
+	t := syscall.StringToUTF16(s)
+	var sz SIZE
+	ok, _, _ := pGetTextExtentPoint32W.Call(hdc, uintptr(unsafe.Pointer(&t[0])),
+		uintptr(len(t)-1), uintptr(unsafe.Pointer(&sz)))
+	if ok == 0 {
+		return 0
+	}
+	return int(sz.CX)
+}
+
+// dumpMeasureTexts measures the dump window's texts with the window
+// font and returns the layout inputs: the "COM port:" label width,
+// the five button widths (ROM, save, restore, Cancel, Close), the
+// Refresh width, the font height (GetTextMetricsW TmHeight), and the
+// widest combo-box item (the longest dumpDisplay() of the listed
+// ports, 0 when no ports are listed). The strings are the current
+// language's texts (L()), so the longest string in either language
+// sizes its control: JP "セーブ書き戻し" and "COM ポート:", EN
+// "Restore save" and "COM port:".
+func dumpMeasureTexts(font uintptr, ports []dumpPortInfo) (labelW int, btnW [5]int, refreshW, fontH, comboW int) {
+	hdc, _, _ := pGetDC.Call(app.hwnd)
+	if hdc == 0 {
+		return 0, btnW, 0, 0, 0
+	}
+	defer pReleaseDC.Call(app.hwnd, hdc)
+	var old uintptr
+	if font != 0 {
+		old, _, _ = pSelectObject.Call(hdc, font)
+		defer pSelectObject.Call(hdc, old)
+	}
+	labelW = dumpTextWidth(hdc, L("COM ポート:"))
+	btnTexts := [5]string{L("ROM吸い出し"), L("セーブ吸い出し"), L("セーブ書き戻し"), L("キャンセル"), L("閉じる")}
+	for i, s := range btnTexts {
+		btnW[i] = dumpTextWidth(hdc, s)
+	}
+	refreshW = dumpTextWidth(hdc, L("更新"))
+	for _, p := range ports {
+		if w := dumpTextWidth(hdc, p.dumpDisplay()); w > comboW {
+			comboW = w
+		}
+	}
+	var tm TEXTMETRIC
+	if _, _, _ = pGetTextMetricsW.Call(hdc, uintptr(unsafe.Pointer(&tm))); tm.TmHeight > 0 {
+		fontH = int(tm.TmHeight)
+	}
+	return labelW, btnW, refreshW, fontH, comboW
+}
+
+// dumpMakeCtl creates one child control of the dump window at the
+// given layout rectangle and sets the window font on it (like
+// alogMakeCtl / dbgMakeCtl).
+func dumpMakeCtl(cls, text string, style uint32, r dumpWinRect, id int) uintptr {
+	hinst, _, _ := pGetModuleHandleW.Call(0)
+	c, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16(cls))),
+		uintptr(unsafe.Pointer(u16(text))), uintptr(WS_CHILD|WS_VISIBLE|style),
+		uintptr(r.X), uintptr(r.Y), uintptr(r.W), uintptr(r.H), app.dumpWin, uintptr(id), hinst, 0)
+	if c != 0 && dumpWinFont != 0 {
+		sendMsg(c, WM_SETFONT, dumpWinFont, 1)
+	}
+	return c
+}
+
+// openDumpWindowFor is the plugin window's opener.
 func openDumpWindowFor(plugin *dumperPlugin) {
 	app.dumpPlugin = plugin
 	registerDumpClass()
@@ -88,8 +195,21 @@ func openDumpWindowFor(plugin *dumperPlugin) {
 	pInitCommonControlsEx.Call(uintptr(unsafe.Pointer(&icc)))
 
 	hinst, _, _ := pGetModuleHandleW.Call(0)
-	// client area 416x228; adjust for caption + borders.
-	r := RECT{0, 0, 416, 228}
+	// Layout from the display DPI and the measured text widths (see
+	// the file header): at 96 DPI with the design font this is the
+	// 416x242 design (the 228 px of the pre-0.8.5 window plus 14 px
+	// for the status line's second row); on a wider font or at
+	// 125%/150% scaling the window and the controls grow to fit
+	// the text.
+	// The port list is enumerated first, so the combo box can be
+	// sized from its longest item (dumpRefreshPorts re-enumerates
+	// when it populates the combo below).
+	dpi := dumpWindowDPI()
+	font := dumpWindowFont(dpi)
+	ports := dumpListPorts()
+	labelW, btnW, refreshW, fontH, comboW := dumpMeasureTexts(font, ports)
+	lay := dumpCalcWindowLayout(dpi, fontH, labelW, btnW, refreshW, comboW)
+	r := RECT{0, 0, int32(lay.ClientW), int32(lay.ClientH)}
 	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&r)), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 0, 0)
 	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
 	// bottom-right of the main window, 12 px margin, clamped into
@@ -114,10 +234,7 @@ func openDumpWindowFor(plugin *dumperPlugin) {
 	if y+h > int(wa.Bottom) {
 		y = int(wa.Bottom) - h
 	}
-	title := L("ROM吸い出し — MusashiGB")
-	if plugin != nil {
-		title = plugin.dispName + L("（プラグイン）") + " — MusashiGB"
-	}
+	title := plugin.dispName + L("（プラグイン）") + " — MusashiGB"
 	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("MusashiGBDumpWindow"))),
 		uintptr(unsafe.Pointer(u16(title))),
 		WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_VISIBLE, uintptr(x), uintptr(y), uintptr(w), uintptr(h),
@@ -132,55 +249,40 @@ func openDumpWindowFor(plugin *dumperPlugin) {
 	// typed in by hand — the fake plugin's mode selector ("fake:ok")
 	// is a port name, not a COM port. dumpSelectedPort falls back to
 	// the typed text when nothing is selected.
-	app.dumpPortLabel, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(L("COM ポート:")))), WS_CHILD|WS_VISIBLE, 12, 14, 70, 20, hwnd, 0, hinst, 0)
-	app.dumpCombo, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("COMBOBOX"))),
-		0, WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|CBS_DROPDOWN, 86, 12, 170, 200, hwnd, uintptr(idDumpCombo), hinst, 0)
-	app.dumpRefreshBtn, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("更新")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP,
-		264, 11, 64, 24, hwnd, uintptr(idDumpRefreshBtn), hinst, 0)
+	app.dumpPortLabel = dumpMakeCtl("STATIC", L("COM ポート:"), 0, lay.Label, 0)
+	app.dumpCombo = dumpMakeCtl("COMBOBOX", "", WS_TABSTOP|WS_VSCROLL|CBS_DROPDOWN, lay.Combo, idDumpCombo)
+	app.dumpRefreshBtn = dumpMakeCtl("BUTTON", L("更新"), WS_TABSTOP, lay.Refresh, idDumpRefreshBtn)
 	// status line
-	app.dumpStatus, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(L("待機中")))), WS_CHILD|WS_VISIBLE, 12, 44, 392, 20, hwnd, 0, hinst, 0)
+	app.dumpStatus = dumpMakeCtl("STATIC", L("待機中"), 0, lay.Status, 0)
 	// progress bar: 0..1000 (per-mille), smooth
-	app.dumpBar, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("msctls_progress32"))),
-		0, WS_CHILD|WS_VISIBLE|PBS_SMOOTH, 12, 68, 392, 22, hwnd, 0, hinst, 0)
+	app.dumpBar = dumpMakeCtl("msctls_progress32", "", PBS_SMOOTH, lay.Bar, 0)
 	sendMsg(app.dumpBar, PBM_SETRANGE32, 0, 1000)
 	sendMsg(app.dumpBar, PBM_SETPOS, 0, 0)
+	// The controls already show "待機中" / 0, so the refresh cache
+	// starts there — the first dumpRefreshWindow call skips the
+	// (redundant) writes.
+	app.dumpStatusText = L("待機中")
+	app.dumpBarPos = 0
 	// log label + read-only log view
-	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(L("ログ:")))), WS_CHILD|WS_VISIBLE, 12, 96, 392, 16, hwnd, 0, hinst, 0)
-	app.dumpLog, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("EDIT"))),
-		0, WS_CHILD|WS_VISIBLE|WS_BORDER|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY,
-		12, 114, 392, 66, hwnd, 0, hinst, 0)
+	dumpMakeCtl("STATIC", L("ログ:"), 0, lay.LogLabel, 0)
+	app.dumpLog = dumpMakeCtl("EDIT", "", WS_BORDER|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY, lay.Log, 0)
 	// start / save / restore / cancel / close buttons
-	app.dumpStartBtn, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("ROM吸い出し")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,
-		12, 192, 78, 26, hwnd, uintptr(idDumpStartBtn), hinst, 0)
-	app.dumpSaveBtn, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("セーブ吸い出し")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP,
-		94, 192, 86, 26, hwnd, uintptr(idDumpSaveBtn), hinst, 0)
-	app.dumpRestoreBtn, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("セーブ書き戻し")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP,
-		184, 192, 72, 26, hwnd, uintptr(idDumpRestoreBtn), hinst, 0)
-	app.dumpCancelBtn, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("キャンセル")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP,
-		260, 192, 62, 26, hwnd, uintptr(idDumpCancelBtn), hinst, 0)
-	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("閉じる")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP,
-		326, 192, 78, 26, hwnd, uintptr(idDumpCloseBtn), hinst, 0)
+	app.dumpStartBtn = dumpMakeCtl("BUTTON", L("ROM吸い出し"), WS_TABSTOP|BS_DEFPUSHBUTTON, lay.Buttons[0], idDumpStartBtn)
+	app.dumpSaveBtn = dumpMakeCtl("BUTTON", L("セーブ吸い出し"), WS_TABSTOP, lay.Buttons[1], idDumpSaveBtn)
+	app.dumpRestoreBtn = dumpMakeCtl("BUTTON", L("セーブ書き戻し"), WS_TABSTOP, lay.Buttons[2], idDumpRestoreBtn)
+	app.dumpCancelBtn = dumpMakeCtl("BUTTON", L("キャンセル"), WS_TABSTOP, lay.Buttons[3], idDumpCancelBtn)
+	dumpMakeCtl("BUTTON", L("閉じる"), WS_TABSTOP, lay.Buttons[4], idDumpCloseBtn)
 	dumpRefreshPorts()
 	dumpApplyPluginMode()
 	dumpRefreshWindow(dumpSess.snapshot())
 }
 
 // dumpApplyPluginMode shows or hides the dump window's controls for
-// the current mode (built-in or one plugin). A plugin's buttons
-// follow its caps + DUMPER_HAS (dumperPluginButtons); the port field
-// is hidden when the plugin needs no port (no DUMPER_CAP_PORT). A
-// short-table plugin (no dumpClock / restoreSave) shows only the
-// buttons its functions support — a cap without its function never
-// shows a dead button.
+// the current plugin. A plugin's buttons follow its caps +
+// DUMPER_HAS (dumperPluginButtons); the port field is hidden when the
+// plugin needs no port (no DUMPER_CAP_PORT). A short-table plugin (no
+// dumpClock / restoreSave) shows only the buttons its functions
+// support — a cap without its function never shows a dead button.
 func dumpApplyPluginMode() {
 	if app.dumpWin == 0 {
 		return
@@ -203,8 +305,10 @@ func dumpApplyPluginMode() {
 	show(app.dumpStartBtn, rom)
 	show(app.dumpSaveBtn, save)
 	show(app.dumpRestoreBtn, restore)
-	// The window title follows the mode (the window is reused across
-	// modes, so re-set it on every open).
+	// The window title follows the plugin (the window is reused
+	// across plugins, so re-set it on every open). A nil plugin
+	// (defensive: openDumpWindowFor always sets one) falls back to
+	// the generic title.
 	title := L("ROM吸い出し — MusashiGB")
 	if p != nil {
 		title = p.dispName + L("（プラグイン）") + " — MusashiGB"
@@ -317,7 +421,8 @@ func dumpRefreshWindow(snap dumpSnapshot) {
 	if snap.done && snap.err == nil {
 		pos = 1000
 	}
-	if app.dumpBar != 0 {
+	if app.dumpBar != 0 && pos != app.dumpBarPos {
+		app.dumpBarPos = pos
 		sendMsg(app.dumpBar, PBM_SETPOS, uintptr(pos), 0)
 	}
 	// status line
@@ -345,7 +450,8 @@ func dumpRefreshWindow(snap dumpSnapshot) {
 	default:
 		status = L("待機中")
 	}
-	if app.dumpStatus != 0 {
+	if app.dumpStatus != 0 && status != app.dumpStatusText {
+		app.dumpStatusText = status
 		setText(app.dumpStatus, status)
 	}
 	// log: append only the lines not shown yet
@@ -353,16 +459,14 @@ func dumpRefreshWindow(snap dumpSnapshot) {
 		dumpAppendLog(snap.logs[i])
 	}
 	app.dumpLogShown = len(snap.logs)
-	// buttons: Start/Save/Cancel swap with the running state. In
-	// plugin mode a button is enabled only when the plugin has that
-	// capability (caps + function); the port-length condition applies
-	// only when the plugin needs a port at all.
+	// buttons: Start/Save/Cancel swap with the running state. A
+	// button is enabled only when the plugin has that capability
+	// (caps + function); the port-length condition applies only when
+	// the plugin needs a port at all.
 	running := snap.running
 	portOK := true
 	if p := app.dumpPlugin; p != nil && p.hasPort() {
 		portOK = dumpSelectedPort() != ""
-	} else if app.dumpPlugin == nil {
-		portOK = len(app.dumpPorts) > 0
 	}
 	if app.dumpStartBtn != 0 {
 		dumpEnable(app.dumpStartBtn, !running && portOK)
@@ -398,6 +502,28 @@ func isDumpCancelled(err error) bool {
 	return err != nil && err == errDumpCancelled
 }
 
+// dumpPluginPort returns the port to open the plugin with. The port
+// is only required when the plugin asks for one (DUMPER_CAP_PORT);
+// otherwise open gets "" and the dump starts with no port. When a
+// port is required but none is available it shows the error and
+// returns ok=false. It also remembers the chosen port in the config.
+func dumpPluginPort(hwnd uintptr, p *dumperPlugin, title string) (string, bool) {
+	if p == nil {
+		return "", false
+	}
+	if !p.hasPort() {
+		return "", true
+	}
+	port := dumpSelectedPort()
+	if port == "" {
+		msgBox(hwnd, L("COM ポートが見つかりません。吸い出し機を接続して「更新」を押してください。"), title, MB_ICONERROR)
+		return "", false
+	}
+	app.cfg.DumpPort = port
+	saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
+	return port, true
+}
+
 func dumpWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	defer logPanic("dump window")
 	switch msg {
@@ -417,79 +543,25 @@ func dumpWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			dumpRefreshPorts()
 			return 0
 		case idDumpStartBtn:
-			// Plugin mode: the port is only required when the plugin
-			// asks for one (DUMPER_CAP_PORT); otherwise open gets
-			// NULL and the dump starts with no port.
-			if p := app.dumpPlugin; p != nil {
-				port := ""
-				if p.hasPort() {
-					port = dumpSelectedPort()
-					if port == "" {
-						msgBox(hwnd, L("COM ポートが見つかりません。吸い出し機を接続して「更新」を押してください。"), L("ROM吸い出し"), MB_ICONERROR)
-						return 0
-					}
-					app.cfg.DumpPort = port
-					saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
-				}
-				dumpPluginBeginROM(p, port)
+			port, ok := dumpPluginPort(hwnd, app.dumpPlugin, L("ROM吸い出し"))
+			if !ok {
 				return 0
 			}
-			port := dumpSelectedPort()
-			if port == "" {
-				msgBox(hwnd, L("COM ポートが見つかりません。吸い出し機を接続して「更新」を押してください。"), L("ROM吸い出し"), MB_ICONERROR)
-				return 0
-			}
-			app.cfg.DumpPort = port
-			saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
-			dumpStart(port)
+			dumpPluginBeginROM(app.dumpPlugin, port)
 			return 0
 		case idDumpSaveBtn:
-			if p := app.dumpPlugin; p != nil {
-				port := ""
-				if p.hasPort() {
-					port = dumpSelectedPort()
-					if port == "" {
-						msgBox(hwnd, L("COM ポートが見つかりません。吸い出し機を接続して「更新」を押してください。"), L("セーブデータの吸い出し"), MB_ICONERROR)
-						return 0
-					}
-					app.cfg.DumpPort = port
-					saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
-				}
-				dumpPluginBeginSave(p, port)
+			port, ok := dumpPluginPort(hwnd, app.dumpPlugin, L("セーブデータの吸い出し"))
+			if !ok {
 				return 0
 			}
-			port := dumpSelectedPort()
-			if port == "" {
-				msgBox(hwnd, L("COM ポートが見つかりません。吸い出し機を接続して「更新」を押してください。"), L("セーブデータの吸い出し"), MB_ICONERROR)
-				return 0
-			}
-			app.cfg.DumpPort = port
-			saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
-			dumpBeginSave(port)
+			dumpPluginBeginSave(app.dumpPlugin, port)
 			return 0
 		case idDumpRestoreBtn:
-			if p := app.dumpPlugin; p != nil {
-				port := ""
-				if p.hasPort() {
-					port = dumpSelectedPort()
-					if port == "" {
-						msgBox(hwnd, L("COM ポートが見つかりません。吸い出し機を接続して「更新」を押してください。"), L("セーブデータの書き戻し"), MB_ICONERROR)
-						return 0
-					}
-					app.cfg.DumpPort = port
-					saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
-				}
-				dumpPluginBeginRestore(p, port)
+			port, ok := dumpPluginPort(hwnd, app.dumpPlugin, L("セーブデータの書き戻し"))
+			if !ok {
 				return 0
 			}
-			port := dumpSelectedPort()
-			if port == "" {
-				msgBox(hwnd, L("COM ポートが見つかりません。吸い出し機を接続して「更新」を押してください。"), L("セーブデータの書き戻し"), MB_ICONERROR)
-				return 0
-			}
-			app.cfg.DumpPort = port
-			saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
-			dumpBeginRestore(port)
+			dumpPluginBeginRestore(app.dumpPlugin, port)
 			return 0
 		case idDumpCancelBtn:
 			dumpCancel()

@@ -309,3 +309,29 @@ func TestDumpPluginWindowsCallerCheapDumperJP(t *testing.T) {
 	}
 	t.Logf("CheapDumperJP COM99: %v", sink.doneErr)
 }
+
+// TestLoadDumperPluginsUppercaseName checks that a dumper plugin is
+// found even when its file name has uppercase letters (0.8.5): Go's
+// filepath.Glob is case-sensitive even on Windows, so the old
+// Glob("dumper_*.dll") missed Dumper_Fake.DLL entirely — it never
+// appeared in the menu or in the plugin info's skipped list.
+func TestLoadDumperPluginsUppercaseName(t *testing.T) {
+	dir := t.TempDir()
+	b, err := os.ReadFile(filepath.Join("testdata", "dumper", "dumper_fake.dll"))
+	if err != nil {
+		t.Fatalf("read dumper_fake.dll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Dumper_Fake.DLL"), b, 0644); err != nil {
+		t.Fatalf("write Dumper_Fake.DLL: %v", err)
+	}
+	dumpers, errs := loadDumperPlugins(dir)
+	if len(errs) != 0 {
+		t.Fatalf("loadDumperPlugins errs = %v, want none", errs)
+	}
+	if len(dumpers) != 1 {
+		t.Fatalf("want 1 dumper plugin, got %d", len(dumpers))
+	}
+	if p := dumperPluginByName(dumpers, "Dumper_Fake.DLL"); p == nil || p.dispName != "FakeDumper" {
+		t.Errorf("Dumper_Fake.DLL not loaded as FakeDumper: %+v", dumpers)
+	}
+}

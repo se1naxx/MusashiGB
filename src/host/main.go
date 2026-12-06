@@ -32,45 +32,43 @@ const (
 	idPickRom
 )
 const (
-	idStateSave       = 200
-	idStateLoad       = 201
-	idSlotBase        = 210 // +1..9
-	idSizeBase        = 300 // +1..6
-	idFull            = 310
-	idFilterBase      = 320
-	idPalBase         = 330
-	idGhost           = 340 // unused
-	idGhostBase       = 350
-	idHwBase          = 353 // +0..6 (hardware model: auto, dmg0, dmg, mgb, sgb, sgb2, cgb; Core Phase 7)
-	idColorCorr       = 341
-	idPopReduce       = 342
-	idForceDMG        = 343
-	idBootAnim        = 344
-	idLinkStart       = 345
-	idLinkStop        = 346
-	idKeyBind         = 347
-	idKeyReset        = 348
-	idPadSelect       = 349 // unified controller selection dialog (v0.7.0)
-	idTiltCalib       = 363 // tilt calibration dialog (cart API v1, 0.8.1)
-	idLinkAudioBase   = 360 // +0..2
-	idLangJa          = 370
-	idLangEn          = 371
-	idPause           = 400
-	idFast            = 401
-	idMute            = 402
-	idVolDialog       = 410 // 音量スライダー（モデルレスウィンドウ）を開く
-	idPluginBase      = 500
-	idPluginDir       = 590
-	idPluginInfo      = 591 // プラグイン情報... (all four sections, 0.8.3)
-	idKeys            = 600
-	idAbout           = 601
-	idRecentBase      = 700
-	idDebugOpen       = 801 // ROMデバッグメニュー（UI Phase 4 で有効化。ROM 未ロード時はグレー表示）
-	idDumpOpen        = 802 // ROM吸い出しメニュー（UI Phase 7）
-	idDumpSaveOpen    = 804 // セーブデータの吸い出しメニュー（v0.7.3.1）
-	idDumpRestoreOpen = 805 // セーブデータの書き戻しメニュー（v0.7.11）
-	idDumpPluginBase  = 810 // +0..N (dumper plugins, 0.8.3)
-	idAudioLog        = 803 // 音声ログメニュー（UI Phase 6。ROM 未ロード時はグレー表示）
+	idStateSave      = 200
+	idStateLoad      = 201
+	idSlotBase       = 210 // +1..9
+	idSizeBase       = 300 // +1..6
+	idFull           = 310
+	idFilterBase     = 320
+	idPalBase        = 330
+	idGhost          = 340 // unused
+	idGhostBase      = 350
+	idHwBase         = 353 // +0..6 (hardware model: auto, dmg0, dmg, mgb, sgb, sgb2, cgb; Core Phase 7)
+	idColorCorr      = 341
+	idPopReduce      = 342
+	idForceDMG       = 343
+	idBootAnim       = 344
+	idLinkStart      = 345
+	idLinkStop       = 346
+	idKeyBind        = 347
+	idKeyReset       = 348
+	idPadSelect      = 349 // unified controller selection dialog (v0.7.0)
+	idTiltCalib      = 363 // tilt calibration dialog (cart API v1, 0.8.1)
+	idLinkAudioBase  = 360 // +0..2
+	idLangJa         = 370
+	idLangEn         = 371
+	idPause          = 400
+	idFast           = 401
+	idMute           = 402
+	idVolDialog      = 410 // 音量スライダー（モデルレスウィンドウ）を開く
+	idPluginBase     = 500
+	idPluginDir      = 590
+	idPluginInfo     = 591 // プラグイン情報... (all four sections, 0.8.3)
+	idKeys           = 600
+	idAbout          = 601
+	idRecentBase     = 700
+	idDebugOpen      = 801 // ROMデバッグメニュー（UI Phase 4 で有効化。ROM 未ロード時はグレー表示）
+	idDumpNone       = 802 // 吸い出し機プラグインなしの表示（無効化、0.8.5）
+	idDumpPluginBase = 810 // +0..N (dumper plugins, 0.8.3)
+	idAudioLog       = 803 // 音声ログメニュー（UI Phase 6。ROM 未ロード時はグレー表示）
 )
 
 type App struct {
@@ -142,11 +140,18 @@ type App struct {
 	pickOK    uintptr
 	pickPaths []string
 	// modeless ROM dumper window (dumpwin.go, UI Phase 7)
-	dumpWin        uintptr
-	dumpCombo      uintptr
-	dumpPortLabel  uintptr
-	dumpStatus     uintptr
-	dumpBar        uintptr
+	dumpWin       uintptr
+	dumpCombo     uintptr
+	dumpPortLabel uintptr
+	dumpStatus    uintptr
+	dumpBar       uintptr
+	// last status text / bar position written to the dump window.
+	// dumpRefreshWindow runs once per frame; without this cache it
+	// rewrote the same text and position 60 times a second, and
+	// Windows repainted the controls each time — the "完了" text
+	// flickered to the human eye after a dump finished.
+	dumpStatusText string
+	dumpBarPos     int
 	dumpLog        uintptr
 	dumpStartBtn   uintptr
 	dumpSaveBtn    uintptr
@@ -520,17 +525,22 @@ func buildMenu() uintptr {
 	addSub(bar, dbg, L("ROMデバッグ(&D)"))
 
 	// ROM吸い出し（ROMデバッグの隣、ヘルプの左。UI Phase 7）。
+	// 0.8.5: plugin-only. One item per dumper plugin, named from
+	// dumper_info()->name (no "(plugin)" suffix — everything here
+	// is a plugin now). Plugin items are always enabled: dumping
+	// does not depend on the loaded game, and a plugin returns
+	// E_UNSUPPORTED for a wrong-machine cartridge. With no plugin,
+	// one disabled item explains where to get one.
 	dump := popup()
-	pAppendMenuW.Call(dump, MF_STRING, idDumpOpen, uintptr(unsafe.Pointer(u16(L("吸い出しを開始...")))))
-	pAppendMenuW.Call(dump, MF_STRING, idDumpSaveOpen, uintptr(unsafe.Pointer(u16(L("セーブデータの吸い出し...")))))
-	pAppendMenuW.Call(dump, MF_STRING, idDumpRestoreOpen, uintptr(unsafe.Pointer(u16(L("セーブデータの書き戻し...")))))
-	// Dumper plugins (dumper API v1, 0.8.3): one item per plugin, named
-	// from dumper_info()->name with the host's "(plugin)" marker.
 	if len(app.dumperPlugins) > 0 {
-		addSep(dump)
 		for i, p := range app.dumperPlugins {
-			addItem(dump, idDumpPluginBase+i, p.dispName+L("（プラグイン）")+"...")
+			addItem(dump, idDumpPluginBase+i, p.dispName+"...")
 		}
+	} else {
+		addItem(dump, idDumpNone, L("吸い出し機のプラグインがありません（etc_Plug-in を入れてください）"))
+		// Grey it here: enable() uses app.menu, which buildMenu
+		// has not returned yet, so it cannot grey this item.
+		pEnableMenuItem.Call(dump, uintptr(idDumpNone), uintptr(MF_BYCOMMAND|MF_GRAYED))
 	}
 	addSub(bar, dump, L("ROM吸い出し(&R)"))
 
@@ -628,37 +638,8 @@ func refreshMenuChecks() {
 	for _, id := range []int{idReset, idClose, idStateSave, idStateLoad, idDebugOpen, idAudioLog} {
 		enable(id, loaded)
 	}
-	refreshDumperMenu()
 	if !app.fullscreen {
 		pDrawMenuBar.Call(app.hwnd)
-	}
-}
-
-// currentDumperSystem returns the system of the currently loaded ROM
-// for dumper-plugin menu filtering ("gb" or "gbc"; "gb" when nothing
-// is loaded). The dump menu shows only the plugins whose systems
-// include it (dumper API v1 v4).
-func currentDumperSystem() string {
-	if app.romPath == "" || !app.romCGB {
-		return "gb"
-	}
-	return "gbc"
-}
-
-// refreshDumperMenu greys the menu items of dumper plugins whose
-// systems do not include the currently loaded ROM's system. A greyed
-// item cannot be clicked, so a dumper for another system can never be
-// used on the wrong game. (The menu is built once at startup, so
-// non-matching plugins are greyed rather than removed — the same
-// pattern refreshMenuChecks already uses for the other menus.) Called
-// from refreshMenuChecks, which runs on every ROM open/close.
-func refreshDumperMenu() {
-	if app.menu == 0 {
-		return
-	}
-	sys := currentDumperSystem()
-	for i, p := range app.dumperPlugins {
-		enable(idDumpPluginBase+i, dumperPluginServesSystem(p, sys))
 	}
 }
 
@@ -1454,12 +1435,6 @@ func command(id int) {
 		openDebugger()
 	case id == idAudioLog:
 		openAudioLog()
-	case id == idDumpOpen:
-		openDumpWindow()
-	case id == idDumpSaveOpen:
-		dumpSaveMenuAction()
-	case id == idDumpRestoreOpen:
-		dumpRestoreMenuAction()
 	case id >= idDumpPluginBase && id < idDumpPluginBase+len(app.dumperPlugins):
 		openDumpPluginWindow(app.dumperPlugins[id-idDumpPluginBase])
 	case id == idFast:

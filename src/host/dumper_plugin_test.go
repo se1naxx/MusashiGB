@@ -13,6 +13,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -500,6 +501,45 @@ func TestIsExtensionDLLName(t *testing.T) {
 		if got := isExtensionDLLName(c.name); got != c.want {
 			t.Errorf("isExtensionDLLName(%q) = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// TestDllFilesInDir covers the case-insensitive directory listing
+// (0.8.5): Go's filepath.Glob is case-sensitive even on Windows, so
+// Glob("dumper_*.dll") misses Dumper_Fake.DLL. dllFilesInDir lists
+// the directory and compares lowercased names, so it finds it.
+func TestDllFilesInDir(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{
+		"Dumper_Fake.DLL", "dumper_real.dll", "CART_X.dll", "cart_real.dll",
+		"gb.dll", "notes.txt",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	// A directory named like a DLL must not be listed.
+	if err := os.Mkdir(filepath.Join(dir, "dumper_sub.dll"), 0755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	basename := func(paths []string) []string {
+		var out []string
+		for _, p := range paths {
+			out = append(out, filepath.Base(p))
+		}
+		return out
+	}
+	if got := basename(dllFilesInDir(dir, "dumper_")); !reflect.DeepEqual(got, []string{"Dumper_Fake.DLL", "dumper_real.dll"}) {
+		t.Errorf("dumper_ = %v, want [Dumper_Fake.DLL dumper_real.dll]", got)
+	}
+	if got := basename(dllFilesInDir(dir, "cart_")); !reflect.DeepEqual(got, []string{"CART_X.dll", "cart_real.dll"}) {
+		t.Errorf("cart_ = %v, want [CART_X.dll cart_real.dll]", got)
+	}
+	if got := basename(dllFilesInDir(dir, "")); !reflect.DeepEqual(got, []string{"CART_X.dll", "Dumper_Fake.DLL", "cart_real.dll", "dumper_real.dll", "gb.dll"}) {
+		t.Errorf("all = %v, want [CART_X.dll Dumper_Fake.DLL cart_real.dll dumper_real.dll gb.dll]", got)
+	}
+	if got := dllFilesInDir(filepath.Join(dir, "no-such-dir"), "dumper_"); got != nil {
+		t.Errorf("missing dir = %v, want nil", got)
 	}
 }
 

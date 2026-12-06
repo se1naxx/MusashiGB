@@ -154,5 +154,10 @@ func TestSaveLockHolderChild(t *testing.T) {
 	if err := os.WriteFile(ready, []byte("ok"), 0644); err != nil {
 		t.Fatalf("holder: write ready: %v", err)
 	}
-	select {} // hold until killed
+	// Hold the lock until the parent kills this process. (Do NOT
+	// use select{} here: with no other goroutine running, Go's
+	// deadlock detector kills the child as soon as it blocks, which
+	// releases the flock and makes the parent's acquire succeed.
+	// A long sleep keeps a timer pending, so the child stays alive.)
+	time.Sleep(time.Hour)
 }

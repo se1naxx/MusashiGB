@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -50,18 +49,14 @@ import (
 // DLL, and the host uses DUMPER_HAS (dumperFuncsPresent) to call only
 // the functions it has (Claude's correction, 2026-12-05).
 func loadDumperPlugins(dir string) ([]*dumperPlugin, []string) {
-	files, _ := filepath.Glob(filepath.Join(dir, "dumper_*.dll"))
-	sort.Strings(files)
+	// dllFilesInDir, not filepath.Glob: Go's Glob is case-sensitive
+	// even on Windows, so Glob("dumper_*.dll") misses Dumper_Fake.DLL
+	// (0.8.5). The old comment here claimed "Windows matching is
+	// case-insensitive" — that is wrong for Go's Glob.
+	files := dllFilesInDir(dir, "dumper_")
 	var out []*dumperPlugin
 	var errs []string
 	for _, f := range files {
-		// Defensive: the glob already restricts to dumper_*.dll, and
-		// Windows matching is case-insensitive, but spell out the
-		// case-insensitive prefix check so Dumper_Fake.DLL is a
-		// dumper plugin too (Claude's note, 2026-12-05).
-		if !isExtensionDLLName(filepath.Base(f)) {
-			continue
-		}
 		p, err := loadDumperPluginDLL(f)
 		if err != nil {
 			errs = append(errs, filepath.Base(f)+": "+err.Error())

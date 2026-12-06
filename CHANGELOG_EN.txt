@@ -1,6 +1,30 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.8.5 (test build: built-in dumper removed, MBC7 restore and plugin loading fixes)
+  - The built-in dumper was removed; dumping is plugin-only now
+    (e.g. dumper_cheapdumperjp.dll from etc_Plug-in). The plugin
+    and built-in dump results matched in the comparison (A and B),
+    so the built-in was no longer needed. Host-side work stays:
+    save protection (.sav.bak, full-byte verify), the COM port
+    list, clock import. With no dumper plugin, the menu shows
+    "No dumper plugin installed (put etc_Plug-in in place)"
+  - Fixed the dump window's clipped text: the tail of "COM port:"
+    and the edges of the "Dump ROM", "Dump save", "Restore save"
+    and "Cancel" buttons were cut off. Controls are now sized
+    from the measured text width in the window font, and the
+    layout follows the display scale (125% / 150%)
+  - Korokoro Kirby (MBC7) 256-byte saves can now be written back
+    to the cartridge. Since 0.8.2, a 256-byte save was rejected as
+    "expected 512 bytes", so a dumped save could not be written
+    back as-is. The real Kirby EEPROM is 256 bytes
+  - Plugin files with uppercase letters in the name are now
+    loaded (e.g. Dumper_Fake.DLL). Before, they were silently
+    ignored. Game machine, cart and dumper loading now all use
+    the same mechanism
+  - This is a work-in-progress (WIP) test build. Not for
+    distribution
+
 CHANGES IN v0.8.4 (built-in boot logo is now MusashiGB)
   - The built-in boot logo sequence now shows the MusashiGB logo.
     With your own boot ROM in the bios folder, the Nintendo logo

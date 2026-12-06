@@ -5,7 +5,6 @@ package main
 import (
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"syscall"
 	"time"
@@ -28,8 +27,9 @@ import (
 // not emuCartAPIVersion. A skipped DLL never stops the host: the
 // emulator runs exactly as without it.
 func loadCartExts(dir string) ([]*cartExt, []string) {
-	files, _ := filepath.Glob(filepath.Join(dir, "cart_*.dll"))
-	sort.Strings(files)
+	// dllFilesInDir, not filepath.Glob: Go's Glob is case-sensitive
+	// even on Windows, so Glob("cart_*.dll") misses CART_X.dll (0.8.5).
+	files := dllFilesInDir(dir, "cart_")
 	var out []*cartExt
 	var errs []string
 	for _, f := range files {

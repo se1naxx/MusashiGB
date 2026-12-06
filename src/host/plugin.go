@@ -5,7 +5,6 @@ package main
 import (
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -109,8 +108,12 @@ func (p *Plugin) Release() {
 func loadPlugins(dir string) ([]*Plugin, []string) {
 	var out []*Plugin
 	var errs []string
-	files, _ := filepath.Glob(filepath.Join(dir, "*.dll"))
-	sort.Strings(files)
+	// dllFilesInDir, not filepath.Glob: Go's Glob is case-sensitive
+	// even on Windows, so Glob("*.dll") misses Dumper_Fake.DLL and
+	// GB.DLL. The extension skip below (isExtensionDLLName) now
+	// actually sees uppercase names instead of the glob hiding them
+	// (0.8.5).
+	files := dllFilesInDir(dir, "")
 	for _, f := range files {
 		// Cartridge and dumper extension DLLs (cart_*.dll /
 		// dumper_*.dll) are not emulation cores: they are loaded by

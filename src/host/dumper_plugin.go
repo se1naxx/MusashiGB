@@ -63,6 +63,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -354,6 +355,33 @@ func dumperPluginServesSystem(p *dumperPlugin, system string) bool {
 func isExtensionDLLName(name string) bool {
 	lower := strings.ToLower(name)
 	return strings.HasPrefix(lower, "cart_") || strings.HasPrefix(lower, "dumper_")
+}
+
+// dllFilesInDir returns the full paths of .dll files in dir whose
+// lowercased names start with prefix, sorted by name. An empty prefix
+// matches every .dll file. Go's filepath.Glob is case-sensitive even
+// on Windows, so Glob("dumper_*.dll") misses Dumper_Fake.DLL; listing
+// the directory and comparing lowercased names finds it (0.8.5).
+// The three plugin loaders (loadPlugins, loadCartExts,
+// loadDumperPlugins) all use this so a plugin is found whatever its
+// name's case.
+func dllFilesInDir(dir, prefix string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		lower := strings.ToLower(e.Name())
+		if strings.HasPrefix(lower, prefix) && strings.HasSuffix(lower, ".dll") {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ------------------------------------------------------------------ error text

@@ -1,6 +1,6 @@
 [Language / 言語] Help (ヘルプ) > Language / 言語 switches between English and 日本語. 日本語の説明: README.txt
 
-MusashiGB v0.8.4 - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
+MusashiGB v0.8.5 - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
 Author: KuroiLoliko (MusashiGBProject) - otayori@kuroiloliko.com
 =======================================================================================
 
@@ -73,8 +73,12 @@ FEATURES
     audio log (NR52 and per-channel state plus an NR write log, read-only)
     Note: the debugger is read-only by design. It cannot rewrite memory
     values (no cheat functionality).
-  - ROM dumping: dump a Game Boy cartridge with a CheapDumperJP-based dumper
-    straight into the roms folder (ROM Dumping menu)
+  - ROM dumping: dump a Game Boy cartridge with a dumper plugin
+    (e.g. dumper_cheapdumperjp.dll from etc_Plug-in) straight into
+    the roms folder (Dump ROM menu). The built-in dumper was removed
+    in 0.8.5; dumping is plugin-only now. With no dumper plugin
+    installed, the menu shows "No dumper plugin installed (put
+    etc_Plug-in in place)"
   - Clock cartridges (MBC3 / MBC30): the save dump also imports the clock
     (requires firmware that supports clock dumping)
   - Hardware selection (Emulation > Hardware): Auto / DMG0 / DMG / MGB / SGB / SGB2 / CGB,

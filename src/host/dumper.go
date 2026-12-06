@@ -2,33 +2,34 @@
 
 package main
 
-// Native GB ROM dumping (UI Phase 7) — talks to 作者's CheapDumperJP
-// hardware (Arduino PRO MEGA2560 + CH340 USB-serial) directly over a
-// COM port. No Python is involved: the packet protocol lives in
-// dumpproto.go (clean-room Go reimplementation of the wire format).
-// v0.7.3.1 adds save-data (SRAM) dumping: the same window, a
-// "セーブ吸い出し" button, saves/<rom>.sav (old .sav -> .sav.bak),
-// loaded into the core on success. Requires the reflashed Arduino
-// firmware (read-only; no restore/write-back).
+// Dump session state and shared host-side dump helpers.
 //
-// Threading: the serial I/O runs in a goroutine (runDumpSession blocks
-// on reads); the UI is only touched from the main thread, via
-// dumpTick(), which run() calls once per iteration. The goroutine
-// only validates the dump and saves the file, then hands the result
-// to the main thread through the mutex-guarded dumpSess state.
+// Dumping itself is plugin-only (v0.8.5): the built-in CheapDumperJP
+// driver was removed after the 0.8.3 comparisons (A/B) passed — the
+// device communication now lives in dumper_*.dll (dumper API v1).
+// This file keeps what the host still owns: the shared session state
+// (dumpSession, used by the plugin runner in dumper_windows.go), the
+// COM port list (CH340 detection, used by the plugin window), the
+// preconditions shared by the plugin entry points
+// (dumpValidateSave / dumpValidateRestore), the .sav file writing
+// (dumpSaveFile, main-thread only), the unique ROM filename rule
+// (dumpSaveUnique), the cancel, and dumpTick (main-thread result
+// handling, once per run() iteration).
+//
+// Threading: the dump I/O runs in a goroutine; the UI is only touched
+// from the main thread, via dumpTick(). The goroutine only validates
+// the dump and saves the file, then hands the result to the main
+// thread through the mutex-guarded dumpSess state.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"go.bug.st/serial"
@@ -45,9 +46,18 @@ type dumpPortInfo struct {
 	Friendly string // "USB-SERIAL CH340 (COM3)" from the device, or ""
 }
 
-// dumpDisplay is the combo-box text for a port.
+// dumpDisplay is the combo-box text for a port. The COM number goes
+// first ("COM3 — USB-SERIAL CH340") so the number stays visible even
+// when the combo box is too narrow for the whole friendly name. The
+// " (COMn)" suffix is only stripped when it is exactly this port's
+// own Name; any other friendly name is shown as-is (a device whose
+// friendly name does not end in its COM number, or a name with
+// trailing spaces, keeps its original text).
 func (p dumpPortInfo) dumpDisplay() string {
 	if p.Friendly != "" {
+		if suffix := " (" + p.Name + ")"; strings.HasSuffix(p.Friendly, suffix) {
+			return p.Name + " — " + strings.TrimSuffix(p.Friendly, suffix)
+		}
 		return p.Friendly
 	}
 	if p.CH340 {
@@ -164,7 +174,7 @@ type dumpSession struct {
 	pendingSave []byte
 	pendingRom  string
 	pendingDest string
-	pendingLock *saveLock // the save lock, handed over by dumpRun; released by dumpTick
+	pendingLock *saveLock // the save lock, handed over by the dump goroutine; released by dumpTick
 }
 
 var dumpSess dumpSession
@@ -266,35 +276,10 @@ func (s *dumpSession) uiHandled() bool {
 	return s.uiDone
 }
 
-// dumpStart begins a ROM dump on the given COM port. No-op while a
-// dump is already running. The 2 s Arduino-reset wait and the whole
-// session run in a goroutine; dumpTick() on the main thread picks up
-// the result.
-func dumpStart(portName string) {
-	dumpStartKind(portName, dumpKindROM, 0, "", "", nil, nil, nil)
-}
-
-// dumpStartSave begins a save-data dump on the given COM port for the
-// currently loaded ROM (expectedSize from gbSRAMSize on its header,
-// header is the ROM's first 0x150 bytes, for the session's
-// PROGRESS-total checks). No-op while a dump is already running.
-func dumpStartSave(portName string, expectedSize int, romPath, destPath string, header []byte, saveLock *saveLock) {
-	dumpStartKind(portName, dumpKindSave, expectedSize, romPath, destPath, header, nil, saveLock)
-}
-
-// dumpStartRestore begins a save-data restore on the given COM port:
-// the trailer-stripped bytes of saves/<rom>.sav (save) are sent to
-// the cartridge in the slot. The session first dumps the cart's
-// current save to .sav.bak (retreat), then restores, then verifies by
-// re-dumping. No-op while a dump is already running.
-func dumpStartRestore(portName string, save []byte, romPath, destPath string, header []byte, saveLock *saveLock) {
-	dumpStartKind(portName, dumpKindRestore, len(save), romPath, destPath, header, save, saveLock)
-}
-
 // dumpSessionBegin resets the session state for a new dump and returns
 // the session context. It returns ok=false (releasing the save lock
-// immediately) when a dump is already running. Shared by the built-in
-// (dumpStartKind) and plugin (dumpStartPluginKind) entry points.
+// immediately) when a dump is already running. Shared by the plugin
+// entry point (dumpStartPluginKind).
 func dumpSessionBegin(portName string, kind dumpKind, expectedSize int, romPath, destPath string, saveLock *saveLock) (context.Context, bool) {
 	dumpSess.mu.Lock()
 	if dumpSess.running {
@@ -326,21 +311,8 @@ func dumpSessionBegin(portName string, kind dumpKind, expectedSize int, romPath,
 	return ctx, true
 }
 
-// dumpStartKind is the shared entry point: it resets the session
-// state and runs dumpRun in a goroutine. saveLock (save dumps and
-// restores only, nil otherwise) is held for the whole session and
-// released when dumpRun returns; if a dump is already running the
-// lock is released immediately instead.
-func dumpStartKind(portName string, kind dumpKind, expectedSize int, romPath, destPath string, header []byte, restoreData []byte, saveLock *saveLock) {
-	ctx, ok := dumpSessionBegin(portName, kind, expectedSize, romPath, destPath, saveLock)
-	if !ok {
-		return
-	}
-	go dumpRun(ctx, portName, kind, expectedSize, romPath, destPath, header, restoreData, saveLock)
-}
-
-// dumpSaveParams is the validated input for a save dump (built-in or
-// plugin), produced by dumpValidateSave.
+// dumpSaveParams is the validated input for a save dump (plugin),
+// produced by dumpValidateSave.
 type dumpSaveParams struct {
 	expected int
 	romPath  string
@@ -351,9 +323,9 @@ type dumpSaveParams struct {
 
 // dumpValidateSave checks the preconditions for a save dump and
 // returns the parameters (or false after showing the reason). Used by
-// the built-in (dumpBeginSave) and plugin (dumpPluginBeginSave) save
-// dumps. A ROM must be loaded (the save header supplies the filename
-// and expected size), and the ROM must have save RAM.
+// the plugin (dumpPluginBeginSave) save dumps. A ROM must be loaded
+// (the save header supplies the filename and expected size), and the
+// ROM must have save RAM.
 func dumpValidateSave() (dumpSaveParams, bool) {
 	var out dumpSaveParams
 	if app.core == nil || app.romPath == "" {
@@ -376,7 +348,7 @@ func dumpValidateSave() (dumpSaveParams, bool) {
 	}
 	base := strings.TrimSuffix(filepath.Base(app.romPath), filepath.Ext(app.romPath))
 	dest := filepath.Join(app.exeDir, "saves", base+".sav")
-	// Save lock, held for the whole dump (see dumpRun): another
+	// Save lock, held for the whole dump (see dumpPluginRun): another
 	// MusashiGB playing this game must not have the .sav replaced
 	// under it, and its 3 s autosave must not overwrite the freshly
 	// dumped file. Usually this process already holds it (the game
@@ -405,11 +377,10 @@ type dumpRestoreParams struct {
 
 // dumpValidateRestore checks the preconditions for a save restore
 // and, after a confirmation dialog, returns the parameters (or false
-// when the restore cannot start). Shared by the built-in
-// (dumpBeginRestore) and plugin (dumpPluginBeginRestore) restores: a
-// ROM must be loaded, MBC6 restores are refused (double protection —
-// the DLL also refuses them), the ROM must have save RAM, and
-// saves/<rom>.sav must exist.
+// when the restore cannot start). Shared by the plugin
+// (dumpPluginBeginRestore) restores: a ROM must be loaded, MBC6
+// restores are refused (double protection — the DLL also refuses
+// them), the ROM must have save RAM, and saves/<rom>.sav must exist.
 func dumpValidateRestore() (dumpRestoreParams, bool) {
 	var out dumpRestoreParams
 	if app.core == nil || app.romPath == "" {
@@ -440,7 +411,7 @@ func dumpValidateRestore() (dumpRestoreParams, bool) {
 		msgBox(app.hwnd, fmt.Sprintf(L("セーブファイルが見つかりません。\n%s\n先にゲームを遊ぶか、セーブデータを吸い出してください。"), savPath), L("セーブデータの書き戻し"), MB_ICONERROR)
 		return out, false
 	}
-	save, err := dumpSaveDataForRestore(raw, size)
+	save, err := dumpSaveDataForRestore(raw, data, size)
 	if err != nil {
 		msgBox(app.hwnd, err.Error(), L("セーブデータの書き戻し"), MB_ICONERROR)
 		return out, false
@@ -462,7 +433,7 @@ func dumpValidateRestore() (dumpRestoreParams, bool) {
 	if !msgBoxYesNo(app.hwnd, b.String(), L("セーブデータの書き戻し")) {
 		return out, false
 	}
-	// Save lock, held for the whole restore (see dumpRun): another
+	// Save lock, held for the whole restore (see dumpPluginRun): another
 	// MusashiGB playing this game must not replace the .sav while
 	// it is being written back to the cartridge.
 	saveLock, err := acquireSaveLock(savPath)
@@ -477,72 +448,9 @@ func dumpValidateRestore() (dumpRestoreParams, bool) {
 	return dumpRestoreParams{save: save, romPath: app.romPath, destPath: savPath, header: data[:0x150], lock: saveLock}, true
 }
 
-// dumpBeginSave validates the preconditions for a save dump and
-// starts it on the given COM port: a ROM must be loaded (the save
-// belongs to it — its header supplies the filename and expected
-// size), and the ROM must have save RAM. Shows a message box and
-// returns false when the dump cannot start. Called from the dump
-// window's save button and the "セーブデータの吸い出し" menu item.
-func dumpBeginSave(portName string) bool {
-	params, ok := dumpValidateSave()
-	if !ok {
-		return false
-	}
-	dumpStartSave(portName, params.expected, params.romPath, params.destPath, params.header, params.lock)
-	return true
-}
-
-// dumpSaveMenuAction is the "セーブデータの吸い出し" menu item: it
-// opens the dump window (so the COM port is visible) and starts a
-// save dump on the selected port.
-func dumpSaveMenuAction() {
-	openDumpWindow()
-	port := dumpSelectedPort()
-	if port == "" {
-		msgBox(app.hwnd, L("COM ポートが見つかりません。吸い出し機を接続して「更新」を押してください。"), L("セーブデータの吸い出し"), MB_ICONERROR)
-		return
-	}
-	app.cfg.DumpPort = port
-	saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
-	dumpBeginSave(port)
-}
-
-// dumpBeginRestore validates the preconditions for a save restore
-// and, after a confirmation dialog, starts it on the given COM port:
-// a ROM must be loaded (the save belongs to it — its header supplies
-// the expected size and the MBC6 rejection), and saves/<rom>.sav
-// must exist. The dialog shows the game title and byte count and
-// warns that the cartridge's current save will be overwritten (and,
-// for MBC7, erased first). Returns false when the restore cannot
-// start. Called from the dump window's restore button and the
-// "セーブデータの書き戻し" menu item.
-func dumpBeginRestore(portName string) bool {
-	params, ok := dumpValidateRestore()
-	if !ok {
-		return false
-	}
-	dumpStartRestore(portName, params.save, params.romPath, params.destPath, params.header, params.lock)
-	return true
-}
-
-// dumpRestoreMenuAction is the "セーブデータの書き戻し" menu item:
-// it opens the dump window (so the COM port is visible) and starts a
-// save restore on the selected port.
-func dumpRestoreMenuAction() {
-	openDumpWindow()
-	port := dumpSelectedPort()
-	if port == "" {
-		msgBox(app.hwnd, L("COM ポートが見つかりません。吸い出し機を接続して「更新」を押してください。"), L("セーブデータの書き戻し"), MB_ICONERROR)
-		return
-	}
-	app.cfg.DumpPort = port
-	saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
-	dumpBeginRestore(port)
-}
-
-// dumpCancel asks a running dump to stop. The session sends ABORT to
-// the device and returns errDumpCancelled; dumpTick() stays silent
-// for a user-initiated cancel.
+// dumpCancel asks a running dump to stop. The session returns
+// errDumpCancelled; dumpTick() stays silent for a user-initiated
+// cancel.
 func dumpCancel() {
 	dumpSess.mu.Lock()
 	cancel := dumpSess.cancel
@@ -550,201 +458,6 @@ func dumpCancel() {
 	if cancel != nil {
 		cancel()
 	}
-}
-
-func dumpRun(ctx context.Context, portName string, kind dumpKind, expectedSize int, romPath, destPath string, header []byte, restoreData []byte, saveLock *saveLock) {
-	// The save lock is held for the whole session (no check-then-act
-	// gap): another MusashiGB cannot replace the .sav while this
-	// dump / restore runs. Released on every return path.
-	defer func() {
-		if saveLock != nil {
-			saveLock.Release()
-		}
-	}()
-	port, err := serial.Open(portName, &serial.Mode{
-		BaudRate: dumpBaud, DataBits: 8,
-		Parity: serial.NoParity, StopBits: serial.OneStopBit,
-	})
-	if err != nil {
-		logf("dump: open %s failed: %v", portName, err)
-		dumpSess.setDone("", "", fmt.Errorf("COM ポート %s を開けませんでした: %v", portName, err))
-		return
-	}
-	defer port.Close()
-
-	// The Arduino resets when the port is opened; wait it out (the
-	// Python host sleeps 2 s here). Abort the wait on cancel.
-	select {
-	case <-ctx.Done():
-		dumpSess.setDone("", "", errDumpCancelled)
-		return
-	case <-time.After(dumpOpenDelay):
-	}
-
-	if kind == dumpKindSave {
-		if save := dumpRunSave(ctx, port, expectedSize, romPath, destPath, header); save != nil {
-			// The main thread writes the .sav (dumpTick); the save lock
-			// stays held until then, so it moves with the bytes.
-			dumpSess.setPendingSave(save, destPath, romPath, saveLock)
-			saveLock = nil // not released by the deferred func
-			base := strings.TrimSuffix(filepath.Base(romPath), filepath.Ext(romPath))
-			dumpSess.setDone(destPath, base, nil)
-		}
-		return
-	}
-	if kind == dumpKindRestore {
-		dumpRunRestore(ctx, port, header, restoreData, romPath, destPath)
-		return
-	}
-	rom, err := runDumpSession(ctx, port, dumpCallbacks{
-		onProgress: dumpSess.onProgress,
-		onLog:      dumpSess.onLog,
-	})
-	if err != nil {
-		logf("dump: session failed: %v", err)
-		dumpSess.setDone("", "", err)
-		return
-	}
-	// The device does not stop on a bad cart (it only logs
-	// "HEADER CHECKSUM ERROR"), so the host validates here.
-	if err := validateGBHeader(rom); err != nil {
-		logf("dump: header validation failed: %v", err)
-		dumpSess.setDone("", "", fmt.Errorf("吸い出したデータが正しいROMではありません。%v", err))
-		return
-	}
-	// F1 (dump_verify_v0711.md): defence in depth with the session's
-	// COMPLETE length check — a short dump must never be saved.
-	if sz, ok := gbROMSize(rom); ok && len(rom) != sz {
-		logf("dump: ROM length mismatch %d != %d", len(rom), sz)
-		dumpSess.setDone("", "", fmt.Errorf("受信サイズがヘッダの ROM サイズと合いません（受信 %d バイト、想定 %d バイト）。吸い出しが途中で止まっている可能性があります", len(rom), sz))
-		return
-	}
-	title := gbTitle(rom)
-	name := sanitizeROMName(title)
-	path, err := dumpSaveUnique(rom, name, gbIsCGB(rom))
-	if err != nil {
-		logf("dump: save failed: %v", err)
-		dumpSess.setDone("", "", fmt.Errorf("ROMの保存に失敗しました: %v", err))
-		return
-	}
-	logf("dump: saved %s (%d bytes, title %q)", path, len(rom), title)
-	dumpSess.setDone(path, title, nil)
-}
-
-// dumpRunSave is the save-dump half of dumpRun: it runs the save
-// session (the session enforces the exact expected size — see
-// runSaveDumpSessionHeader) and returns the dumped bytes (nil on
-// failure, with the session already marked done). It does NOT write
-// the .sav or touch the core: dumpTick does that on the main thread.
-func dumpRunSave(ctx context.Context, port io.ReadWriter, expectedSize int, romPath, destPath string, header []byte) []byte {
-	save, err := runSaveDumpSessionHeader(ctx, port, header, dumpCallbacks{
-		onProgress: dumpSess.onProgress,
-		onLog:      dumpSess.onLog,
-	})
-	if err != nil {
-		logf("dump save: session failed: %v", err)
-		dumpSess.setDone("", "", err)
-		return nil
-	}
-	// MBC7: the header cannot tell a 256-byte EEPROM from a 512-byte
-	// one (gbSRAMSize guesses 512), and the session already accepts
-	// either size (v0.7.14, dumpproto.go). Accept either size here
-	// too (acceptSaveSize), or this defence-in-depth check rejects
-	// a valid 256-byte save when the firmware sends no PROGRESS
-	// packet (Korokoro Kirby on real hardware, v0.7.14).
-	if len(save) == 0 || !acceptSaveSize(header, expectedSize, len(save)) {
-		// Defence in depth: the session already enforces the size.
-		logf("dump save: size mismatch %d != %d", len(save), expectedSize)
-		dumpSess.setDone("", "", fmt.Errorf("セーブデータのサイズが合いません（受信 %d バイト、想定 %d バイト）。古いファームウェアはセーブ吸い出しに対応しておらず ROM を送っている可能性があります。Arduino のファームウェアを更新してください", len(save), expectedSize))
-		return nil
-	}
-	// RTC carts (MBC3+TIMER, incl. MBC30): the device can also dump
-	// the clock (FILE_TYPE_RTC, 5 bytes in MBC3 register order).
-	// Append the 48-byte RTC trailer the core expects, so the dumped
-	// .sav restores the in-game clock (emu_sram_load reads the
-	// trailer and catches up the closed time). This runs on the same
-	// open port, still inside the save lock held by dumpRun. A
-	// failed RTC dump is not fatal: the save is still written
-	// without the trailer (the in-game clock restarts, same as after
-	// a restore).
-	if gbHasRTC(header) {
-		rtc, err := runRTCDumpSession(ctx, port, dumpCallbacks{
-			onLog: dumpSess.onLog,
-		})
-		if err != nil {
-			logf("dump save: RTC dump failed, saving without clock: %v", err)
-		} else if trailer, err := dumpRTCTrailer(rtc, time.Now().Unix()); err != nil {
-			logf("dump save: RTC trailer build failed: %v", err)
-		} else {
-			save = append(save, trailer...)
-			dumpSess.onProgress(len(save), len(save))
-			logf("dump save: RTC clock dumped, .sav is %d bytes", len(save))
-		}
-	}
-	logf("dump save: received %d bytes; writing %s on the main thread", len(save), destPath)
-	return save
-}
-
-// dumpRunRestore is the save-restore half of dumpRun. It runs three
-// sessions back to back on the same open port (each does its own
-// IDENTIFY handshake):
-//  1. Retreat: dump the cartridge's current save and store it as
-//     saves/<rom>.sav.bak. If this fails the restore never starts —
-//     never overwrite a cart save that cannot be backed up.
-//  2. Restore: send the .sav bytes (RTC trailer already stripped) to
-//     the cart (runSaveRestoreSession).
-//  3. Verify (protocol spec §6-2, mandatory): dump the save again
-//     and compare every byte with what was sent. On mismatch the
-//     re-dumped bytes are kept as <dest>.verify for inspection and
-//     the restore is reported as failed. On success the .sav file on
-//     disk is untouched (it was only read) and the core keeps the
-//     save it already has loaded.
-func dumpRunRestore(ctx context.Context, port io.ReadWriter, header, save []byte, romPath, destPath string) {
-	cb := dumpCallbacks{
-		onProgress: dumpSess.onProgress,
-		onLog:      dumpSess.onLog,
-	}
-	// 1. Retreat: the cart's current save -> .sav.bak.
-	backup, err := runSaveDumpSessionHeader(ctx, port, header, cb)
-	if err != nil {
-		logf("dump restore: backup dump failed: %v", err)
-		dumpSess.setDone("", "", fmt.Errorf("退避のためのセーブ吸い出しに失敗したため、書き戻しを開始しませんでした。%v", err))
-		return
-	}
-	bakPath := destPath + ".bak"
-	if err := os.WriteFile(bakPath, backup, 0644); err != nil {
-		logf("dump restore: backup save failed: %v", err)
-		dumpSess.setDone("", "", fmt.Errorf("カートのセーブの退避（%s への保存）に失敗したため、書き戻しを開始しませんでした: %v", bakPath, err))
-		return
-	}
-	logf("dump restore: backed up cart save to %s (%d bytes)", bakPath, len(backup))
-	// 2. Restore.
-	sent, err := runSaveRestoreSession(ctx, port, header, save, cb)
-	if err != nil {
-		logf("dump restore: session failed: %v", err)
-		dumpSess.setDone("", "", err)
-		return
-	}
-	// 3. Verify by re-dumping and comparing every byte. For MBC7
-	// the re-dump size is the device's 256/512 total, which is the
-	// same size the restore session confirmed (sent).
-	verify, err := runSaveDumpSessionHeader(ctx, port, header, cb)
-	if err != nil {
-		logf("dump restore: verify dump failed: %v", err)
-		dumpSess.setDone("", "", fmt.Errorf("書き戻しは完了しましたが、確認のための再吸い出しに失敗しました（%v）。カートのセーブが正しく書けたか確認できていません。退避したセーブは %s にあります", err, bakPath))
-		return
-	}
-	if len(verify) != sent || !bytes.Equal(verify, save[:sent]) {
-		verifyPath := destPath + ".verify"
-		_ = os.WriteFile(verifyPath, verify, 0644)
-		logf("dump restore: verify mismatch (re-dumped %d bytes, sent %d bytes)", len(verify), sent)
-		dumpSess.setDone("", "", fmt.Errorf("書き戻し後の確認で不一致がありました（送信 %d バイト、再吸い出し %d バイト）。カートのセーブが正しく書けていない可能性があります。再吸い出したデータは %s に残してあります。退避したセーブは %s にあります", sent, len(verify), verifyPath, bakPath))
-		return
-	}
-	base := strings.TrimSuffix(filepath.Base(romPath), filepath.Ext(romPath))
-	logf("dump restore: restored %s (%d bytes, verified)", destPath, sent)
-	dumpSess.setVerified(true)
-	dumpSess.setDone(destPath, base, nil)
 }
 
 // dumpSaveFile writes a dumped save to destPath, backing the existing

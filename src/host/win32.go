@@ -97,6 +97,7 @@ var (
 	pDeleteObject          = gdi32.NewProc("DeleteObject")
 	pGetTextExtentPoint32W = gdi32.NewProc("GetTextExtentPoint32W")
 	pGetTextMetricsW       = gdi32.NewProc("GetTextMetricsW")
+	pGetDeviceCaps         = gdi32.NewProc("GetDeviceCaps")
 
 	pGetModuleHandleW = kernel32.NewProc("GetModuleHandleW")
 
@@ -264,6 +265,10 @@ const (
 	SHIFTJIS_CHARSET = 128
 	FIXED_PITCH      = 0x01
 	FF_MODERN        = 0x30
+
+	// GetDeviceCaps index: horizontal dots per inch. Used by the
+	// dump window to scale its layout for 125%/150% display scaling.
+	LOGPIXELSX = 88
 
 	BS_PUSHBUTTON    = 0x00000000
 	BS_DEFPUSHBUTTON = 0x00000001

@@ -1,6 +1,8 @@
 # セーブ書き戻し（save restore）プロトコル仕様書 — MusashiGB v0.7.11
 
 > 注意：この文書で参照するファームウェアパッチ（`save_restore_firmware.patch`、`save_dump_firmware.patch`）は、0.8.4 から zip には入りません。パッチは別リポジトリ（名前は未決定）で公開する予定です。
+>
+> 注意（0.8.5）：内蔵ダンパーは削除され、吸い出しはプラグイン経由のみになりました。プロトコル自体はこの文書のとおりで変わりません（`dumper_cheapdumperjp.dll` がこのプロトコルを話す）。ホスト側の呼び出しは `src/host/dumper_plugin.go`（`dumpPluginRunROM` / `dumpPluginRunSave` / `dumpPluginRunRestore`）を参照してください。セーブの保護（`.sav.bak`・全バイト比較）や時計トレーラーの組み立てなど、ホストの仕事も変わっていません。
 
 ホスト実装担当向け。**この文書だけを読んでホスト側（Go, `src/host/`）を実装できること**を目標に書いた。
 ファームウェア側の実装は `save_restore_firmware.patch`（`software/DEVICE/src/main.cpp` のみを変更）。

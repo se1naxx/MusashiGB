@@ -127,3 +127,28 @@ func TestLoadPluginsSkipsExtensions(t *testing.T) {
 		t.Errorf("want no errors from extension DLLs, got %v", errs)
 	}
 }
+
+// TestLoadCartExtsUppercaseName checks that a cart extension is
+// found even when its file name has uppercase letters (0.8.5): Go's
+// filepath.Glob is case-sensitive even on Windows, so the old
+// Glob("cart_*.dll") missed CART_X.dll entirely.
+func TestLoadCartExtsUppercaseName(t *testing.T) {
+	dir := t.TempDir()
+	b, err := os.ReadFile(filepath.Join("..", "..", "sdk", "cart_template", "cart_template.dll"))
+	if err != nil {
+		t.Fatalf("read cart_template.dll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "CART_X.dll"), b, 0644); err != nil {
+		t.Fatalf("write CART_X.dll: %v", err)
+	}
+	carts, errs := loadCartExts(dir)
+	if len(errs) != 0 {
+		t.Fatalf("loadCartExts errs = %v, want none", errs)
+	}
+	if len(carts) != 1 {
+		t.Fatalf("want 1 cart extension, got %d", len(carts))
+	}
+	if got := cartExtTypes(carts[0]); len(got) != 1 || got[0] != 0xEE {
+		t.Errorf("CART_X.dll types = %v, want [$EE]", got)
+	}
+}
