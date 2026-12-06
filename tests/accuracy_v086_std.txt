@@ -1,0 +1,166 @@
+# name	verdict	frames	detail
+mooneye/add_sp_e_timing	PASS	14	
+mooneye/basic	PASS	11	
+mooneye/bits_bank1	PASS	179	
+mooneye/bits_bank2	PASS	176	
+mooneye/bits_mode	PASS	179	
+mooneye/bits_ramg	PASS	356	
+mooneye/bits_romb	PASS	187	
+mooneye/bits_unused	PASS	175	
+mooneye/boot_div-A	FAIL	11	
+mooneye/boot_div-S	FAIL	11	
+mooneye/boot_div-cgb0	FAIL	11	
+mooneye/boot_div-cgbABCDE	FAIL	11	
+mooneye/boot_div-dmg0	PASS	11	
+mooneye/boot_div-dmgABCmgb	PASS	11	
+mooneye/boot_div2-S	FAIL	11	
+mooneye/boot_hwio-C	FAIL	11	
+mooneye/boot_hwio-S	PASS	11	
+mooneye/boot_hwio-dmg0	PASS	11	
+mooneye/boot_hwio-dmgABCmgb	PASS	11	
+mooneye/boot_regs-A	FAIL	11	
+mooneye/boot_regs-cgb	FAIL	11	
+mooneye/boot_regs-dmg0	FAIL	11	
+mooneye/boot_regs-dmgABC	PASS	11	
+mooneye/boot_regs-mgb	FAIL	11	
+mooneye/boot_regs-sgb	PASS	11	
+mooneye/boot_regs-sgb2	PASS	11	
+mooneye/boot_sclk_align-dmgABCmgb	FAIL	11	
+mooneye/bootrom_dumper	NO-VERDICT	600	screen-line=[]
+mooneye/call_cc_timing	PASS	14	
+mooneye/call_cc_timing2	PASS	15	
+mooneye/call_timing	PASS	14	
+mooneye/call_timing2	PASS	15	
+mooneye/daa	PASS	23	
+mooneye/di_timing-GS	PASS	16	
+mooneye/div_timing	PASS	11	
+mooneye/div_write	PASS	52	
+mooneye/dump_boot_hwio	PASS	11	
+mooneye/ei_sequence	PASS	11	
+mooneye/ei_timing	PASS	11	
+mooneye/halt_ime0_ei	PASS	11	
+mooneye/halt_ime0_nointr_timing	PASS	15	
+mooneye/halt_ime1_timing	PASS	11	
+mooneye/halt_ime1_timing2-GS	PASS	19	
+mooneye/hblank_ly_scx_timing-GS	FAIL	14	
+mooneye/ie_push	PASS	11	
+mooneye/if_ie_registers	PASS	11	
+mooneye/intr_1_2_timing-GS	PASS	14	
+mooneye/intr_2_0_timing	PASS	13	
+mooneye/intr_2_mode0_timing	PASS	13	
+mooneye/intr_2_mode0_timing_sprites	FAIL	42	
+mooneye/intr_2_mode3_timing	PASS	13	
+mooneye/intr_2_oam_ok_timing	PASS	13	
+mooneye/intr_timing	PASS	11	
+mooneye/jp_cc_timing	PASS	14	
+mooneye/jp_timing	PASS	14	
+mooneye/lcdon_timing-GS	FAIL	22	
+mooneye/lcdon_write_timing-GS	FAIL	36	
+mooneye/ld_hl_sp_e_timing	PASS	14	
+mooneye/mem_oam	PASS	11	
+mooneye/mgb_oam_dma_halt_sprites	NO-VERDICT	600	screen-line=[]
+mooneye/multicart_rom_8Mb	PASS	14	
+mooneye/oam_dma_restart	PASS	14	
+mooneye/oam_dma_start	PASS	15	
+mooneye/oam_dma_timing	PASS	14	
+mooneye/pop_timing	PASS	11	
+mooneye/push_timing	PASS	14	
+mooneye/ram	PASS	29	
+mooneye/ram_256kb	PASS	56	
+mooneye/ram_64kb	PASS	56	
+mooneye/rapid_di_ei	PASS	11	
+mooneye/rapid_toggle	PASS	11	
+mooneye/reg_f	PASS	11	
+mooneye/reg_read	PASS	11	
+mooneye/ret_cc_timing	PASS	15	
+mooneye/ret_timing	PASS	15	
+mooneye/reti_intr_timing	PASS	11	
+mooneye/reti_timing	PASS	15	
+mooneye/rom_16Mb	PASS	14	
+mooneye/rom_1Mb	PASS	11	
+mooneye/rom_2Mb	PASS	11	
+mooneye/rom_32Mb	PASS	14	
+mooneye/rom_4Mb	PASS	14	
+mooneye/rom_512kb	PASS	11	
+mooneye/rom_64Mb	PASS	14	
+mooneye/rom_8Mb	PASS	14	
+mooneye/rst_timing	PASS	14	
+mooneye/sources-GS	PASS	37	
+mooneye/sprite_priority	NO-VERDICT	600	screen-line=[]
+mooneye/stat_irq_blocking	PASS	12	
+mooneye/stat_lyc_onoff	PASS	15	
+mooneye/tim00	PASS	11	
+mooneye/tim00_div_trigger	PASS	11	
+mooneye/tim01	PASS	11	
+mooneye/tim01_div_trigger	PASS	11	
+mooneye/tim10	PASS	11	
+mooneye/tim10_div_trigger	PASS	11	
+mooneye/tim11	PASS	11	
+mooneye/tim11_div_trigger	PASS	11	
+mooneye/tima_reload	PASS	11	
+mooneye/tima_write_reloading	PASS	11	
+mooneye/tma_write_reloading	PASS	11	
+mooneye/unused_hwio-C	FAIL	11	
+mooneye/unused_hwio-GS	PASS	11	
+mooneye/vblank_stat_intr-C	FAIL	19	
+mooneye/vblank_stat_intr-GS	PASS	19	
+blargg-cpu/cpu_instrs	PASS	1775	screen=Passed
+blargg-cpu/instr_timing	PASS	39	screen=Passed
+blargg-cpu/mem_timing	PASS	90	screen=Passed
+blargg-cpu/mem_timing-2	PASS	166	screen=Passed
+blargg-cpu/halt_bug	PASS	6000	screen=Passed
+blargg-cpu/interrupt_time	PASS	6000	screen=Passed
+singles/01-registers	PASS	51	screen=Passed
+singles/02-len ctr	PASS	566	screen=Passed
+singles/03-trigger	PASS	1010	screen=Passed
+singles/04-sweep	PASS	75	screen=Passed
+singles/05-sweep details	PASS	73	screen=Passed
+singles/06-overflow on trigger	PASS	56	screen=Passed
+singles/07-len sweep period sync	PASS	36	screen=Passed
+singles/08-len ctr during power	PASS	83	screen=Passed
+singles/09-wave read while on	PASS	37	screen=Passed
+singles/10-wave trigger while on	PASS	235	screen=Passed
+singles/11-regs after power	PASS	44	screen=Passed
+singles/12-wave write while on	PASS	235	screen=Passed
+singles/12-wave	PASS	27	screen=Passed
+cgb-singles/01-registers	PASS	51	screen=Passed
+cgb-singles/02-len ctr	PASS	566	screen=Passed
+cgb-singles/03-trigger	PASS	1010	screen=Passed
+cgb-singles/04-sweep	PASS	75	screen=Passed
+cgb-singles/05-sweep details	PASS	73	screen=Passed
+cgb-singles/06-overflow on trigger	PASS	56	screen=Passed
+cgb-singles/07-len sweep period sync	PASS	36	screen=Passed
+cgb-singles/08-len ctr during power	PASS	148	screen=Passed
+cgb-singles/09-wave read while on	PASS	37	screen=Passed
+cgb-singles/10-wave trigger while on	PASS	235	screen=Passed
+cgb-singles/11-regs after power	PASS	55	screen=Passed
+cgb-singles/12-wave	PASS	27	screen=Passed
+dmg-sound/dmg_sound	PASS	2134	screen=Passed
+cgb-sound/cgb_sound	PASS	2183	screen=Passed
+mealybug/m2_win_en_toggle	PASS	600	diff=0/23040
+mealybug/m3_bgp_change	PASS	600	diff=0/23040
+mealybug/m3_bgp_change_sprites	PASS	600	diff=0/23040
+mealybug/m3_lcdc_bg_en_change	PASS	600	diff=0/23040
+mealybug/m3_lcdc_bg_map_change	PASS	600	diff=0/23040
+mealybug/m3_lcdc_obj_en_change	PASS	600	diff=0/23040
+mealybug/m3_lcdc_obj_en_change_variant	PASS	600	diff=0/23040
+mealybug/m3_lcdc_obj_size_change	PASS	600	diff=0/23040
+mealybug/m3_lcdc_obj_size_change_scx	PASS	600	diff=0/23040
+mealybug/m3_lcdc_tile_sel_change	PASS	600	diff=0/23040
+mealybug/m3_lcdc_tile_sel_win_change	PASS	600	diff=0/23040
+mealybug/m3_lcdc_win_en_change_multiple	PASS	600	diff=0/23040
+mealybug/m3_lcdc_win_en_change_multiple_wx	PASS	600	diff=0/23040
+mealybug/m3_lcdc_win_map_change	PASS	600	diff=0/23040
+mealybug/m3_obp0_change	PASS	600	diff=0/23040
+mealybug/m3_scx_high_5_bits	PASS	600	diff=0/23040
+mealybug/m3_scx_low_3_bits	PASS	600	diff=0/23040
+mealybug/m3_scy_change	PASS	600	diff=0/23040
+mealybug/m3_window_timing	PASS	600	diff=0/23040
+mealybug/m3_window_timing_wx_0	PASS	600	diff=0/23040
+mealybug/m3_wx_4_change	PASS	600	diff=0/23040
+mealybug/m3_wx_4_change_sprites	PASS	600	diff=0/23040
+mealybug/m3_wx_5_change	PASS	600	diff=0/23040
+mealybug/m3_wx_6_change	PASS	600	diff=0/23040
+acid2/dmg-acid2	PASS	600	diff=0/23040
+--- total=163 pass=143 fail=17 no-verdict=3 regressions=0 improved=0
+GATE: PASS

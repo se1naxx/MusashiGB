@@ -1,0 +1,165 @@
+# MusashiGB v0.5.0 baseline manifest
+# name	rom	model	frames	suite	judge	expected
+mooneye/add_sp_e_timing	mooneye/add_sp_e_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/basic	mooneye/basic.gb	AUTO	600	mooneye	auto	-
+mooneye/bits_bank1	mooneye/bits_bank1.gb	AUTO	600	mooneye	auto	-
+mooneye/bits_bank2	mooneye/bits_bank2.gb	AUTO	600	mooneye	auto	-
+mooneye/bits_mode	mooneye/bits_mode.gb	AUTO	600	mooneye	auto	-
+mooneye/bits_ramg	mooneye/bits_ramg.gb	AUTO	600	mooneye	auto	-
+mooneye/bits_romb	mooneye/bits_romb.gb	AUTO	600	mooneye	auto	-
+mooneye/bits_unused	mooneye/bits_unused.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_div-A	mooneye/boot_div-A.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_div-S	mooneye/boot_div-S.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_div-cgb0	mooneye/boot_div-cgb0.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_div-cgbABCDE	mooneye/boot_div-cgbABCDE.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_div-dmg0	mooneye/boot_div-dmg0.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_div-dmgABCmgb	mooneye/boot_div-dmgABCmgb.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_div2-S	mooneye/boot_div2-S.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_hwio-C	mooneye/boot_hwio-C.gb	CGB	600	mooneye	auto	-
+mooneye/boot_hwio-S	mooneye/boot_hwio-S.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_hwio-dmg0	mooneye/boot_hwio-dmg0.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_hwio-dmgABCmgb	mooneye/boot_hwio-dmgABCmgb.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_regs-A	mooneye/boot_regs-A.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_regs-cgb	mooneye/boot_regs-cgb.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_regs-dmg0	mooneye/boot_regs-dmg0.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_regs-dmgABC	mooneye/boot_regs-dmgABC.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_regs-mgb	mooneye/boot_regs-mgb.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_regs-sgb	mooneye/boot_regs-sgb.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_regs-sgb2	mooneye/boot_regs-sgb2.gb	AUTO	600	mooneye	auto	-
+mooneye/boot_sclk_align-dmgABCmgb	mooneye/boot_sclk_align-dmgABCmgb.gb	AUTO	600	mooneye	auto	-
+mooneye/bootrom_dumper	mooneye/bootrom_dumper.gb	AUTO	600	mooneye	auto	-
+mooneye/call_cc_timing	mooneye/call_cc_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/call_cc_timing2	mooneye/call_cc_timing2.gb	AUTO	600	mooneye	auto	-
+mooneye/call_timing	mooneye/call_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/call_timing2	mooneye/call_timing2.gb	AUTO	600	mooneye	auto	-
+mooneye/daa	mooneye/daa.gb	AUTO	600	mooneye	auto	-
+mooneye/di_timing-GS	mooneye/di_timing-GS.gb	AUTO	600	mooneye	auto	-
+mooneye/div_timing	mooneye/div_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/div_write	mooneye/div_write.gb	AUTO	600	mooneye	auto	-
+mooneye/dump_boot_hwio	mooneye/dump_boot_hwio.gb	AUTO	600	mooneye	auto	-
+mooneye/ei_sequence	mooneye/ei_sequence.gb	AUTO	600	mooneye	auto	-
+mooneye/ei_timing	mooneye/ei_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/halt_ime0_ei	mooneye/halt_ime0_ei.gb	AUTO	600	mooneye	auto	-
+mooneye/halt_ime0_nointr_timing	mooneye/halt_ime0_nointr_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/halt_ime1_timing	mooneye/halt_ime1_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/halt_ime1_timing2-GS	mooneye/halt_ime1_timing2-GS.gb	AUTO	600	mooneye	auto	-
+mooneye/hblank_ly_scx_timing-GS	mooneye/hblank_ly_scx_timing-GS.gb	AUTO	600	mooneye	auto	-
+mooneye/ie_push	mooneye/ie_push.gb	AUTO	600	mooneye	auto	-
+mooneye/if_ie_registers	mooneye/if_ie_registers.gb	AUTO	600	mooneye	auto	-
+mooneye/intr_1_2_timing-GS	mooneye/intr_1_2_timing-GS.gb	AUTO	600	mooneye	auto	-
+mooneye/intr_2_0_timing	mooneye/intr_2_0_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/intr_2_mode0_timing	mooneye/intr_2_mode0_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/intr_2_mode0_timing_sprites	mooneye/intr_2_mode0_timing_sprites.gb	AUTO	600	mooneye	auto	-
+mooneye/intr_2_mode3_timing	mooneye/intr_2_mode3_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/intr_2_oam_ok_timing	mooneye/intr_2_oam_ok_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/intr_timing	mooneye/intr_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/jp_cc_timing	mooneye/jp_cc_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/jp_timing	mooneye/jp_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/lcdon_timing-GS	mooneye/lcdon_timing-GS.gb	AUTO	600	mooneye	auto	-
+mooneye/lcdon_write_timing-GS	mooneye/lcdon_write_timing-GS.gb	AUTO	600	mooneye	auto	-
+mooneye/ld_hl_sp_e_timing	mooneye/ld_hl_sp_e_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/mem_oam	mooneye/mem_oam.gb	AUTO	600	mooneye	auto	-
+mooneye/mgb_oam_dma_halt_sprites	mooneye/mgb_oam_dma_halt_sprites.gb	AUTO	600	mooneye	auto	-
+mooneye/multicart_rom_8Mb	mooneye/multicart_rom_8Mb.gb	AUTO	600	mooneye	auto	-
+mooneye/oam_dma_restart	mooneye/oam_dma_restart.gb	AUTO	600	mooneye	auto	-
+mooneye/oam_dma_start	mooneye/oam_dma_start.gb	AUTO	600	mooneye	auto	-
+mooneye/oam_dma_timing	mooneye/oam_dma_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/pop_timing	mooneye/pop_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/push_timing	mooneye/push_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/ram	mooneye/ram.gb	AUTO	600	mooneye	auto	-
+mooneye/ram_256kb	mooneye/ram_256kb.gb	AUTO	600	mooneye	auto	-
+mooneye/ram_64kb	mooneye/ram_64kb.gb	AUTO	600	mooneye	auto	-
+mooneye/rapid_di_ei	mooneye/rapid_di_ei.gb	AUTO	600	mooneye	auto	-
+mooneye/rapid_toggle	mooneye/rapid_toggle.gb	AUTO	600	mooneye	auto	-
+mooneye/reg_f	mooneye/reg_f.gb	AUTO	600	mooneye	auto	-
+mooneye/reg_read	mooneye/reg_read.gb	AUTO	600	mooneye	auto	-
+mooneye/ret_cc_timing	mooneye/ret_cc_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/ret_timing	mooneye/ret_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/reti_intr_timing	mooneye/reti_intr_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/reti_timing	mooneye/reti_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/rom_16Mb	mooneye/rom_16Mb.gb	AUTO	600	mooneye	auto	-
+mooneye/rom_1Mb	mooneye/rom_1Mb.gb	AUTO	600	mooneye	auto	-
+mooneye/rom_2Mb	mooneye/rom_2Mb.gb	AUTO	600	mooneye	auto	-
+mooneye/rom_32Mb	mooneye/rom_32Mb.gb	AUTO	600	mooneye	auto	-
+mooneye/rom_4Mb	mooneye/rom_4Mb.gb	AUTO	600	mooneye	auto	-
+mooneye/rom_512kb	mooneye/rom_512kb.gb	AUTO	600	mooneye	auto	-
+mooneye/rom_64Mb	mooneye/rom_64Mb.gb	AUTO	600	mooneye	auto	-
+mooneye/rom_8Mb	mooneye/rom_8Mb.gb	AUTO	600	mooneye	auto	-
+mooneye/rst_timing	mooneye/rst_timing.gb	AUTO	600	mooneye	auto	-
+mooneye/sources-GS	mooneye/sources-GS.gb	AUTO	600	mooneye	auto	-
+mooneye/sprite_priority	mooneye/sprite_priority.gb	AUTO	600	mooneye	auto	-
+mooneye/stat_irq_blocking	mooneye/stat_irq_blocking.gb	AUTO	600	mooneye	auto	-
+mooneye/stat_lyc_onoff	mooneye/stat_lyc_onoff.gb	AUTO	600	mooneye	auto	-
+mooneye/tim00	mooneye/tim00.gb	AUTO	600	mooneye	auto	-
+mooneye/tim00_div_trigger	mooneye/tim00_div_trigger.gb	AUTO	600	mooneye	auto	-
+mooneye/tim01	mooneye/tim01.gb	AUTO	600	mooneye	auto	-
+mooneye/tim01_div_trigger	mooneye/tim01_div_trigger.gb	AUTO	600	mooneye	auto	-
+mooneye/tim10	mooneye/tim10.gb	AUTO	600	mooneye	auto	-
+mooneye/tim10_div_trigger	mooneye/tim10_div_trigger.gb	AUTO	600	mooneye	auto	-
+mooneye/tim11	mooneye/tim11.gb	AUTO	600	mooneye	auto	-
+mooneye/tim11_div_trigger	mooneye/tim11_div_trigger.gb	AUTO	600	mooneye	auto	-
+mooneye/tima_reload	mooneye/tima_reload.gb	AUTO	600	mooneye	auto	-
+mooneye/tima_write_reloading	mooneye/tima_write_reloading.gb	AUTO	600	mooneye	auto	-
+mooneye/tma_write_reloading	mooneye/tma_write_reloading.gb	AUTO	600	mooneye	auto	-
+mooneye/unused_hwio-C	mooneye/unused_hwio-C.gb	CGB	600	mooneye	auto	-
+mooneye/unused_hwio-GS	mooneye/unused_hwio-GS.gb	AUTO	600	mooneye	auto	-
+mooneye/vblank_stat_intr-C	mooneye/vblank_stat_intr-C.gb	CGB	600	mooneye	auto	-
+mooneye/vblank_stat_intr-GS	mooneye/vblank_stat_intr-GS.gb	AUTO	600	mooneye	auto	-
+blargg-cpu/cpu_instrs	blargg/cpu_instrs.gb	AUTO	60000	blargg-cpu	auto	-
+blargg-cpu/instr_timing	blargg/instr_timing.gb	AUTO	60000	blargg-cpu	auto	-
+blargg-cpu/mem_timing	blargg/mem_timing.gb	AUTO	6000	blargg-cpu	auto	-
+blargg-cpu/mem_timing-2	blargg/mem_timing-2.gb	AUTO	6000	blargg-cpu	auto	-
+blargg-cpu/halt_bug	blargg/halt_bug.gb	AUTO	6000	blargg-cpu	auto	-
+blargg-cpu/interrupt_time	blargg/interrupt_time.gb	AUTO	6000	blargg-cpu	auto	-
+singles/01-registers	blargg-sound/01-registers.gb	AUTO	6000	singles	auto	-
+singles/02-len ctr	blargg-sound/02-len ctr.gb	AUTO	6000	singles	auto	-
+singles/03-trigger	blargg-sound/03-trigger.gb	AUTO	6000	singles	auto	-
+singles/04-sweep	blargg-sound/04-sweep.gb	AUTO	6000	singles	auto	-
+singles/05-sweep details	blargg-sound/05-sweep details.gb	AUTO	6000	singles	auto	-
+singles/06-overflow on trigger	blargg-sound/06-overflow on trigger.gb	AUTO	6000	singles	auto	-
+singles/07-len sweep period sync	blargg-sound/07-len sweep period sync.gb	AUTO	6000	singles	auto	-
+singles/08-len ctr during power	blargg-sound/08-len ctr during power.gb	AUTO	6000	singles	auto	-
+singles/09-wave read while on	blargg-sound/09-wave read while on.gb	AUTO	6000	singles	auto	-
+singles/10-wave trigger while on	blargg-sound/10-wave trigger while on.gb	AUTO	6000	singles	auto	-
+singles/11-regs after power	blargg-sound/11-regs after power.gb	AUTO	6000	singles	auto	-
+singles/12-wave write while on	blargg-sound/12-wave write while on.gb	AUTO	6000	singles	auto	-
+singles/12-wave	blargg-sound/12-wave.gb	AUTO	6000	singles	auto	-
+cgb-singles/01-registers	blargg/cgb_sound/01-registers.gb	CGB	6000	cgb-singles	auto	-
+cgb-singles/02-len ctr	blargg/cgb_sound/02-len ctr.gb	CGB	6000	cgb-singles	auto	-
+cgb-singles/03-trigger	blargg/cgb_sound/03-trigger.gb	CGB	6000	cgb-singles	auto	-
+cgb-singles/04-sweep	blargg/cgb_sound/04-sweep.gb	CGB	6000	cgb-singles	auto	-
+cgb-singles/05-sweep details	blargg/cgb_sound/05-sweep details.gb	CGB	6000	cgb-singles	auto	-
+cgb-singles/06-overflow on trigger	blargg/cgb_sound/06-overflow on trigger.gb	CGB	6000	cgb-singles	auto	-
+cgb-singles/07-len sweep period sync	blargg/cgb_sound/07-len sweep period sync.gb	CGB	6000	cgb-singles	auto	-
+cgb-singles/08-len ctr during power	blargg/cgb_sound/08-len ctr during power.gb	CGB	6000	cgb-singles	auto	-
+cgb-singles/09-wave read while on	blargg/cgb_sound/09-wave read while on.gb	CGB	6000	cgb-singles	auto	-
+cgb-singles/10-wave trigger while on	blargg/cgb_sound/10-wave trigger while on.gb	CGB	6000	cgb-singles	auto	-
+cgb-singles/11-regs after power	blargg/cgb_sound/11-regs after power.gb	CGB	6000	cgb-singles	auto	-
+cgb-singles/12-wave	blargg/cgb_sound/12-wave.gb	CGB	6000	cgb-singles	auto	-
+dmg-sound/dmg_sound	blargg/dmg_sound.gb	DMG	6000	dmg-sound	auto	-
+cgb-sound/cgb_sound	blargg/cgb_sound.gb	CGB	6000	cgb-sound	auto	-
+mealybug/m2_win_en_toggle	mealybug/m2_win_en_toggle.gb	DMG	600	mealybug	image-mealybug	shademaps/m2_win_en_toggle.shade
+mealybug/m3_bgp_change	mealybug/m3_bgp_change.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_bgp_change.shade
+mealybug/m3_bgp_change_sprites	mealybug/m3_bgp_change_sprites.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_bgp_change_sprites.shade
+mealybug/m3_lcdc_bg_en_change	mealybug/m3_lcdc_bg_en_change.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_lcdc_bg_en_change.shade
+mealybug/m3_lcdc_bg_map_change	mealybug/m3_lcdc_bg_map_change.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_lcdc_bg_map_change.shade
+mealybug/m3_lcdc_obj_en_change	mealybug/m3_lcdc_obj_en_change.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_lcdc_obj_en_change.shade
+mealybug/m3_lcdc_obj_en_change_variant	mealybug/m3_lcdc_obj_en_change_variant.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_lcdc_obj_en_change_variant.shade
+mealybug/m3_lcdc_obj_size_change	mealybug/m3_lcdc_obj_size_change.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_lcdc_obj_size_change.shade
+mealybug/m3_lcdc_obj_size_change_scx	mealybug/m3_lcdc_obj_size_change_scx.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_lcdc_obj_size_change_scx.shade
+mealybug/m3_lcdc_tile_sel_change	mealybug/m3_lcdc_tile_sel_change.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_lcdc_tile_sel_change.shade
+mealybug/m3_lcdc_tile_sel_win_change	mealybug/m3_lcdc_tile_sel_win_change.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_lcdc_tile_sel_win_change.shade
+mealybug/m3_lcdc_win_en_change_multiple	mealybug/m3_lcdc_win_en_change_multiple.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_lcdc_win_en_change_multiple.shade
+mealybug/m3_lcdc_win_en_change_multiple_wx	mealybug/m3_lcdc_win_en_change_multiple_wx.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_lcdc_win_en_change_multiple_wx.shade
+mealybug/m3_lcdc_win_map_change	mealybug/m3_lcdc_win_map_change.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_lcdc_win_map_change.shade
+mealybug/m3_obp0_change	mealybug/m3_obp0_change.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_obp0_change.shade
+mealybug/m3_scx_high_5_bits	mealybug/m3_scx_high_5_bits.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_scx_high_5_bits.shade
+mealybug/m3_scx_low_3_bits	mealybug/m3_scx_low_3_bits.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_scx_low_3_bits.shade
+mealybug/m3_scy_change	mealybug/m3_scy_change.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_scy_change.shade
+mealybug/m3_window_timing	mealybug/m3_window_timing.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_window_timing.shade
+mealybug/m3_window_timing_wx_0	mealybug/m3_window_timing_wx_0.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_window_timing_wx_0.shade
+mealybug/m3_wx_4_change	mealybug/m3_wx_4_change.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_wx_4_change.shade
+mealybug/m3_wx_4_change_sprites	mealybug/m3_wx_4_change_sprites.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_wx_4_change_sprites.shade
+mealybug/m3_wx_5_change	mealybug/m3_wx_5_change.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_wx_5_change.shade
+mealybug/m3_wx_6_change	mealybug/m3_wx_6_change.gb	DMG	600	mealybug	image-mealybug	shademaps/m3_wx_6_change.shade
+acid2/dmg-acid2	dmg-acid2.gb	DMG	600	acid2	image-acid2	shademaps/dmg-acid2.shade

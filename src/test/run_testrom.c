@@ -11,11 +11,22 @@
  *
  * Manifest mode:
  *   run manifest <manifest.tsv> <outdir> [--baseline <baseline.tsv>]
+ *       [--romdir <dir>]
  *   - manifest TSV (one test per line, '#' = comment):
  *       name \t rom \t model \t frames \t suite \t judge \t expected
  *     model: AUTO | DMG | CGB        (header byte 0x143 override)
  *     judge: auto | image-mealybug | image-acid2
  *     expected: path to .shade file for image judges, '-' otherwise
+ *   - path resolution (portable manifests, 2026-12-06):
+ *       rom:      relative paths resolve against --romdir; when --romdir
+ *                 is omitted they resolve against the directory holding
+ *                 the manifest TSV. Absolute paths pass through unchanged.
+ *       expected: relative paths resolve against the directory holding
+ *                 the manifest TSV (the .shade files ship next to it in
+ *                 tests/shademaps/). Absolute paths pass through unchanged.
+ *     The bases are the manifest / romdir locations, never the current
+ *     working directory, so the same command gives the same result
+ *     from any cwd (with absolute --romdir / manifest paths).
  *   - prints one line per test, then totals. With --baseline, compares
  *     against name->verdict pairs and reports REGRESSION (baseline PASS
  *     now FAIL/NO-VERDICT) / IMPROVED (baseline FAIL now PASS).
@@ -325,7 +336,26 @@ static int judge_code(const char *s) {
     return 0; /* auto */
 }
 
-static int run_manifest(const char *mpath, const char *outdir, const char *basepath) {
+/* Directory part of a path ("." when there is none). */
+static void dir_of(const char *path, char *out, size_t outsz) {
+    const char *slash = strrchr(path, '/');
+    if (!slash) { snprintf(out, outsz, "."); return; }
+    size_t n = (size_t)(slash - path);
+    if (n == 0) n = 1; /* "/x" -> "/" */
+    if (n >= outsz) n = outsz - 1;
+    memcpy(out, path, n);
+    out[n] = 0;
+}
+
+/* Resolve `path` against `base`: absolute paths pass through unchanged,
+ * relative paths become "base/path". `base` is a manifest / romdir
+ * location, never the current working directory. */
+static void resolve_path(char *out, size_t outsz, const char *base, const char *path) {
+    if (path[0] == '/') snprintf(out, outsz, "%s", path);
+    else snprintf(out, outsz, "%s/%s", base, path);
+}
+
+static int run_manifest(const char *mpath, const char *outdir, const char *basepath, const char *romdir_arg) {
     FILE *f = fopen(mpath, "r");
     if (!f) { fprintf(stderr, "cannot open manifest %s\n", mpath); return 2; }
     if (basepath && load_baseline(basepath) != 0) {
@@ -333,6 +363,11 @@ static int run_manifest(const char *mpath, const char *outdir, const char *basep
         fclose(f);
         return 2;
     }
+    /* rom base: --romdir, else the directory holding the manifest.
+     * expected (.shade) base: always the manifest directory. */
+    char manifest_dir[1024];
+    dir_of(mpath, manifest_dir, sizeof manifest_dir);
+    const char *romdir = romdir_arg ? romdir_arg : manifest_dir;
     char line[1024];
     int npass = 0, nfail = 0, nnov = 0, nrun = 0, nreg = 0, nimp = 0, nmissing = 0;
     printf("# name\tverdict\tframes\tdetail\n");
@@ -355,13 +390,16 @@ static int run_manifest(const char *mpath, const char *outdir, const char *basep
         int maxframes = atoi(frames);
         int jc = judge_code(judge);
         const char *exp = (expected && strcmp(expected, "-") != 0) ? expected : NULL;
+        char rompath[1024], exppath[1024];
+        resolve_path(rompath, sizeof rompath, romdir, rom);
+        if (exp) resolve_path(exppath, sizeof exppath, manifest_dir, exp);
         char ppm[512];
         snprintf(ppm, sizeof ppm, "%s/%s.ppm", outdir, name);
         /* sanitize '/' in name for the ppm filename */
         for (char *p = ppm + strlen(outdir) + 1; *p; p++) if (*p == '/') *p = '_';
         RunResult res;
-        if (run_one(rom, model_code(model), hw_for_test(name), maxframes, jc, exp, ppm, &res) != 0) {
-            printf("%s\tNO-VERDICT\t0\tROM not found: %s\n", name, rom);
+        if (run_one(rompath, model_code(model), hw_for_test(name), maxframes, jc, exp ? exppath : NULL, ppm, &res) != 0) {
+            printf("%s\tNO-VERDICT\t0\tROM not found: %s\n", name, rompath);
             nnov++; nrun++; nmissing++;
             continue;
         }
@@ -405,18 +443,20 @@ static int run_manifest(const char *mpath, const char *outdir, const char *basep
 int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], "manifest")) {
         if (argc < 4) {
-            fprintf(stderr, "usage: run manifest <manifest.tsv> <outdir> [--baseline <baseline.tsv>]\n");
+            fprintf(stderr, "usage: run manifest <manifest.tsv> <outdir> [--baseline <baseline.tsv>] [--romdir <dir>]\n");
             return 2;
         }
-        const char *base = NULL;
-        for (int i = 4; i + 1 < argc; i++)
+        const char *base = NULL, *romdir = NULL;
+        for (int i = 4; i + 1 < argc; i++) {
             if (!strcmp(argv[i], "--baseline")) base = argv[i + 1];
-        return run_manifest(argv[2], argv[3], base);
+            else if (!strcmp(argv[i], "--romdir")) romdir = argv[i + 1];
+        }
+        return run_manifest(argv[2], argv[3], base, romdir);
     }
     /* single mode: run <rom> <maxframes> <out.ppm> [shademap [mealybug|acid2]] */
     if (argc < 4) {
         fprintf(stderr, "usage: run <rom> <maxframes> <out.ppm> [shademap [mealybug|acid2]]\n"
-                        "       run manifest <manifest.tsv> <outdir> [--baseline <baseline.tsv>]\n");
+                        "       run manifest <manifest.tsv> <outdir> [--baseline <baseline.tsv>] [--romdir <dir>]\n");
         return 2;
     }
     int jc = 0;
