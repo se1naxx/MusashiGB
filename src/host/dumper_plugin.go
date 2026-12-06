@@ -588,7 +588,7 @@ func dumpPluginRunSave(call dumperCaller, p *dumperPlugin, sess dumperSession, h
 		} else {
 			save = append(save, trailer...)
 			sink.onProgress(len(save), len(save))
-			rc.log("dump plugin: RTC clock dumped, .sav is %d bytes", len(save))
+			rc.log("dump plugin: RTC clock dumped: S=%d M=%d H=%d DL=%d DH=%d (.sav is %d bytes)", clock[0], clock[1], clock[2], clock[3], clock[4], len(save))
 		}
 	}
 	rc.log("dump plugin: save received %d bytes; writing %s on the main thread", len(save), destPath)
