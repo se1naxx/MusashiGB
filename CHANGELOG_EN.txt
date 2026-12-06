@@ -1,20 +1,19 @@
 MusashiGB Change Log
 ====================
 
-CHANGES IN v0.8.6 (filter plugin support in the host, LCD filter)
+CHANGES IN v0.8.6 (filter plugin support in the host, network DLL check)
   - The host now speaks the filter plugin interface (filter API v1).
     A plugins\filter_*.dll shows up in the View > Filter menu after
-    the five built-in filters, as "name: variant". The LCD filter
-    (filter_lcd.dll 1.0, from etc_Plug-in v1.2; not bundled in the
-    MusashiGB zip) has five variants: Auto, DMG, Pocket, CGB and
-    No ghosting. The choice is saved in config.ini's filter=
-    (e.g. filter=plugin:filter_lcd:0). Old numeric filter= values
-    (0-4) still work
-  - While a filter plugin with the NO_GHOST cap runs, the host's
-    ghosting (ghost=) stops, so the screen does not ghost twice:
-    the plugin does its own ghosting
-  - On a Super Game Boy screen the LCD filter is greyed out in the
-    menu (like the host ghosting, SGB has no ghosting)
+    the five built-in filters, as "name: variant". The filter plugin
+    how-to and template are in etc_Plug-in's docs/filter_plugin_guide.md.
+    The choice is saved in config.ini's filter=
+    (e.g. filter=plugin:<DLL name>:<variant number>). Old numeric
+    filter= values (0-4) still work
+  - While a filter that does its own ghosting (FILTER_CAP_NO_GHOST)
+    runs, the host's ghosting (ghost=) stops, so the screen does not
+    ghost twice: the plugin does its own ghosting
+  - A filter that does not support the Super Game Boy screen is
+    greyed out in the menu (like the host ghosting, SGB has no ghosting)
   - In link play each screen (1P and 2P) ghosts separately (one
     session per screen)
   - Reset, state load, ROM change and fast-forward toggle make the
