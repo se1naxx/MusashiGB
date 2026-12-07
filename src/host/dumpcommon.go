@@ -28,6 +28,14 @@ import (
 // restore: the device can only write SRAM bytes, never RTC state.
 const dumpRTCTrailerSize = 48
 
+// dumpTAMA5TrailerSize is the 80-byte TC8521 trailer the core
+// appends to TAMA5 .sav files (32-byte RAM + 80-byte trailer =
+// emu_sram_size 112). dumpHuC3TrailerSize is the 264-byte trailer
+// for HuC3. Both are stripped before a restore, like the RTC
+// trailer above.
+const dumpTAMA5TrailerSize = 80
+const dumpHuC3TrailerSize = 264
+
 // errDumpCancelled is returned when the user cancels mid-dump.
 var errDumpCancelled = errors.New("dump cancelled")
 
@@ -329,14 +337,16 @@ func dumpRTCTrailer(rtc5 []byte, nowUnix int64) ([]byte, error) {
 }
 
 // dumpSaveDataForRestore returns the bytes to send for a restore from
-// a .sav file: the file content itself, or with a 48-byte RTC trailer
-// stripped (core emu_sram_save format: ramSize bytes + 48-byte RTC
-// trailer). The RTC state cannot be written back to the cartridge —
-// the in-game clock restarts, same as after a save dump. Any other
-// size is an error (probably another game's save file). MBC7 (type
-// $22) is special: a 256- or 512-byte EEPROM the header cannot tell
-// apart (gbSRAMSize guesses 512), so either size is accepted as-is;
-// MBC7 has no clock, so there is never an RTC trailer to strip.
+// a .sav file: the file content itself, or with a trailer stripped
+// (core emu_sram_save format: ramSize bytes + trailer). The trailer
+// size depends on the cart: MBC3 RTC = 48 bytes, TAMA5 TC8521 = 80
+// bytes, HuC3 = 264 bytes. The clock state cannot be written back
+// to the cartridge — the in-game clock restarts, same as after a
+// save dump. Any other size is an error (probably another game's
+// save file). MBC7 (type $22) is special: a 256- or 512-byte EEPROM
+// the header cannot tell apart (gbSRAMSize guesses 512), so either
+// size is accepted as-is; MBC7 has no clock, so there is never a
+// trailer to strip.
 func dumpSaveDataForRestore(sav []byte, header []byte, ramSize int) ([]byte, error) {
 	if len(header) > 0x147 && header[0x147] == 0x22 {
 		if len(sav) == 256 || len(sav) == 512 {
@@ -344,10 +354,19 @@ func dumpSaveDataForRestore(sav []byte, header []byte, ramSize int) ([]byte, err
 		}
 		return nil, fmt.Errorf("セーブファイルのサイズが合いません（%d バイト、MBC7 は 256 または 512 バイト）。別のゲームのセーブファイルの可能性があります", len(sav))
 	}
+	trailer := dumpRTCTrailerSize
+	if len(header) > 0x147 {
+		switch header[0x147] {
+		case 0xFD: // TAMA5: 80-byte TC8521 trailer
+			trailer = dumpTAMA5TrailerSize
+		case 0xFE: // HuC3: 264-byte trailer
+			trailer = dumpHuC3TrailerSize
+		}
+	}
 	switch len(sav) {
 	case ramSize:
 		return sav, nil
-	case ramSize + dumpRTCTrailerSize:
+	case ramSize + trailer:
 		return sav[:ramSize], nil
 	default:
 		return nil, fmt.Errorf("セーブファイルのサイズが合いません（%d バイト、想定 %d バイト）。別のゲームのセーブファイルの可能性があります", len(sav), ramSize)
