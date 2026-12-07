@@ -32,6 +32,7 @@ for PASS, `0x42` x6 for FAIL), then `\nMEV1: PASS (pp/tt)\n` or
 | `stat_edge.gb` | `0x02` | PASS (04/04) | PPU mode/LY/SCX timing at M-cycle to tens-of-T granularity matches hardware; the 5 failing Mooneye PPU tests must differ at 1-4 T granularity |
 | `malice_v5.gb` | `0x01` | FAIL (00/04) — 4 x `0x04` | OAM corruption is unimplemented: write/read/`inc hl`/`push` in Mode 2 leave OAM untouched (4 patterns, `$AA` intact) |
 | `serial_xfer.gb` | `0x03` | FAIL (03/04) | Serial transfer time is correct (4096 T = DIV+16, #02 PASS); unconnected pull-up `$FF` (#01) and external-clock hold (#03) are correct; #04 proves the serial is whole-byte, not bit-by-bit (SB stays `$00` at 1024 T) |
+| `mev1_menu.gb` | menu | 4 suites | Menu-driven all-in-one ROM (see below); all four suites report the same evidence as the standalone ROMs |
 
 ## Build
 
@@ -43,7 +44,24 @@ Requires RGBDS v1.0.4+ (`rgbasm` / `rgblink` / `rgbfix`).
 sh build.sh
 ```
 
-Rebuilds all four `.gb` files (md5s are recorded in the commit message / PR).
+Rebuilds all five `.gb` files (md5s are recorded in the commit message / PR).
+
+## The menu ROM
+
+`mev1_menu.gb` (md5 `3770ae1934adc96f457a212aa5349e1e`) runs all four suites
+from an on-screen menu (D-pad + A to run, B to return) and shows the
+result — including the failure records — on the Game Boy screen itself,
+so it works on real hardware with no serial cable. It carries its own
+8x8 ASCII font (no external files).
+
+**Display fix (2026-12-07):** the first version drew the BG map while
+the LCD was on, and Mode 3 dropped ~40% of the VRAM writes, so the menu
+text came out garbled ("MUSASHIGB MEV1" read as "ASHIGB 1"). The fix
+draws with the LCD off and turns it on only after the map is written
+(`InitDisplayAndFont` no longer turns the LCD on; `DrawMenuScreen` and
+`DrawResultScreen` turn it on at the end). Gemini confirmed the same
+fix. Verified with `src/test/mev_menu_probe.c`, which drives the menu
+with joypad input and checks all four suites plus saves PPM screenshots.
 
 ## Run
 
