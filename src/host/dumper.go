@@ -380,7 +380,9 @@ type dumpRestoreParams struct {
 // when the restore cannot start). Shared by the plugin
 // (dumpPluginBeginRestore) restores: a ROM must be loaded, MBC6
 // restores are refused (double protection — the DLL also refuses
-// them), the ROM must have save RAM, and saves/<rom>.sav must exist.
+// them), TAMA5/HuC3 restores are refused (the firmware does not
+// write them yet), the ROM must have save RAM, and saves/<rom>.sav
+// must exist.
 func dumpValidateRestore() (dumpRestoreParams, bool) {
 	var out dumpRestoreParams
 	if app.core == nil || app.romPath == "" {
@@ -394,6 +396,10 @@ func dumpValidateRestore() (dumpRestoreParams, bool) {
 	}
 	if len(data) > 0x147 && data[0x147] == 32 {
 		msgBox(app.hwnd, L("MBC6 カートのセーブ書き戻しは未対応です。\nMBC6 のセーブはフラッシュ書き込みが必要で、転送が途中で止まると復旧できないため、書き戻しはできません（吸い出しはできます）。"), L("セーブデータの書き戻し"), MB_ICONERROR)
+		return out, false
+	}
+	if len(data) > 0x147 && (data[0x147] == 0xFD || data[0x147] == 0xFE) {
+		msgBox(app.hwnd, L("TAMA5・HuC3 カートのセーブ書き戻しは未対応です。\nファームウェアが書き込みにまだ対応していないため、書き戻しはできません（吸い出しはできます）。"), L("セーブデータの書き戻し"), MB_ICONERROR)
 		return out, false
 	}
 	size, ok := gbSRAMSize(data)

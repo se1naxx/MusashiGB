@@ -306,6 +306,43 @@ func TestDumpSaveDataForRestoreMBC7(t *testing.T) {
 	}
 }
 
+func TestDumpSaveDataForRestoreTAMA5HuC3(t *testing.T) {
+	// TAMA5 (type $FD): the core's .sav is 32-byte RAM + 80-byte
+	// TC8521 trailer (emu_sram_size 112). The 112-byte file must be
+	// accepted with the trailer stripped; a bare 32-byte file passes
+	// through. HuC3 (type $FE) is the same with a 264-byte trailer.
+	// (Regression: a 112-byte TAMA5 .sav was rejected as "112 バイト、
+	// 想定 32 バイト" because only the 48-byte MBC3 trailer was
+	// recognised.)
+	tama5 := makeSaveHeader(0xFD, 0x00, 0x00)
+	sav := bytes.Repeat([]byte{0x5A}, 32)
+	got, err := dumpSaveDataForRestore(sav, tama5, 32)
+	if err != nil || !bytes.Equal(got, sav) {
+		t.Fatalf("TAMA5 plain .sav: got %d bytes err=%v", len(got), err)
+	}
+	withTrailer := append(append([]byte(nil), sav...), bytes.Repeat([]byte{0x11}, 80)...)
+	got, err = dumpSaveDataForRestore(withTrailer, tama5, 32)
+	if err != nil || len(got) != 32 || !bytes.Equal(got, sav) {
+		t.Fatalf("TAMA5 trailer .sav: got %d bytes err=%v", len(got), err)
+	}
+	// A 48-byte (MBC3) trailer on a TAMA5 file is not a valid size.
+	bad := append(append([]byte(nil), sav...), bytes.Repeat([]byte{0x11}, 48)...)
+	if _, err := dumpSaveDataForRestore(bad, tama5, 32); err == nil {
+		t.Fatal("TAMA5 48-byte trailer accepted")
+	}
+	huc3 := makeSaveHeader(0xFE, 0x00, 0x03)
+	huc3sav := bytes.Repeat([]byte{0x5A}, 0x8000)
+	got, err = dumpSaveDataForRestore(huc3sav, huc3, 0x8000)
+	if err != nil || !bytes.Equal(got, huc3sav) {
+		t.Fatalf("HuC3 plain .sav: got %d bytes err=%v", len(got), err)
+	}
+	withTrailer = append(append([]byte(nil), huc3sav...), bytes.Repeat([]byte{0x11}, 264)...)
+	got, err = dumpSaveDataForRestore(withTrailer, huc3, 0x8000)
+	if err != nil || len(got) != 0x8000 || !bytes.Equal(got, huc3sav) {
+		t.Fatalf("HuC3 trailer .sav: got %d bytes err=%v", len(got), err)
+	}
+}
+
 // restoreRecord is what the fake restore device observed.
 type restoreRecord struct {
 	starts      int

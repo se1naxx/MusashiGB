@@ -35,6 +35,11 @@ CHANGES IN v0.8.7 (save restore and save dump improvements)
     dumped. Its header RAM size is 0, but the cartridge holds 32
     bytes of internal RAM. Restoring a save is refused by the dumper
     plugin and firmware, so it cannot be written back.
+  - Trying to restore a save to a Tamagotchi (TAMA5) cartridge
+    showed a confusing size-mismatch error. Restoring is
+    unsupported, so it now clearly says so. The handling of the
+    clock trailer in save files was also fixed (80 bytes for TAMA5,
+    264 bytes for HuC3).
 
 CHANGES IN v0.8.6 (filter plugin support in the host, network DLL check)
   - The host now speaks the filter plugin interface (filter API v1).
