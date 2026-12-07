@@ -245,6 +245,15 @@ static int hw_for_test(const char *name) {
      * ("boot_regs-sgb" is a substring of "boot_regs-sgb2"). */
     if (strstr(name, "boot_regs-sgb2")) return HW_SGB2;
     if (strstr(name, "boot_regs-sgb")) return HW_SGB;
+    /* Mooneye boot_regs/boot_hwio per-hardware initial values: each
+     * boot_regs-* test only passes on its own hardware revision
+     * (Pan Docs Power-Up Sequence). boot_regs-cgb / boot_hwio-C are a
+     * DMG cartridge on CGB hardware (DMG-compatibility path).
+     * boot_regs-A is the AGB test (no AGB hardware model) and stays
+     * HW_AUTO, i.e. expected FAIL. */
+    if (strstr(name, "boot_regs-dmg0")) return HW_DMG0;
+    if (strstr(name, "boot_regs-mgb")) return HW_MGB;
+    if (strstr(name, "boot_regs-cgb") || strstr(name, "boot_hwio-C")) return HW_CGB;
     return HW_AUTO;
 }
 

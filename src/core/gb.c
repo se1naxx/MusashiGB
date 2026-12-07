@@ -354,6 +354,39 @@ static void hwBootRegs(void) {
     g.f = 0x00; g.b = 0x00; g.c = 0x14; g.d = 0x00; g.e = 0x00; g.h = 0xC0; g.l = 0x60;
 }
 
+/* Post-boot-ROM CPU register state per hardware (Mooneye boot_regs-*,
+   Pan Docs Power-Up Sequence). Called from emu_reset and from the
+   $FF50 bootStub handover (bootMode==2) so both paths agree.
+   - Native CGB (g.cgb): A=$11, F=$80, D=$FF, E=$56, L=$0D.
+   - CGB hardware + DMG cart: the CGB boot ROM takes the DMG-
+     compatibility path, leaving A=$11 (CGB hardware) with the
+     DMG-compat leftovers D=$00, E=$08, H=$00, L=$7C
+     (misc/boot_regs-cgb).
+   - DMG0: A=$01, F=$00, B=$FF, E=$C1, H=$84, L=$03.
+   - MGB: A=$FF, F=$B0, B=$00, E=$D8, H=$01, L=$4D.
+   - SGB/SGB2: hwBootRegs() (A=$01/$FF, F=$00, C=$14, H=$C0, L=$60).
+   - DMG ABC (default, incl. HW_AUTO): A=$01, F=$B0, B=$00, E=$D8,
+     H=$01, L=$4D. SP=$FFFE and PC=$0100 are set by the callers. */
+static void hwPostBootRegs(void) {
+    if (g.cgb) {
+        g.a = 0x11; g.f = 0x80; g.b = 0x00; g.c = 0x00; g.d = 0xFF; g.e = 0x56; g.h = 0x00; g.l = 0x0D;
+    } else if (hwSelect == HW_CGB) {
+        g.a = 0x11; g.f = 0x80; g.b = 0x00; g.c = 0x00; g.d = 0x00; g.e = 0x08; g.h = 0x00; g.l = 0x7C;
+        /* The CGB boot ROM's colorization leaves BCPS=$C8 / OCPS=$D0
+           (Mooneye misc/boot_hwio-C). bgpi/obpi hold bit 7 (auto-inc)
+           + index bits 0-5; rd() adds the $40 bit on read. */
+        g.bgpi = 0x88; g.obpi = 0x90;
+    } else if (sgbActive()) {
+        hwBootRegs();
+    } else if (hwSelect == HW_DMG0) {
+        g.a = 0x01; g.f = 0x00; g.b = 0xFF; g.c = 0x13; g.d = 0x00; g.e = 0xC1; g.h = 0x84; g.l = 0x03;
+    } else if (hwSelect == HW_MGB) {
+        g.a = 0xFF; g.f = 0xB0; g.b = 0x00; g.c = 0x13; g.d = 0x00; g.e = 0xD8; g.h = 0x01; g.l = 0x4D;
+    } else {
+        g.a = 0x01; g.f = 0xB0; g.b = 0x00; g.c = 0x13; g.d = 0x00; g.e = 0xD8; g.h = 0x01; g.l = 0x4D;
+    }
+}
+
 /* SGB command packet receiver (JOYP bit-banging, Pan Docs). A packet is
    a start pulse ($00) + 16 bytes (128 bits, LSB first) + a stop bit (0).
    The first packet's byte 0 is the header (command<<3 | packet count
@@ -2561,6 +2594,23 @@ static uint8_t ioRead(uint16_t a) {
         case 0xFF77: return (uint8_t)((chanDigital(3) << 4) | chanDigital(2));
         }
     }
+    /* DMG cartridge on CGB hardware (DMG-compatibility mode): the CGB
+       boot ROM's colorization leaves BCPS/OCPS/VBK and the undocumented
+       $FF72/$FF73/$FF75 + PCM readable, while KEY1, SVBK, HDMA, RP and
+       BCPD/OCPD read $FF (SameBoy memory.c; Mooneye misc/boot_hwio-C).
+       Only reached when g.cgb==0. */
+    if (hwSelect == HW_CGB) {
+        switch (a) {
+        case 0xFF4F: return (uint8_t)(0xFE | g.vbk);
+        case 0xFF68: return (uint8_t)(0x40 | g.bgpi);
+        case 0xFF6A: return (uint8_t)(0x40 | g.obpi);
+        case 0xFF72: return g.cgb72;
+        case 0xFF73: return g.cgb73;
+        case 0xFF75: return (uint8_t)((g.cgb75 & 0x70) | 0x8F);
+        case 0xFF76: return (uint8_t)((chanDigital(1) << 4) | chanDigital(0));
+        case 0xFF77: return (uint8_t)((chanDigital(3) << 4) | chanDigital(2));
+        }
+    }
     if (a >= 0xFF10 && a < 0xFF40) return apuRead(a);
     return 0xFF;
 }
@@ -2674,13 +2724,9 @@ static void ioWrite(uint16_t a, uint8_t v) {
                 bootLogoVram();
                 /* built-in sequence done: registers as the real boot ROM leaves them */
                 if (g.cgb) {
-                    g.a = 0x11; g.f = 0x80; g.b = 0x00; g.c = 0x00; g.d = 0xFF; g.e = 0x56; g.h = 0x00; g.l = 0x0D;
                     for (int i = 0; i < 64; i++) g.bgpal[i] = 0xFF;
-                } else if (sgbActive()) {
-                    hwBootRegs(); /* Core Phase 8: SGB/SGB2 post-boot registers */
-                } else {
-                    g.a = 0x01; g.f = 0xB0; g.b = 0x00; g.c = 0x13; g.d = 0x00; g.e = 0xD8; g.h = 0x01; g.l = 0x4D;
                 }
+                hwPostBootRegs();
                 g.sp = 0xFFFE; g.pc = 0x0100;
             }
             g.bootMode = 0;
@@ -3461,15 +3507,14 @@ EXPORT void emu_reset(void) {
     g.svbk = 1; rt = 4;
     if (g.cgb) {
         /* post-boot-ROM CGB state */
-        g.a = 0x11; g.f = 0x80; g.b = 0x00; g.c = 0x00; g.d = 0xFF; g.e = 0x56; g.h = 0x00; g.l = 0x0D;
         for (int i = 0; i < 64; i++) g.bgpal[i] = 0xFF;
         g.hdmaRemain = 0;
     } else {
         bootLogoVram();
-        /* post-boot-ROM DMG state */
-        if (sgbActive()) hwBootRegs(); /* Core Phase 8: SGB/SGB2 post-boot registers */
-        else { g.a = 0x01; g.f = 0xB0; g.b = 0x00; g.c = 0x13; g.d = 0x00; g.e = 0xD8; g.h = 0x01; g.l = 0x4D; }
     }
+    /* post-boot-ROM CPU registers, per hardware (Mooneye boot_regs-*,
+       Pan Docs Power-Up Sequence; see hwPostBootRegs). */
+    hwPostBootRegs();
     g.sp = 0xFFFE; g.pc = 0x0100;
     g.divc = hwDivc0(); g.IF = 0x01;
     g.joypSel = hwJoypSel();
