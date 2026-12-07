@@ -101,6 +101,7 @@ tests/*
 !tests/mev1/malice_v5.gb
 !tests/mev1/serial_xfer.gb
 !tests/mev1/mev1_menu.gb
+!tests/mev1/musashi_suite_all.gb
 
 # --- self-made check ROMs in roms/ (the only .gb files that ship) ---
 # tobu.gb is NOT shipped (Riko's decision 2026-12-05: it would need a

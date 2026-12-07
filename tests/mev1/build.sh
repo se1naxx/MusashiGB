@@ -16,7 +16,7 @@ if ! command -v rgbasm >/dev/null 2>&1; then
         exit 1
     fi
 fi
-for r in mev_selftest stat_edge malice_v5 serial_xfer mev1_menu; do
+for r in mev_selftest stat_edge malice_v5 serial_xfer mev1_menu musashi_suite_all; do
     rgbasm -o "$r.o" "$r.asm"
     rgblink -o "$r.gb" "$r.o"
     rgbfix -v -p 0xFF "$r.gb"
