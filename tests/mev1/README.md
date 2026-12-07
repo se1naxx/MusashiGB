@@ -33,6 +33,7 @@ for PASS, `0x42` x6 for FAIL), then `\nMEV1: PASS (pp/tt)\n` or
 | `malice_v5.gb` | `0x01` | FAIL (00/04) — 4 x `0x04` | OAM corruption is unimplemented: write/read/`inc hl`/`push` in Mode 2 leave OAM untouched (4 patterns, `$AA` intact) |
 | `serial_xfer.gb` | `0x03` | FAIL (03/04) | Serial transfer time is correct (4096 T = DIV+16, #02 PASS); unconnected pull-up `$FF` (#01) and external-clock hold (#03) are correct; #04 proves the serial is whole-byte, not bit-by-bit (SB stays `$00` at 1024 T) |
 | `mev1_menu.gb` | menu | 4 suites | Menu-driven all-in-one ROM (see below); all four suites report the same evidence as the standalone ROMs |
+| `musashi_suite_all.gb` | menu | 7 suites | All-in-one menu ROM (see below); the four MEV1 suites report the same evidence as the standalone ROMs, and the three legacy suites all PASS |
 
 ## Build
 
@@ -44,7 +45,7 @@ Requires RGBDS v1.0.4+ (`rgbasm` / `rgblink` / `rgbfix`).
 sh build.sh
 ```
 
-Rebuilds all five `.gb` files (md5s are recorded in the commit message / PR).
+Rebuilds all six `.gb` files (md5s are recorded in the commit message / PR).
 
 ## The menu ROM
 
@@ -62,6 +63,26 @@ draws with the LCD off and turns it on only after the map is written
 `DrawResultScreen` turn it on at the end). Gemini confirmed the same
 fix. Verified with `src/test/mev_menu_probe.c`, which drives the menu
 with joypad input and checks all four suites plus saves PPM screenshots.
+
+## The all-in-one suite ROM
+
+`musashi_suite_all.gb` (md5 `e312eb511df448ea5372adbef264dad7`) runs all
+seven suites from one on-screen menu (D-pad + A to run, B to return) and
+shows the result — including the failure records — on the Game Boy screen
+itself, so it works on real hardware with no serial cable. It carries its
+own 8x8 ASCII font (no external files). The four MEV1 suites plus three
+legacy suites:
+
+| suite | id | MusashiGB | note |
+|---|---|---|---|
+| `STRESS_LOG` | `0x04` | PASS (02/02) | APU CH2 trigger + NR52 bit1 after a 256-write frequency sweep; NR23 (write-only) reads `$FF` |
+| `LINK_TETRIS` | `0x05` | PASS (02/02) | Unconnected serial returns `$FF` and completes; IF.3 set after each of 4 burst bytes |
+| `POKE_LINK_V12` | `0x06` | PASS (02/02) | SC read mask `$7E` on DMG (`$7C` on CGB); 2-byte burst advances DIV by ≥32 |
+
+All drawing is done with the LCD off and turned on only after the map is
+written (the Mode 3 VRAM-write lesson from `mev1_menu`). Verified with
+`src/test/mev_suite_probe.c`, which drives the menu with joypad input
+and checks all seven suites plus saves PPM screenshots.
 
 ## Run
 
