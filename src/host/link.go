@@ -324,6 +324,10 @@ func emulateLinked(fast bool) {
 			if app.muted {
 				vol = 0
 			}
+			// Real Battery: fade the BGM with the screen (see
+			// main.go: the level is read in filterDraw, one
+			// frame behind).
+			vol = batteryVolume(vol, app.batteryLevel)
 			app.audio.Push(app.audioBuf[:n1*2], vol)
 		}
 	}

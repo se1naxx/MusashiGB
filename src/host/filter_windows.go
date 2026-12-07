@@ -80,15 +80,16 @@ type filterInfoC struct {
 }
 
 // filterApiC is the C FilterApi layout (sdk/filter_plugin.h):
-// apiVersion(4) + structSize(4) + four 8-byte function pointers
-// = 40 bytes.
+// apiVersion(4) + structSize(4) + five 8-byte function pointers
+// = 48 bytes.
 type filterApiC struct {
-	apiVersion uint32
-	structSize uint32
-	open       uintptr
-	close      uintptr
-	apply      uintptr
-	reset      uintptr
+	apiVersion   uint32
+	structSize   uint32
+	open         uintptr
+	close        uintptr
+	apply        uintptr
+	reset        uintptr
+	batteryLevel uintptr
 }
 
 // filterOpenC is the C FilterOpen layout (sdk/filter_plugin.h):
@@ -121,20 +122,11 @@ type filterFrameC struct {
 const filterInfoMinSize = 48
 
 // filterApiMinSize is the smallest FilterApi the host reads safely
-// (through reset): offsetof(reset) + 8 = 40.
+// (through reset): offsetof(reset) + 8 = 40. batteryLevel lives at
+// offset 40 and needs structSize >= 48; filterFuncsPresent
+// (filter_plugin.go) reports it, and a short table simply has no
+// batteryLevel — the host treats that as full (1000).
 const filterApiMinSize = 40
-
-// filterFuncsPresent reports which FilterApi functions exist from
-// structSize (FILTER_HAS). A missing function is never called.
-func filterFuncsPresent(structSize uint32) [4]bool {
-	// offsets: open 8, close 16, apply 24, reset 32.
-	offs := [4]uint32{8, 16, 24, 32}
-	var out [4]bool
-	for i, o := range offs {
-		out[i] = structSize >= o+8
-	}
-	return out
-}
 
 // loadFilterPluginDLL opens one filter plugin DLL and reads its
 // version, info and function table.
@@ -194,7 +186,7 @@ func loadFilterPluginDLL(path string) (*filterPlugin, error) {
 		return fail("no systems")
 	}
 	present := filterFuncsPresent(api.structSize)
-	ptrs := [4]uintptr{api.open, api.close, api.apply, api.reset}
+	ptrs := [5]uintptr{api.open, api.close, api.apply, api.reset, api.batteryLevel}
 	for i := range present {
 		present[i] = present[i] && ptrs[i] != 0
 	}
@@ -243,24 +235,27 @@ type filterCallMem struct {
 // filterWindowsCaller calls a loaded plugin's functions through
 // SyscallN. The function pointers are read once from the plugin's
 // FilterApi table (newFilterWindowsCaller). A missing reset
-// (FILTER_HAS false, pointer 0) is never called.
+// (FILTER_HAS false, pointer 0) is never called; a missing
+// batteryLevel reports full (1000) instead.
 type filterWindowsCaller struct {
-	fnOpen  uintptr
-	fnClose uintptr
-	fnApply uintptr
-	fnReset uintptr
-	mem     *filterCallMem // heap; see filterCallMem
+	fnOpen         uintptr
+	fnClose        uintptr
+	fnApply        uintptr
+	fnReset        uintptr
+	fnBatteryLevel uintptr
+	mem            *filterCallMem // heap; see filterCallMem
 }
 
 // newFilterWindowsCaller builds the caller for a loaded plugin.
 func newFilterWindowsCaller(p *filterPlugin) *filterWindowsCaller {
 	api := (*filterApiC)(unsafe.Pointer(p.api))
 	return &filterWindowsCaller{
-		fnOpen:  api.open,
-		fnClose: api.close,
-		fnApply: api.apply,
-		fnReset: api.reset,
-		mem:     new(filterCallMem),
+		fnOpen:         api.open,
+		fnClose:        api.close,
+		fnApply:        api.apply,
+		fnReset:        api.reset,
+		fnBatteryLevel: api.batteryLevel,
+		mem:            new(filterCallMem),
 	}
 }
 
@@ -295,6 +290,50 @@ func (c *filterWindowsCaller) reset(sess uintptr) {
 		return
 	}
 	syscall.SyscallN(c.fnReset, sess)
+}
+
+// batteryLevel asks the plugin how far the screen has faded
+// (0..1000; 1000 = no fade, 0 = fully white — the "画面の見え方"
+// curve, same as the visual fade). A plugin without the function
+// (an old 40-byte table, or a NULL pointer) reports full: no
+// battery effect. Out-of-range values are clamped to full.
+func (c *filterWindowsCaller) batteryLevel(sess uintptr) uint32 {
+	if c.fnBatteryLevel == 0 || sess == 0 {
+		return batteryLevelFull
+	}
+	r, _, _ := syscall.SyscallN(c.fnBatteryLevel, sess)
+	if r > uintptr(batteryLevelFull) {
+		return batteryLevelFull
+	}
+	return uint32(r)
+}
+
+// appNoteBatteryLevel records a battery level read from the filter
+// plugin after apply, and plays the "プチッ" click once when the
+// battery first dies (the level falls to 0). The game audio volume
+// is multiplied by level/1000 at the Push sites (battery.go), so
+// the BGM fades with the same curve as the screen. The click is
+// pushed at the configured volume (not the battery-faded one): at
+// battery death the game audio is silent, so only the click is
+// heard. Called from filterDraw on the main UI thread, like the
+// audio Push calls, so no atomic is needed. app.audio may be nil
+// in tests: then the click is counted but not played.
+func appNoteBatteryLevel(level uint32) {
+	if level > batteryLevelFull {
+		level = batteryLevelFull
+	}
+	if batteryClickDue(app.batteryLevelPrev, level) {
+		app.batteryClicks++
+		if app.audio != nil {
+			vol := app.cfg.Volume
+			if app.muted {
+				vol = 0
+			}
+			app.audio.Push(batteryClickSamples(), vol)
+		}
+	}
+	app.batteryLevelPrev = level
+	app.batteryLevel = level
 }
 
 // filterApply runs one frame through the session. src/dst are the
@@ -357,6 +396,12 @@ func (s *filterSess) filterSessReset() {
 // old path unchanged; plugin choices open/apply a session, and any
 // failure falls back to "なし" for this play session (one log line).
 func filterDraw(sess *filterSess, choice filterChoice, core *Plugin, src *Image, dst *Image, destH int, totalFrame uint64) (*Image, bool) {
+	// No battery fade unless a plugin apply reports one below:
+	// a stale level from an earlier plugin must not linger and
+	// silence the game when the plugin stops drawing (built-in
+	// filter, failed session, unsupported system). The successful
+	// apply at the end overwrites this with the real level.
+	app.batteryLevel = batteryLevelFull
 	if choice.plugin == nil {
 		return applyFilter(choice.builtin, src, dst, destH)
 	}
@@ -402,5 +447,10 @@ func filterDraw(sess *filterSess, choice filterChoice, core *Plugin, src *Image,
 		return applyFilter(FilterNearest, src, dst, destH)
 	}
 	sess.frame++
+	// Real Battery: read the fade level after apply (the screen's
+	// look, 1000 = no fade, 0 = fully white) and feed the audio
+	// fade + "プチッ" click (appNoteBatteryLevel). A plugin without
+	// batteryLevel reports full, so nothing changes.
+	appNoteBatteryLevel(sess.caller.batteryLevel(sess.sess))
 	return dst, p.caps&filterCapSmooth != 0
 }

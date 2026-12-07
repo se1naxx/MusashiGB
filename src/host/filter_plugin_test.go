@@ -347,3 +347,25 @@ func TestDllNetworkImport(t *testing.T) {
 		t.Errorf("myws2_32.dll: got (%q, %v), want (\"\", nil)", got, err)
 	}
 }
+
+func TestFilterFuncsPresent(t *testing.T) {
+	cases := []struct {
+		size uint32
+		want [5]bool // open/close/apply/reset/batteryLevel
+	}{
+		{0, [5]bool{false, false, false, false, false}},
+		{8, [5]bool{false, false, false, false, false}}, // not even open
+		{16, [5]bool{true, false, false, false, false}}, // open only
+		{32, [5]bool{true, true, true, false, false}},   // through apply
+		{39, [5]bool{true, true, true, false, false}},   // just short of reset
+		{40, [5]bool{true, true, true, true, false}},    // the original v1 table: no batteryLevel (filter_battery.dll 1.2)
+		{47, [5]bool{true, true, true, true, false}},    // just short of batteryLevel
+		{48, [5]bool{true, true, true, true, true}},     // full table with batteryLevel
+		{100, [5]bool{true, true, true, true, true}},    // longer (future) table
+	}
+	for _, c := range cases {
+		if got := filterFuncsPresent(c.size); got != c.want {
+			t.Errorf("filterFuncsPresent(%d) = %v, want %v", c.size, got, c.want)
+		}
+	}
+}

@@ -237,3 +237,61 @@ func TestFilterDrawOpenFailureFallsBack(t *testing.T) {
 		t.Errorf("failed flag must clear on a new key")
 	}
 }
+
+// TestFilterCallerBatteryLevelAbsent: a plugin without batteryLevel
+// (an old 40-byte FilterApi table, like filter_battery.dll 1.2, or
+// a NULL pointer) reports full (1000): no battery effect, and the
+// host never calls a missing function pointer.
+func TestFilterCallerBatteryLevelAbsent(t *testing.T) {
+	c := &filterWindowsCaller{}
+	if got := c.batteryLevel(12345); got != 1000 {
+		t.Errorf("batteryLevel with no function = %d, want 1000", got)
+	}
+	if got := c.batteryLevel(0); got != 1000 {
+		t.Errorf("batteryLevel with no session = %d, want 1000", got)
+	}
+}
+
+// TestAppNoteBatteryLevel: the level/prev/click bookkeeping in
+// filterDraw's update path. The click fires exactly once, on the
+// first transition to 0; later 0s do not replay it. app.audio is
+// nil here, so the click is counted but not played.
+func TestAppNoteBatteryLevel(t *testing.T) {
+	// Save and restore the globals this touches.
+	oldLevel, oldPrev, oldClicks := app.batteryLevel, app.batteryLevelPrev, app.batteryClicks
+	oldAudio := app.audio
+	defer func() {
+		app.batteryLevel, app.batteryLevelPrev, app.batteryClicks = oldLevel, oldPrev, oldClicks
+		app.audio = oldAudio
+	}()
+	app.audio = nil
+	app.batteryLevel, app.batteryLevelPrev, app.batteryClicks = 1000, 1000, 0
+
+	appNoteBatteryLevel(500)
+	if app.batteryLevel != 500 || app.batteryLevelPrev != 500 || app.batteryClicks != 0 {
+		t.Errorf("after 500: level=%d prev=%d clicks=%d, want 500 500 0",
+			app.batteryLevel, app.batteryLevelPrev, app.batteryClicks)
+	}
+	appNoteBatteryLevel(0)
+	if app.batteryLevel != 0 || app.batteryLevelPrev != 0 || app.batteryClicks != 1 {
+		t.Errorf("after 0: level=%d prev=%d clicks=%d, want 0 0 1",
+			app.batteryLevel, app.batteryLevelPrev, app.batteryClicks)
+	}
+	// Still dead: no second click.
+	appNoteBatteryLevel(0)
+	if app.batteryClicks != 1 {
+		t.Errorf("after second 0: clicks=%d, want 1", app.batteryClicks)
+	}
+	// Back to full (filter switched): no click, and the state is
+	// ready for a fresh fade.
+	appNoteBatteryLevel(1000)
+	if app.batteryLevel != 1000 || app.batteryLevelPrev != 1000 || app.batteryClicks != 1 {
+		t.Errorf("after 1000: level=%d prev=%d clicks=%d, want 1000 1000 1",
+			app.batteryLevel, app.batteryLevelPrev, app.batteryClicks)
+	}
+	// Out of range: clamped to full, no click.
+	appNoteBatteryLevel(5000)
+	if app.batteryLevel != 1000 {
+		t.Errorf("after 5000: level=%d, want 1000 (clamped)", app.batteryLevel)
+	}
+}
