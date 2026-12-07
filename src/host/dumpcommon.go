@@ -46,6 +46,13 @@ var errDumpCancelled = errors.New("dump cancelled")
 // MBC7 (type 34): a 256- or 512-byte EEPROM. The header cannot tell
 // which — 512 is the fallback guess, and the dumper plugin adopts
 // the device's actual size (256 or 512).
+//
+// TAMA5 (type 0xFD): 32 bytes of internal RAM. The header RAM size
+// code is 0, so without this case the host would report "no save"
+// and refuse the save dump — but the cartridge does have a 32-byte
+// save, like the core (cartInit sets ramSize=32). The dumper reads
+// those 32 bytes only; the clock (TC8521) is not dumped, and a
+// write-back is refused by the plugin/firmware.
 func gbSRAMSize(header []byte) (int, bool) {
 	if len(header) <= 0x149 {
 		return 0, false
@@ -59,6 +66,9 @@ func gbSRAMSize(header []byte) (int, bool) {
 	}
 	if t == 34 { // MBC7 EEPROM: 256 or 512 bytes; see above
 		return 512, true
+	}
+	if t == 0xFD { // TAMA5: 32-byte internal RAM; header $0149 is 0
+		return 32, true
 	}
 	switch header[0x149] {
 	case 0:
