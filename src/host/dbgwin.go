@@ -60,6 +60,7 @@ const (
 	dbgIDWPKIND
 	dbgIDWP
 	dbgIDWPToggle
+	dbgIDWPClearAll
 	dbgIDBPList
 	dbgIDBPDel
 	dbgIDBPClearAll
@@ -92,7 +93,7 @@ var dbgRegions = [4]dbgRegion{
 type debugger struct {
 	hwnd, list, regs, addrBox                                     uintptr
 	btnStep, btnFrame, btnRun, btnBP, btnPause, btnClose, btnJump uintptr
-	wpKind, btnWP, btnWPToggle                                    uintptr
+	wpKind, btnWP, btnWPToggle, btnWPClearAll, wpStatus           uintptr
 	memList, memRegion                                            uintptr
 	bpList, btnBPDel, btnBPClearAll                               uintptr
 	font                                                          uintptr
@@ -109,9 +110,17 @@ type debugger struct {
 	shownPCLine    int
 	shownBPCount   int
 	pauseBtnPaused bool
-	linkDisabled   bool
-	regsText       string
-	bpListText     string
+	// fix7: resume tracking for the instant re-stop hint. Set when
+	// the game resumes while the debugger is open; a core stop on
+	// the very next frame logs a hint that a still-armed BP/WP is
+	// the reason (a per-frame watchpoint looks exactly like
+	// "resume does nothing").
+	lastResumeFrame uint64
+	resumeArmed     bool
+	linkDisabled    bool
+	regsText        string
+	bpListText      string
+	wpStatusText    string
 
 	// Memory view: a custom child window that paints its own hex rows
 	// in WM_PAINT (owner-drawing a listbox would need a uintptr ->
@@ -240,7 +249,10 @@ func dbgClearStop() {
 // (reason | addr<<8): 1 = breakpoint, 2 = watchpoint read,
 // 3 = watchpoint write. The stop is also written to the log, one
 // line with the reason and address, so a later read of the log
-// shows why the game stopped.
+// shows why the game stopped. A watchpoint stop logs one richer
+// line: the value at the address, the PC, the LY, and the frame,
+// so a PPU investigation (e.g. which line a SCX/SCY write landed
+// on) can be done from the log alone.
 func dbgOnStop(stop int) {
 	dbg.stopReason = stop & 0xFF
 	dbg.stopAddr = uint16(stop >> 8)
@@ -248,11 +260,53 @@ func dbgOnStop(stop int) {
 	switch dbg.stopReason {
 	case 1:
 		logf("%s%s $%04X", L("停止: "), L("ブレークポイント"), dbg.stopAddr)
-	case 2:
-		logf("%s%s $%04X %s", L("停止: "), L("ウォッチポイント"), dbg.stopAddr, L("読み取り"))
-	case 3:
-		logf("%s%s $%04X %s", L("停止: "), L("ウォッチポイント"), dbg.stopAddr, L("書き込み"))
+	case 2, 3:
+		// The access already completed, so the value at the
+		// address is the value that was read/written (for
+		// $FF42/$FF43 the delayed DMG landing has finished by
+		// the time the instruction ends). LY is read at the
+		// same moment: the line the access landed on.
+		var val byte
+		var ly int
+		if app.core != nil {
+			val = app.core.DebugRead(dbg.stopAddr)
+			ly = int(app.core.DebugRead(0xFF44))
+		}
+		logf("%s", dbgWPLogLine(dbg.stopReason, dbg.stopAddr, val, dbgPC(), ly, app.totalFrame))
 	}
+	// fix7: if the game stopped on the very next frame after a
+	// resume, say so in the log. A still-armed per-frame
+	// watchpoint (e.g. $FF42, written every VBlank) re-stops at
+	// once, which looks exactly like "resume does nothing" --
+	// the 2026-12-08 report. The hint fires once per resume.
+	if dbgInstantRestop(app.totalFrame) {
+		logf("%s", L("再開直後に停止しました。ウォッチポイント／ブレークポイントがまだ有効です"))
+	}
+}
+
+// dbgInstantRestop reports whether a core stop happened on the very
+// next frame after a resume (fix7): the resume was armed by
+// setPaused(false) while the debugger was open, and the stop landed
+// within one frame of it. Consumes the armed state, so the hint
+// fires once per resume. Pure except for the dbg globals, so it is
+// unit-testable.
+func dbgInstantRestop(frame uint64) bool {
+	if !dbg.resumeArmed {
+		return false
+	}
+	dbg.resumeArmed = false
+	return frame-dbg.lastResumeFrame <= 1
+}
+
+// dbgWPLogLine builds the one-line log text for a watchpoint stop:
+// address, read/write, the value at the address, PC, LY, and frame.
+func dbgWPLogLine(reason int, addr uint16, val byte, pc uint16, ly int, frame uint64) string {
+	kind := L("読み取り")
+	if reason == 3 {
+		kind = L("書き込み")
+	}
+	return fmt.Sprintf("%s%s $%04X %s %s $%02X PC $%04X LY %d frame %d",
+		L("停止: "), L("ウォッチポイント"), addr, kind, L("値"), val, pc, ly, frame)
 }
 
 func registerDbgClass() {
@@ -322,10 +376,11 @@ func openDebugger() {
 		0, 0, 0, SHIFTJIS_CHARSET, 0, 0, 0, FIXED_PITCH|FF_MODERN,
 		uintptr(unsafe.Pointer(u16("MS Gothic"))))
 	hinst, _, _ := pGetModuleHandleW.Call(0)
-	// Client 700x652: disassembly + registers on top, memory view
+	// Client 700x684: disassembly + registers on top, memory view
 	// (region dropdown + hex list) in the middle, the breakpoint
-	// list row, then jump box and the buttons at the bottom.
-	r := RECT{0, 0, 700, 652}
+	// list row, two watchpoint rows, then the buttons at the
+	// bottom.
+	r := RECT{0, 0, 700, 684}
 	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&r)), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 0, 0)
 	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
 	// Centre on the main window.
@@ -371,42 +426,62 @@ func openDebugger() {
 	// Breakpoint list (improvement 4): shows the current BPs so the
 	// toggle button is no longer the only state, with per-entry
 	// delete (button, or double-click a line) and clear-all.
-	dbgMakeCtl("STATIC", L("BP一覧:"), SS_LEFT, 8, 530, 36, 24, 0)
+	dbgMakeCtl("STATIC", L("BP一覧:"), SS_LEFT, 8, 530, 56, 24, 0)
 	dbg.bpList = dbgMakeCtl("LISTBOX", "", LBS_NOTIFY|WS_VSCROLL|WS_BORDER,
-		44, 530, 300, 48, dbgIDBPList)
+		64, 530, 412, 48, dbgIDBPList)
 	dbg.btnBPDel = dbgMakeCtl("BUTTON", L("削除(&D)"), BS_PUSHBUTTON,
-		352, 530, 80, 24, dbgIDBPDel)
+		484, 530, 80, 24, dbgIDBPDel)
 	dbg.btnBPClearAll = dbgMakeCtl("BUTTON", L("BP全部消す(&A)"), BS_PUSHBUTTON,
-		440, 530, 120, 24, dbgIDBPClearAll)
+		572, 530, 120, 24, dbgIDBPClearAll)
+	// Watchpoint area (0.8.7 fix12): two rows, packed side by
+	// side and filling the width, so there is no empty gap on the
+	// right (fix11's three rows left each row half empty). Widths
+	// fit the English labels too: the read/write combo shows
+	// "read/write" and "Clear all WPs (&U)" fits its button.
+	// (0.8.7 fix13): the ウォッチポイント button was 152 wide for
+	// a 147px Japanese label, leaving only 2-3px margins while its
+	// neighbours have 6px or more, so the text looked cramped and
+	// off-centre. It is now 164 wide (about 8px margins each side);
+	// the 12px came from the address box (110 -> 98, still ample
+	// for a 4-hex-digit address) and the row was re-packed with the
+	// same 8px gaps. Height/y are unchanged: the text sits 1px
+	// above the frame centre on every row-1 button alike (standard
+	// Win32 font rendering, measured on the screenshot), so moving
+	// only this button would misalign its frame instead.
+	// Row 1: address + jump + kind + add + clear-all. Row 2:
+	// enable/disable + the current WP list (full width).
+	// The address box is shared with ジャンプ (dbgJump's parsing
+	// is reused for WP input).
 	dbg.addrBox = dbgMakeCtl("EDIT", "", ES_AUTOHSCROLL|WS_BORDER,
-		8, 584, 100, 24, dbgIDAddr)
+		8, 584, 98, 24, dbgIDAddr)
 	dbg.btnJump = dbgMakeCtl("BUTTON", L("ジャンプ(&J)"), BS_PUSHBUTTON,
-		116, 584, 90, 24, dbgIDJump)
-	// Watchpoint entry (UI Phase 8): kind combobox + add/remove
-	// button + enable/disable toggle, sharing the address box with
-	// ジャンプ (dbgJump's parsing is reused for WP input).
+		114, 584, 96, 24, dbgIDJump)
 	dbg.wpKind = dbgMakeCtl("COMBOBOX", "", CBS_DROPDOWNLIST|WS_VSCROLL|WS_BORDER,
-		214, 584, 90, 100, dbgIDWPKIND)
+		218, 584, 128, 100, dbgIDWPKIND)
 	for _, k := range []string{L("読み取り"), L("書き込み"), L("読み書き")} {
 		sendMsg(dbg.wpKind, CB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(k))))
 	}
 	sendMsg(dbg.wpKind, CB_SETCURSEL, 2, 0) // default: read+write
 	dbg.btnWP = dbgMakeCtl("BUTTON", L("ウォッチポイント(&W)"), BS_PUSHBUTTON,
-		312, 584, 155, 24, dbgIDWP)
+		354, 584, 164, 24, dbgIDWP)
+	dbg.btnWPClearAll = dbgMakeCtl("BUTTON", L("WP全部消す(&U)"), BS_PUSHBUTTON,
+		526, 584, 166, 24, dbgIDWPClearAll)
 	dbg.btnWPToggle = dbgMakeCtl("BUTTON", L("WP有効/無効(&T)"), BS_PUSHBUTTON,
-		475, 584, 125, 24, dbgIDWPToggle)
+		8, 616, 116, 24, dbgIDWPToggle)
+	dbg.wpStatus = dbgMakeCtl("STATIC", "", SS_LEFT,
+		132, 620, 560, 16, 0)
 	dbg.btnStep = dbgMakeCtl("BUTTON", L("ステップ(&S)"), BS_PUSHBUTTON,
-		8, 616, 100, 28, dbgIDStep)
+		8, 648, 100, 28, dbgIDStep)
 	dbg.btnFrame = dbgMakeCtl("BUTTON", L("フレーム(&F)"), BS_PUSHBUTTON,
-		116, 616, 100, 28, dbgIDFrame)
+		116, 648, 100, 28, dbgIDFrame)
 	dbg.btnRun = dbgMakeCtl("BUTTON", L("実行(&R)"), BS_PUSHBUTTON,
-		224, 616, 100, 28, dbgIDRun)
+		224, 648, 100, 28, dbgIDRun)
 	dbg.btnBP = dbgMakeCtl("BUTTON", L("ブレークポイント(&B)"), BS_PUSHBUTTON,
-		332, 616, 152, 28, dbgIDBP)
+		332, 648, 152, 28, dbgIDBP)
 	dbg.btnPause = dbgMakeCtl("BUTTON", L("一時停止(&P)"), BS_PUSHBUTTON,
-		492, 616, 96, 28, dbgIDPause)
+		492, 648, 96, 28, dbgIDPause)
 	dbg.btnClose = dbgMakeCtl("BUTTON", L("閉じる(&C)"), BS_PUSHBUTTON,
-		596, 616, 96, 28, dbgIDClose)
+		596, 648, 96, 28, dbgIDClose)
 	// Show the current PC in the address box as a hint.
 	setText(dbg.addrBox, fmt.Sprintf("%04X", dbgPC()))
 	dbgSetMemRegion(dbg.memRegionIdx)
@@ -449,6 +524,14 @@ func dbgWndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			dbgSetMemRegion(sel)
 			return 0
 		}
+		// fix7: log button presses (one line per click). If a future
+		// report says "the debugger is frozen", the log shows
+		// whether clicks reach the window at all.
+		if code == BN_CLICKED {
+			if name := dbgButtonName(int(id)); name != "" {
+				logf("デバッグ: %s", name)
+			}
+		}
 		switch id {
 		case dbgIDStep:
 			dbgDoStep()
@@ -474,29 +557,14 @@ func dbgWndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		case dbgIDWPToggle:
 			dbgToggleWPEnabled()
 			return 0
+		case dbgIDWPClearAll:
+			dbgClearAllWP()
+			return 0
 		case dbgIDJump:
 			dbgJump()
 			return 0
 		case dbgIDPause:
-			if app.paused {
-				// Resuming from a stop: step past a breakpoint the
-				// PC sits on first, or the core stops on it again
-				// before the first frame runs (the same reason
-				// dbgDoRun steps past). The Run button already did
-				// this via dbgStepPastBP; the pause button did not,
-				// so resuming with P from a breakpoint re-paused
-				// at once. If the step itself hits a watchpoint,
-				// stay paused at that stop.
-				dbgClearStop()
-				if stop := dbgStepPastBP(); stop != 0 {
-					dbgOnStop(stop)
-					dbgRefreshForce()
-					dbgUpdatePauseBtn()
-					return 0
-				}
-			}
-			setPaused(!app.paused)
-			dbgUpdatePauseBtn()
+			dbgDoPauseToggle()
 			return 0
 		case dbgIDClose:
 			pDestroyWindow.Call(hwnd)
@@ -522,16 +590,56 @@ func dbgWndProc(hwnd, msg, wp, lp uintptr) uintptr {
 // ------------------------------------------------------------------
 
 // dbgRegsText builds the register view (gb-from-scratch print_regs
-// format: PC/SP, A/F with ZNHC flags, BC/DE/HL, IME/HALT, BP list,
-// and the stop reason).
+// format: PC/SP, A/F with ZNHC flags, BC/DE/HL, IME/HALT, PPU
+// registers (LY/SCX/SCY/LCDC/STAT), BP list, and the stop reason).
+// dbgWPText is the one-line "WP: ..." summary (e.g. "WP: FF42: rw"
+// or "WP: なし"), shared by the registers pane and the watchpoint
+// status line under the WP buttons (0.8.7).
+func dbgWPText() string {
+	if len(dbg.wps) == 0 {
+		return "WP: " + L("なし")
+	}
+	var sb strings.Builder
+	sb.WriteString("WP: ")
+	for i, w := range dbg.wps {
+		if i > 0 {
+			sb.WriteString(" ")
+		}
+		kind := "rw"
+		if w.kind == 1 {
+			kind = "r"
+		} else if w.kind == 2 {
+			kind = "w"
+		}
+		if w.enabled {
+			fmt.Fprintf(&sb, "%04X:%s", w.addr, kind)
+		} else {
+			// Disabled watchpoint: kept in the list (and in the
+			// core it is removed), marked with ×.
+			fmt.Fprintf(&sb, "%04X:%s×", w.addr, kind)
+		}
+	}
+	return sb.String()
+}
+
 func dbgRegsText() string {
 	var regs uint64
 	var sp uint16
 	var cpu int
+	var ly, scx, scy, lcdc, stat byte
 	if app.core != nil {
 		regs = app.core.DebugRegs()
 		sp = app.core.DebugSP()
 		cpu = app.core.DebugCPU()
+		// PPU registers, live-read through the bus mapping
+		// (emu_debug_read): LY $FF44, SCX $FF43, SCY $FF42,
+		// LCDC $FF40, STAT $FF41. The memory view cannot show
+		// the I/O range ($FF00-$FF7F), so LY lives here.
+		ly = app.core.DebugRead(0xFF44)
+		scx = app.core.DebugRead(0xFF43)
+		scy = app.core.DebugRead(0xFF42)
+		lcdc = app.core.DebugRead(0xFF40)
+		stat = app.core.DebugRead(0xFF41)
 	}
 	a := byte(regs)
 	f := byte(regs >> 8)
@@ -554,6 +662,9 @@ func dbgRegsText() string {
 	fmt.Fprintf(&sb, "D %02X  E %02X\r\n", d, e)
 	fmt.Fprintf(&sb, "H %02X  L %02X\r\n", h, l)
 	fmt.Fprintf(&sb, "IME %d  HALT %d\r\n", cpu&1, (cpu>>1)&1)
+	if app.core != nil {
+		fmt.Fprintf(&sb, "LY %03d  SCX %02X  SCY %02X  LCDC %02X  STAT %02X\r\n", ly, scx, scy, lcdc, stat)
+	}
 	if len(dbg.bps) == 0 {
 		sb.WriteString("BP: " + L("なし") + "\r\n")
 	} else {
@@ -566,30 +677,7 @@ func dbgRegsText() string {
 		}
 		sb.WriteString("\r\n")
 	}
-	if len(dbg.wps) == 0 {
-		sb.WriteString("WP: " + L("なし") + "\r\n")
-	} else {
-		sb.WriteString("WP: ")
-		for i, w := range dbg.wps {
-			if i > 0 {
-				sb.WriteString(" ")
-			}
-			kind := "rw"
-			if w.kind == 1 {
-				kind = "r"
-			} else if w.kind == 2 {
-				kind = "w"
-			}
-			if w.enabled {
-				fmt.Fprintf(&sb, "%04X:%s", w.addr, kind)
-			} else {
-				// Disabled watchpoint: kept in the list (and in the
-				// core it is removed), marked with ×.
-				fmt.Fprintf(&sb, "%04X:%s×", w.addr, kind)
-			}
-		}
-		sb.WriteString("\r\n")
-	}
+	sb.WriteString(dbgWPText() + "\r\n")
 	switch dbg.stopReason {
 	case 1:
 		fmt.Fprintf(&sb, "%s%s $%04X\r\n", L("停止: "), L("ブレークポイント"), dbg.stopAddr)
@@ -680,6 +768,12 @@ func dbgRefresh() {
 	dbg.shownPCLine = pcLine
 	dbg.shownBPCount = len(dbg.bps)
 	dbgRefreshBPList()
+	if txt := dbgWPText(); txt != dbg.wpStatusText {
+		dbg.wpStatusText = txt
+		if dbg.wpStatus != 0 {
+			setText(dbg.wpStatus, txt)
+		}
+	}
 	// Step/Frame are meaningless during link play (slicing one of two
 	// linked cores would desync it); disable them there.
 	if link := app.p2 != nil; link != dbg.linkDisabled {
@@ -696,6 +790,7 @@ func dbgRefreshForce() {
 		return
 	}
 	dbg.regsText = ""
+	dbg.wpStatusText = ""
 	dbg.shownPCLine = -2
 	dbgRefresh()
 }
@@ -790,6 +885,136 @@ func dbgDoRun() {
 		return
 	}
 	setPaused(false)
+}
+
+// dbgDoPauseToggle is the 一時停止/再開 button: pause, or resume
+// (stepping past a breakpoint first, as dbgDoRun does, or the core
+// stops on it again before the first frame runs). If the step itself
+// hits a watchpoint, stay paused at that stop.
+func dbgDoPauseToggle() {
+	if app.paused {
+		dbgClearStop()
+		if stop := dbgStepPastBP(); stop != 0 {
+			dbgOnStop(stop)
+			dbgRefreshForce()
+			dbgUpdatePauseBtn()
+			return
+		}
+	}
+	setPaused(!app.paused)
+	dbgUpdatePauseBtn()
+}
+
+// dbgButtonName returns the log label for a debugger button id
+// ("" for anything that is not a button).
+func dbgButtonName(id int) string {
+	switch id {
+	case dbgIDStep:
+		return "ステップ"
+	case dbgIDFrame:
+		return "フレーム"
+	case dbgIDRun:
+		return "実行"
+	case dbgIDBP:
+		return "ブレークポイント"
+	case dbgIDBPDel:
+		return "削除"
+	case dbgIDBPClearAll:
+		return "BP全部消す"
+	case dbgIDWP:
+		return "ウォッチポイント"
+	case dbgIDWPToggle:
+		return "WP有効/無効"
+	case dbgIDWPClearAll:
+		return "WP全部消す"
+	case dbgIDJump:
+		return "ジャンプ"
+	case dbgIDPause:
+		return "一時停止/再開"
+	case dbgIDClose:
+		return "閉じる"
+	}
+	return ""
+}
+
+// dbgKeyShortcut handles a plain letter key for the debugger (fix7).
+// The debugger buttons show (&S) etc. mnemonics, but a plain letter
+// key never reaches a dialog button -- only Alt+letter or a mouse
+// click does -- so pressing S/W/T/A/R/P looked like a frozen
+// debugger (the 2026-12-08 report: W/S did nothing). When the
+// debugger window (or one of its controls) has focus, map the plain
+// mnemonic keys to the buttons. Returns true when the key was
+// handled. The address box and the comboboxes are excluded: the same
+// letters are hex digits there (FF42 etc.). Key repeats are ignored
+// (one press = one action); Alt/Ctrl combinations are left to
+// IsDialogMessage and the main window, and keys pressed while the
+// main window has focus are not intercepted at all (game input
+// keeps working).
+func dbgKeyShortcut(msg *MSG) bool {
+	if dbg.hwnd == 0 || msg.Message != WM_KEYDOWN {
+		return false
+	}
+	if ctrlDown() || altDown() {
+		return false
+	}
+	if msg.LParam&0x40000000 != 0 { // key repeat: ignore
+		return false
+	}
+	focus, _, _ := pGetFocus.Call()
+	if focus == 0 {
+		return false
+	}
+	if focus == dbg.addrBox || focus == dbg.memRegion || focus == dbg.wpKind {
+		return false
+	}
+	if focus != dbg.hwnd {
+		if r, _, _ := pIsChild.Call(dbg.hwnd, focus); r == 0 {
+			return false
+		}
+	}
+	var name string
+	switch msg.WParam {
+	case 'S':
+		name = "ステップ"
+		dbgDoStep()
+	case 'F':
+		name = "フレーム"
+		dbgDoFrame()
+	case 'R':
+		name = "実行"
+		dbgDoRun()
+	case 'B':
+		name = "ブレークポイント"
+		dbgToggleBPAtSelection()
+	case 'P':
+		name = "一時停止/再開"
+		dbgDoPauseToggle()
+	case 'C':
+		name = "閉じる"
+		pDestroyWindow.Call(dbg.hwnd)
+	case 'J':
+		name = "ジャンプ"
+		dbgJump()
+	case 'W':
+		name = "ウォッチポイント"
+		dbgToggleWP()
+	case 'T':
+		name = "WP有効/無効"
+		dbgToggleWPEnabled()
+	case 'D':
+		name = "削除"
+		dbgDeleteSelectedBP()
+	case 'A':
+		name = "BP全部消す"
+		dbgClearAllBP()
+	case 'U':
+		name = "WP全部消す"
+		dbgClearAllWP()
+	default:
+		return false
+	}
+	logf("デバッグ: %s (キー)", name)
+	return true
 }
 
 // ------------------------------------------------------------------
@@ -949,25 +1174,70 @@ func dbgToggleWP() {
 	dbgRefreshForce()
 }
 
-// dbgToggleWPEnabled flips the enabled flag of the watchpoint at the
-// address in the address box. A disabled watchpoint stays in the
-// list (and keeps its kind) but is removed from the core, so it
-// never fires -- the UI-side toggle 作者 asked for, so a noisy I/O
-// register (LY, STAT, ...) can be silenced without losing the
-// entry. No watchpoint at the address: nothing happens.
-func dbgToggleWPEnabled() {
-	addr, ok := dbgParseAddrBox()
-	if !ok {
-		return
-	}
-	for i, w := range dbg.wps {
-		if w.addr == addr {
-			dbg.wps[i].enabled = !w.enabled
-			dbgSyncCore()
-			dbgRefreshForce()
-			return
+// dbgWPToToggle picks the watchpoint the T key toggles (fix7):
+// the one at the address-box address when the box matches a
+// watchpoint, else the watchpoint that most recently stopped the
+// game (the one shown in "停止: ウォッチポイント $...."). Returns
+// the index into dbg.wps, or -1 when there is nothing to toggle.
+// Pure except for the dbg globals, so it is unit-testable.
+func dbgWPToToggle(boxAddr uint16, boxOK bool) int {
+	if boxOK {
+		for i, w := range dbg.wps {
+			if w.addr == boxAddr {
+				return i
+			}
 		}
 	}
+	if dbg.stopReason == 2 || dbg.stopReason == 3 {
+		for i, w := range dbg.wps {
+			if w.addr == dbg.stopAddr {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// dbgToggleWPEnabled flips the enabled flag of a watchpoint. A
+// disabled watchpoint stays in the list (and keeps its kind) but
+// is removed from the core, so it never fires -- the UI-side toggle
+// 作者 asked for, so a noisy I/O register (LY, STAT, ...) can be
+// silenced without losing the entry. It toggles the watchpoint at
+// the address in the address box; when the box holds no watchpoint
+// address it falls back to the watchpoint that most recently
+// stopped the game (fix7 -- before this, T silently did nothing
+// when the box held another address, e.g. FF44/160A after a $FF42
+// stop, so the WP stayed armed, fired every frame, and every resume
+// instantly re-stopped). Nothing to toggle: an OSD says so.
+func dbgToggleWPEnabled() {
+	i := dbgWPToToggle(dbgParseAddrBox())
+	if i < 0 {
+		showOSD(L("ウォッチポイントがありません"))
+		return
+	}
+	dbg.wps[i].enabled = !dbg.wps[i].enabled
+	dbgSyncCore()
+	dbgRefreshForce()
+}
+
+// dbgClearAllWP removes every watchpoint (WP全部消す button). Each
+// core entry is cleared explicitly BEFORE the host list is dropped:
+// dbgSyncCore only clears addresses still in the list, so dropping
+// the list first would leave every watchpoint armed in the core's
+// static tables (the same trap as dbgClearAllBP -- see
+// tests/debugger_resume_fix.md).
+func dbgClearAllWP() {
+	if len(dbg.wps) == 0 {
+		return
+	}
+	if app.core != nil {
+		for _, w := range dbg.wps {
+			app.core.DebugWPClear(w.addr)
+		}
+	}
+	dbg.wps = nil
+	dbgSyncCore()
+	dbgRefreshForce()
 }
 
 // ------------------------------------------------------------------

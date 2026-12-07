@@ -44,6 +44,129 @@ CHANGES IN v0.8.7 (save restore and save dump improvements)
     fades out together with the screen when the battery dies, and a
     small pop sounds at the end. The fade to white itself is fixed
     on the plugin side.
+  - DirectInput controllers (generic USB gamepads) now work. Pads
+    that could not be read before, such as the Buffalo Famicom-style
+    controller (BGCFC801) and Saturn-style controllers, can now be
+    used. Three kinds of input are supported: Xbox, PS, and
+    DirectInput.
+  - The input settings are now just "1P Operation Settings" and
+    "2P Operation Settings", each opening the input settings window.
+    The window has a select box for the device in use: opening it
+    lists the connected devices. For a DirectInput device, the 8
+    buttons (D-pad, A, B, Start, Select) are buttons: clicking one
+    enters "waiting for a button press", and pressing a pad button
+    assigns it. Button layouts differ per model, so the assignment
+    is saved per device. The D-pad is read from the POV and from
+    the X/Y axes, so pads that report it as axes (e.g. Saturn-style
+    controllers) work too. Two devices with the same product name
+    are told apart by device number and can be picked separately.
+    Keyboard settings are still changed from "Keyboard settings..."
+    inside the window.
+  - The input settings moved from the Emulation menu to a new
+    Operation menu (Operation > 1P/2P Operation Settings).
+  - The default volume is now 50% (was 80%; a volume saved in
+    config.ini is still used).
+  - Button assignment in the input settings now works before a ROM
+    is opened. It used to only accept presses after a ROM was loaded.
+  - Button assignments now survive to the next launch. Assignments
+    for pads that report the D-pad as X/Y axes (e.g. Saturn-style
+    controllers) were saved but thrown away on load, so they had to
+    be redone every session. The assignment is also found by device
+    name when the device number changed.
+  - The ROM debugger's register view now shows LY, SCX, SCY, LCDC,
+    and STAT. The debugger's memory view cannot show the I/O range
+    ($FF00-$FF7F), so LY is shown here. When a watchpoint stops the
+    game, the log now records the address, read/write, value, PC,
+    LY, and frame.
+  - The ROM debugger can now be resumed after a stop. Until now, a
+    watchpoint that fires every frame (SCY is written every VBlank)
+    made Run/Resume stop again at once, which looked like "cannot
+    resume". T (WP enable/disable) now targets the watchpoint that
+    just fired, and a "Clear all WPs" button was added. When a stop
+    lands right after a resume, the log now says why. The debugger
+    buttons also work with plain letter keys (S, F, R, B, P, C, J,
+    W, T, D, A, U). Until now only Alt+letter or mouse clicks
+    worked, so pressing a letter key looked like no response.
+  - A PPU register write trace is now available. Turning on
+    "ROM Debug > PPU Trace" logs SCX, SCY, LCDC, STAT, WX, and WY
+    writes to logs/ppu_trace.log. Unlike a watchpoint, the game
+    keeps running while the trace records in the background. It is
+    for writes that happen in one instant a human cannot catch by
+    hand, like a warp transition. Default is off.
+  - The debugger resume fix (fix7) and the PPU trace (fix8) are
+    combined into one build (fix9). The changes are the same as
+    fix7 and fix8.
+  - The last used controller is now remembered. The device assigned
+    to 1P/2P is picked automatically on the next launch. When the
+    device number changed, it is found again by product name. When
+    it is not found, the player falls back to the keyboard.
+  - Fixed two fix9 bugs (fix10). The PPU trace said "this gb.dll
+    does not support it" because the host did not load the trace
+    functions. The controller memory did not work because the
+    config.ini reader cut the device identity (dinput#0 and the
+    like) at its '#' as if it were a comment start. Both are fixed.
+  - The operation settings dialog now shows only the player it was
+    opened for (fix11). The 1P dialog shows only the "1P: ..." line
+    and the 2P dialog only the "2P: ..." line; the other player's
+    line is hidden.
+  - The debugger's watchpoint controls are now in three rows
+    (fix11). The address and Jump are on the first row, the
+    read/write kind and the Watchpoint (W) button on the second,
+    and WP enable/disable (T), Clear all WPs (U), and the current
+    watchpoint list on the third. Like the dump window, each row
+    has one purpose. Button functions and shortcut keys are
+    unchanged.
+  - The debugger's watchpoint controls are now packed into two
+    rows (fix12). The three rows of fix11 left a large empty gap
+    on the right of each row. The first row now holds the address,
+    Jump, read/write kind, Watchpoint (W), and Clear all WPs (U)
+    side by side; the second row holds WP enable/disable (T) and
+    the current watchpoint list. The English labels now fit:
+    "Clear all WPs (U)" was cut off and the read/write combo
+    showed "read/wri". Button functions and shortcut keys are
+    unchanged. The window is a little shorter again.
+  - The debugger's "Watchpoint (W)" button is a little wider
+    (fix13). Its Japanese label filled the button edge to edge,
+    leaving only 2-3 dots of margin on each side. The address box
+    is a little narrower to make room. Position, height, and the
+    other buttons are unchanged.
+  - The main window now has a ROM list sidebar on the left
+    (fix14), like YouTube's left sidebar: the ROM names are
+    stacked vertically. It shows the same ROMs as the "Pick a ROM"
+    dialog (the .gb/.gbc files in the roms/ folder). Double-click
+    (or select and press Enter) opens a ROM. The « button at the
+    top-left hides it and the game area widens; the » button in
+    the same spot, or View > ROM list, shows it again. The shown /
+    hidden state is remembered in config.ini (romsidebar=). At
+    startup a single ROM still opens directly. The "Pick a ROM"
+    dialog is still available from the File menu.
+  - Fixed three ROM list sidebar issues (fix15). The background
+    showing through around the « button was caused by the thin
+    strip above the list never being painted; it is now painted
+    white. The » button is no longer shown while a game is running
+    (re-show the sidebar from View > ROM list; the » button only
+    appears while no ROM is loaded). SGB games that never send a
+    border (e.g. Tamagotchi) used to sit in a large black 256x224
+    frame; the central 160x144 game window is now shown instead.
+    Games with a border still show the full 256x224 frame.
+  - The "Pick a ROM" dialog no longer pops up at startup (fix16).
+    It used to be suppressed only while the sidebar was visible,
+    so closing with the sidebar hidden brought it back on every
+    launch. It now never opens at startup, sidebar shown or not.
+    Pick a ROM from the sidebar (the » button or View > ROM list)
+    or from File > "Pick a ROM from the roms folder...". A single
+    ROM still opens directly, as before.
+  - The ROM list now shows bare filenames (fix16): "DKC_2001.gbc"
+    instead of "roms/DKC_2001.gbc". Opening still uses the full
+    path. When the same filename exists both in roms/ and next to
+    the exe, the roms/ entry keeps its "roms/" prefix so the two
+    can be told apart. The "Pick a ROM" dialog shows the same.
+  - The default palette now follows the ROM type (fix17). DMG-only
+    games use "Original (first-gen yellow-green)", CGB-compatible
+    games use "Pocket". CGB-only games run in color mode, so the
+    palette is left alone. A palette picked by hand from the menu
+    stays until the next ROM is loaded. SGB games use the SGB
+    palettes, so this auto-select does not change their colors.
 
 CHANGES IN v0.8.6 (filter plugin support in the host, network DLL check)
   - The host now speaks the filter plugin interface (filter API v1).

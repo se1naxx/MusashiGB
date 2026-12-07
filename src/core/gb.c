@@ -833,6 +833,28 @@ static int dbgStepPast;
    busRead directly), so the flag cannot leak into a data read. */
 static int dbgFetch;
 
+/* PPU register write trace (0.8.7, fix8): a ring buffer of PPU
+   register writes (LCDC $FF40, STAT $FF41, SCY $FF42, SCX $FF43,
+   WY $FF4A, WX $FF4B), recorded in ioWrite without stopping
+   execution. The host drains it once per frame (emu_ppu_trace_drain)
+   and writes it to logs/ppu_trace.log. A warp-transition glitch in
+   DQM Terry happens in one instant a human cannot catch with a
+   watchpoint by hand, so the trace runs in the background while the
+   game plays normally. Static globals like the BP/WP tables: they
+   survive emu_reset (a reset must not wipe the trace) and keep
+   sizeof(GB) unchanged.
+   Entry packing (uint64): addr | val<<16 | pc<<24 | ly<<40.
+   PC is g.pc at landing time (the next instruction after the writer,
+   same convention as the watchpoint stop PC); LY is g.ly at landing
+   time, so a mid-line scroll write is logged with the line whose
+   fetch sees it. An LCDC write in the DMG fast path lands twice
+   (mid value, then final value), so one logical LCDC write can
+   produce two trace entries; that is what the PPU actually saw. */
+#define PPUTRACE_N 4096
+static uint64_t ppuTraceBuf[PPUTRACE_N];
+static int ppuTraceHead, ppuTraceTail, ppuTraceOn;
+static uint64_t ppuTraceDropped;
+
 static int dbgBpAt(uint16_t pc) {
     for (int i = 0; i < dbgBpCount; i++) if (dbgBp[i] == pc) return 1;
     return 0;
@@ -2616,6 +2638,19 @@ static uint8_t ioRead(uint16_t a) {
 }
 
 static void ioWrite(uint16_t a, uint8_t v) {
+    /* PPU trace (fix8): record the landing value, PC and LY. The
+       check is 6 address compares, so the cost on the non-PPU
+       I/O path (APU, serial, timers) is negligible. */
+    if (ppuTraceOn && (a == 0xFF40 || a == 0xFF41 || a == 0xFF42 ||
+                       a == 0xFF43 || a == 0xFF4A || a == 0xFF4B)) {
+        ppuTraceBuf[ppuTraceHead] = (uint64_t)a | ((uint64_t)v << 16) |
+            ((uint64_t)g.pc << 24) | ((uint64_t)g.ly << 40);
+        ppuTraceHead = (ppuTraceHead + 1) % PPUTRACE_N;
+        if (ppuTraceHead == ppuTraceTail) {
+            ppuTraceTail = (ppuTraceTail + 1) % PPUTRACE_N;
+            ppuTraceDropped++;
+        }
+    }
     switch (a) {
     case 0xFF00: {
         uint8_t oldSel = g.joypSel;
@@ -3340,6 +3375,22 @@ EXPORT int emu_rumble_active(void) {
 EXPORT const char *emu_extensions(void) { return "gb;gbc;dmg;sgb"; }
 EXPORT int emu_width(void) { return (sgbActive() && !g.cgb) ? 256 : 160; }
 EXPORT int emu_height(void) { return (sgbActive() && !g.cgb) ? 224 : 144; }
+
+/* SGB border state (0.8.7 fix15): 1 while no border data has been
+   transferred (all border CHR/map/palettes zero), so the border
+   renders all black. The host uses this to show the central 160x144
+   game window instead of the empty 256x224 frame: a game that never
+   sends a border (Tamagotchi: verified all-black at 3600 frames)
+   would otherwise sit in a sea of black margins. Any transferred
+   border data (CHR, map or palettes) makes this 0, so a real border
+   is never cropped. */
+EXPORT int emu_sgb_border_empty(void) {
+    size_t i;
+    for (i = 0; i < sizeof sgbBorderChr; i++) if (sgbBorderChr[i]) return 0;
+    for (i = 0; i < sizeof sgbBorderMap; i++) if (((const uint8_t *)sgbBorderMap)[i]) return 0;
+    for (i = 0; i < sizeof sgbBorderPal; i++) if (((const uint8_t *)sgbBorderPal)[i]) return 0;
+    return 1;
+}
 EXPORT int emu_fps_milli(void) { return 59727; }
 
 /* MusashiGB boot logo variant E: kanji "Musashi" + "GB" as 24 tiles
@@ -4037,3 +4088,28 @@ EXPORT int emu_debug_step(void) {
     if (!dbgStop && dbgBpCount && dbgBpAt(g.pc)) { dbgStop = 1; dbgStopAddr = g.pc; }
     return dbgStop ? (dbgStop | (dbgStopAddr << 8)) : 0;
 }
+
+/* PPU trace exports (0.8.7, fix8). emu_ppu_trace_enable(1/0) starts /
+   stops recording and returns the previous state. emu_ppu_trace_drain
+   copies up to max entries into buf (8 bytes each, packed
+   addr | val<<16 | pc<<24 | ly<<40) and returns how many were copied;
+   copied entries leave the ring. emu_ppu_trace_dropped counts entries
+   overwritten before they were drained (the ring filled up). The
+   trace never stops execution: unlike a watchpoint, the game keeps
+   running while the host drains once per frame. */
+EXPORT int emu_ppu_trace_enable(int on) {
+    int prev = ppuTraceOn;
+    ppuTraceOn = on ? 1 : 0;
+    return prev;
+}
+
+EXPORT int emu_ppu_trace_drain(uint64_t *buf, int max) {
+    int n = 0;
+    while (n < max && ppuTraceTail != ppuTraceHead) {
+        buf[n++] = ppuTraceBuf[ppuTraceTail];
+        ppuTraceTail = (ppuTraceTail + 1) % PPUTRACE_N;
+    }
+    return n;
+}
+
+EXPORT uint64_t emu_ppu_trace_dropped(void) { return ppuTraceDropped; }

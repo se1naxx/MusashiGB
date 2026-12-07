@@ -15,6 +15,12 @@ import (
 //	xinput#<n>                    — XInput device by user index
 //	                                (fallback when no path is known)
 //	ds4:<escaped HID path>        — DualShock 4, resolved by its HID path
+//	dinput:<escaped product name> — DirectInput device (WinMM), resolved
+//	                                by its product name (joyGetDevCapsW
+//	                                szPname); the WinMM joystick ID is
+//	                                transient and never stored
+//	dinput#<n>                    — DirectInput device by WinMM joystick
+//	                                ID (fallback when the name is empty)
 //
 // "" means no controller (keyboard only).
 //
@@ -90,9 +96,27 @@ func padIDForDS4(path string) string {
 	return "ds4:" + escapePadPath(path)
 }
 
+// padIDForDirectInput builds the identity for a DirectInput device
+// from its product name ("" when the name is unknown; use
+// padIDForDirectInputIndex then).
+func padIDForDirectInput(name string) string {
+	return "dinput:" + escapePadPath(name)
+}
+
+// padIDForDirectInputIndex builds the index identity for a
+// DirectInput device (used when the product name is empty, and when
+// two devices share one product name — see enumeratePadDevices).
+// The WinMM joystick ID is transient (connection order), so this
+// form is only used when a name identity cannot tell devices apart.
+func padIDForDirectInputIndex(n int) string {
+	return "dinput#" + strconv.Itoa(n)
+}
+
 // parsePadID splits an identity into its kind and argument. kind is one
 // of "xinput" (arg = unescaped device path), "xinput-index" (arg = the
-// user index as a decimal string) or "ds4" (arg = unescaped HID path).
+// user index as a decimal string), "ds4" (arg = unescaped HID path),
+// "dinput" (arg = unescaped product name) or "dinput-index" (arg = the
+// WinMM joystick ID as a decimal string).
 // ok is false for "" and for unrecognised values.
 func parsePadID(id string) (kind, arg string, ok bool) {
 	if strings.HasPrefix(id, "xinput:") {
@@ -107,6 +131,16 @@ func parsePadID(id string) (kind, arg string, ok bool) {
 	}
 	if strings.HasPrefix(id, "ds4:") {
 		return "ds4", unescapePadPath(id[len("ds4:"):]), true
+	}
+	if strings.HasPrefix(id, "dinput:") {
+		return "dinput", unescapePadPath(id[len("dinput:"):]), true
+	}
+	if strings.HasPrefix(id, "dinput#") {
+		n, err := strconv.Atoi(id[len("dinput#"):])
+		if err != nil || n < 0 || n > 15 {
+			return "", "", false
+		}
+		return "dinput-index", strconv.Itoa(n), true
 	}
 	return "", "", false
 }

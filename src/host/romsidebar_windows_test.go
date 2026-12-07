@@ -1,0 +1,57 @@
+//go:build windows
+
+package main
+
+import "testing"
+
+// ROM sidebar (0.8.7 fix14): the game area starts at the sidebar width
+// when shown, at 0 when hidden.
+func TestRomSidebarOffset(t *testing.T) {
+	old := app.cfg
+	defer func() { app.cfg = old }()
+	app.cfg.RomSidebar = true
+	if got := romSidebarOffset(); got != romSidebarW {
+		t.Errorf("romSidebarOffset() visible = %d, want %d", got, romSidebarW)
+	}
+	app.cfg.RomSidebar = false
+	if got := romSidebarOffset(); got != 0 {
+		t.Errorf("romSidebarOffset() hidden = %d, want 0", got)
+	}
+}
+
+// The list-refresh skip: identical entries must not rebuild the list
+// (keeps selection and scroll position when nothing changed).
+func TestRomSidebarPathsEqual(t *testing.T) {
+	old := app.romSidePaths
+	defer func() { app.romSidePaths = old }()
+	app.romSidePaths = []string{"roms/a.gb", "roms/b.gbc"}
+	if !romSidebarPathsEqual([]romEntry{{path: "roms/a.gb"}, {path: "roms/b.gbc"}}) {
+		t.Errorf("romSidebarPathsEqual identical lists = false, want true")
+	}
+	if romSidebarPathsEqual([]romEntry{{path: "roms/a.gb"}}) {
+		t.Errorf("romSidebarPathsEqual shorter list = true, want false")
+	}
+	if romSidebarPathsEqual([]romEntry{{path: "roms/a.gb"}, {path: "roms/c.gbc"}}) {
+		t.Errorf("romSidebarPathsEqual changed entry = true, want false")
+	}
+}
+
+// The » expand button rule (0.8.7 fix15): it shows only while the
+// sidebar is hidden AND no ROM is loaded. Once a game is running it
+// would sit on top of the game screen.
+func TestRomSideExpandVisible(t *testing.T) {
+	cases := []struct {
+		vis, loaded bool
+		want        bool
+	}{
+		{false, false, true}, // hidden sidebar, no ROM: show »
+		{false, true, false}, // hidden sidebar, game running: hide »
+		{true, false, false}, // sidebar shown: no » needed
+		{true, true, false},  // sidebar shown, game running: no »
+	}
+	for _, c := range cases {
+		if got := romSideExpandVisible(c.vis, c.loaded); got != c.want {
+			t.Errorf("romSideExpandVisible(vis=%v, loaded=%v) = %v, want %v", c.vis, c.loaded, got, c.want)
+		}
+	}
+}
