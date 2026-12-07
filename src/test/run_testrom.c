@@ -68,6 +68,28 @@ static int check_verdict(void) {
     return 0;
 }
 
+/* MEV1 evidence (tests/mev1/): if WRAM $C000 holds the "MEV1" magic, dump
+ * the header, failure records and end snapshot to stderr (stdout stays a
+ * clean TSV in manifest mode). No-op for non-MEV1 ROMs. */
+static void dump_mev1(void) {
+    const uint8_t *w = g.wram; /* WRAM $C000 == g.wram[0] */
+    if (memcmp(w, "MEV1", 4) != 0) return;
+    fprintf(stderr, "MEV1 suite=%d status=%d total=%d pass=%d fail=%d hw_model=0x%02X hw_speed=0x%02X\n",
+            w[5], w[6], w[7], w[8], w[9], w[10], w[11]);
+    int nfail = w[9]; if (nfail > 16) nfail = 16;
+    for (int i = 0; i < nfail; i++) {
+        const uint8_t *r = w + 0x10 + i * 14;
+        uint16_t addr = r[2] | (r[3] << 8);
+        uint32_t exp = r[4] | (r[5] << 8) | (r[6] << 16) | ((uint32_t)r[7] << 24);
+        uint32_t act = r[8] | (r[9] << 8) | (r[10] << 16) | ((uint32_t)r[11] << 24);
+        fprintf(stderr, "MEV1 record#%d: test=%d reason=0x%02X addr=$%04X exp=0x%08X act=0x%08X ly=%d div=0x%02X\n",
+                i, r[0], r[1], addr, exp, act, r[12], r[13]);
+    }
+    fprintf(stderr, "MEV1 snapshot: LCDC=%02X STAT=%02X LY=%02X LYC=%02X DIV=%02X TIMA=%02X TAC=%02X IF=%02X IE=%02X SC=%02X SB=%02X KEY1=%02X\n",
+            w[0xF0], w[0xF1], w[0xF2], w[0xF3], w[0xF4], w[0xF5], w[0xF6], w[0xF7],
+            w[0xF8], w[0xF9], w[0xFA], w[0xFB]);
+}
+
 /* Decode the VISIBLE 20x18 BG text (honours SCY/SCX row/col scroll).
  * Returns 1 if "Passed" found, -1 if "Failed" found (failnum gets "#N"
  * when present), 0 otherwise. */
@@ -290,6 +312,7 @@ static int run_one(const char *rompath, int model, int hw, int maxframes, int ju
     }
     if (ppm_path) write_ppm(ppm_path);
     res->verdict = v == 1 ? "PASS" : v == -1 ? "FAIL" : "NO-VERDICT";
+    dump_mev1();
     return 0;
 }
 

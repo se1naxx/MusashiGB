@@ -92,6 +92,15 @@ tests/*
 !tests/cart_ext_test.gb
 !tests/run_cart_ext_test.sh
 
+# --- MEV1 evidence suite (tests/mev1/): original test ROMs, MIT, public ---
+# evidence.inc + 4 RGBDS sources + built .gb files + build script + README.
+# hardware.inc is the gbdev one, vendored for offline builds.
+!tests/mev1/
+!tests/mev1/mev_selftest.gb
+!tests/mev1/stat_edge.gb
+!tests/mev1/malice_v5.gb
+!tests/mev1/serial_xfer.gb
+
 # --- self-made check ROMs in roms/ (the only .gb files that ship) ---
 # tobu.gb is NOT shipped (Riko's decision 2026-12-05: it would need a
 # license). It stays in tests/ for testing only and is ignored above.
