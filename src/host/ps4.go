@@ -572,7 +572,7 @@ func ps4HandleDeviceChange(wParam uintptr) {
 		}
 	}
 	padRefreshDevices(true)
-	padRefreshList()
+	padRefreshDialog()
 }
 
 // ps4Tick advances the turbo counter. Call once per pollPad (once per

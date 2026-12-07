@@ -186,7 +186,15 @@ func loadFilterPluginDLL(path string) (*filterPlugin, error) {
 		return fail("no systems")
 	}
 	present := filterFuncsPresent(api.structSize)
-	ptrs := [5]uintptr{api.open, api.close, api.apply, api.reset, api.batteryLevel}
+	// batteryLevel lives at offset 40: only read it when the
+	// table actually has it. Reading it out of a 40-byte table
+	// (Real Battery 1.2) reads past the struct and returns
+	// garbage — that DLL gave -1, which the == 0 guard in
+	// batteryLevel() cannot catch and crashed the first frame.
+	ptrs := [5]uintptr{api.open, api.close, api.apply, api.reset, 0}
+	if present[4] {
+		ptrs[4] = api.batteryLevel
+	}
 	for i := range present {
 		present[i] = present[i] && ptrs[i] != 0
 	}
@@ -247,16 +255,28 @@ type filterWindowsCaller struct {
 }
 
 // newFilterWindowsCaller builds the caller for a loaded plugin.
+// The function pointers are read once from the plugin's FilterApi
+// table — but only the ones the table actually has (p.funcs):
+// reset/batteryLevel are optional, and reading batteryLevel out of
+// a 40-byte table reads past the struct and can return garbage
+// (Real Battery 1.2 gave -1), which the == 0 guard in
+// batteryLevel() cannot catch — that crashed the first frame in
+// 0.8.7. A missing function stays 0 and is never called.
 func newFilterWindowsCaller(p *filterPlugin) *filterWindowsCaller {
 	api := (*filterApiC)(unsafe.Pointer(p.api))
-	return &filterWindowsCaller{
-		fnOpen:         api.open,
-		fnClose:        api.close,
-		fnApply:        api.apply,
-		fnReset:        api.reset,
-		fnBatteryLevel: api.batteryLevel,
-		mem:            new(filterCallMem),
+	c := &filterWindowsCaller{
+		fnOpen:  api.open,
+		fnClose: api.close,
+		fnApply: api.apply,
+		mem:     new(filterCallMem),
 	}
+	if p.funcs[3] {
+		c.fnReset = api.reset
+	}
+	if p.funcs[4] {
+		c.fnBatteryLevel = api.batteryLevel
+	}
+	return c
 }
 
 // filterOpen opens one session for a key. The returned handle is

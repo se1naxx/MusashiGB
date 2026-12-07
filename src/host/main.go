@@ -49,9 +49,8 @@ const (
 	idBootAnim         = 344
 	idLinkStart        = 345
 	idLinkStop         = 346
-	idKeyBind          = 347
-	idKeyReset         = 348
-	idPadSelect        = 349 // unified controller selection dialog (v0.7.0)
+	idPad1Settings     = 347 // unified input settings dialog for 1P (0.8.7)
+	idPad2Settings     = 348 // unified input settings dialog for 2P (0.8.7)
 	idTiltCalib        = 363 // tilt calibration dialog (cart API v1, 0.8.1)
 	idLinkAudioBase    = 360 // +0..2
 	idLangJa           = 370
@@ -71,6 +70,8 @@ const (
 	idDumpPluginBase   = 810 // +0..N (dumper plugins, 0.8.3)
 	idDumpSysBase      = 850 // dump systems (機種): +0..N, cap 16 -> 850-865 (0.8.7)
 	idAudioLog         = 803 // 音声ログメニュー（UI Phase 6。ROM 未ロード時はグレー表示）
+	idPPUTrace         = 804 // PPUトレース（0.8.7 fix8。ROM 未ロード時はグレー表示）
+	idRomSidebar       = 805 // ROMリストサイドバー（0.8.7 fix14。表示メニュー）
 )
 
 type App struct {
@@ -141,6 +142,17 @@ type App struct {
 	pickHint  uintptr
 	pickOK    uintptr
 	pickPaths []string
+	// ROM sidebar (romsidebar.go, 0.8.7 fix14): docked ROM list
+	romSideList     uintptr
+	romSideCollapse uintptr
+	romSideExpand   uintptr
+	romSidePaths    []string
+	// Effective display size in GB pixels the window was last sized
+	// for (0.8.7 fix15): usually emu_width/emu_height, but 160x144
+	// for an SGB game whose border never arrived (cropped). loadROM
+	// and the per-frame check resize only when this changes, so a
+	// manual window resize survives a ROM reload.
+	effW, effH int
 	// modeless ROM dumper window (dumpwin.go, UI Phase 7)
 	dumpWin       uintptr
 	dumpCombo     uintptr
@@ -200,13 +212,28 @@ type App struct {
 	batteryLevel     uint32
 	batteryLevelPrev uint32
 	batteryClicks    int
-	// modeless controller selection window (padselect.go, v0.7.0)
-	padWin      uintptr
-	padList     uintptr
-	padP1Label  uintptr
-	padP2Label  uintptr
-	padHint     uintptr
-	padListDevs []padDevice
+	// modeless unified input settings window (padselect.go, 0.8.7)
+	padWin         uintptr
+	padDevCombo    uintptr
+	padFuncButtons [8]uintptr
+	padP1Label     uintptr
+	padP2Label     uintptr
+	padHint        uintptr
+	padStatusLabel uintptr
+	padComboDevs   []padDevice
+	padDlgPlayer   int // player the dialog is configuring (1 or 2)
+	// DirectInput pad button capture (padselect.go, 0.8.7):
+	// padBindIdx is the bit being remapped (-1 when idle).
+	padBindIdx         int
+	padBindRow         int
+	padBindDevice      string
+	padBindDeviceName  string // product name of the device being remapped (fix5: name fallback)
+	padBindJoyID       int
+	padBindBackup      [8]int
+	padBindPrevButtons uint32
+	padBindPrevPOV     int
+	padBindPrevX       int
+	padBindPrevY       int
 }
 
 var app App
@@ -230,6 +257,7 @@ func main() {
 	}
 	app.cfg = loadConfig(filepath.Join(app.exeDir, "config.ini"))
 	app.bindIdx = -1
+	app.padBindIdx = -1
 	// Real Battery: the battery level starts full (see the App
 	// field comment — the zero value would silence the game).
 	app.batteryLevel = batteryLevelFull
@@ -338,16 +366,24 @@ func main() {
 	}
 	if len(os.Args) > 1 {
 		loadROM(os.Args[1])
-	} else {
-		// no ROM argument: show the ROM picker (auto-loads a single ROM,
-		// shows the list window otherwise; see pickrom.go).
-		showRomPicker()
+	} else if entries := collectROMs(); len(entries) == 1 {
+		// A single ROM still auto-loads, exactly like the picker
+		// used to (0.8.7 fix14 behavior kept).
+		loadROM(entries[0].path)
 	}
+	// 0.8.7 fix16: never pop the "ROM を選ぶ" dialog at startup,
+	// sidebar shown or not. fix14 only suppressed it while the
+	// sidebar was visible, so with romsidebar=0 saved in
+	// config.ini it came back on every launch. Pick a ROM from
+	// the sidebar (» button or View > ROMリスト) or from File >
+	// "roms フォルダから選ぶ..." (which still opens the picker
+	// on demand).
 	run()
 
 	closeROM()
 	app.audio.Close()
 	saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
+	ppuTraceShutdown()
 	closeLog()
 }
 
@@ -380,7 +416,7 @@ func createWindow() {
 	app.menu = buildMenu()
 	hwnd, _, _ := pCreateWindowExW.Call(0x10, // WS_EX_ACCEPTFILES
 		uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16(appName))),
-		WS_OVERLAPPEDWINDOW|WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 640, 576, 0, app.menu, hinst, 0)
+		WS_OVERLAPPEDWINDOW|WS_VISIBLE|WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 640, 576, 0, app.menu, hinst, 0)
 	app.hwnd = hwnd
 	pDragAcceptFiles.Call(hwnd, 1)
 	// disable the IME for this window so Z/X/Enter reach the game even when Japanese input is on
@@ -389,6 +425,7 @@ func createWindow() {
 	}
 	app.font, _, _ = pCreateFontW.Call(uintptr(uint32(0xFFFFFFE8)), 0, 0, 0, 700, 0, 0, 0, 128, 0, 0, 4, 0,
 		uintptr(unsafe.Pointer(u16("Meiryo UI"))))
+	romSidebarCreate() // left ROM list (0.8.7 fix14); before setWindowScale so its width is counted
 	setWindowScale(app.cfg.Scale)
 	refreshMenuChecks()
 	updateTitle()
@@ -405,21 +442,25 @@ func setWindowScale(s int) {
 		toggleFullscreen()
 	}
 	app.cfg.Scale = s
-	// Core Phase 8 Stage 3: the base size follows the core's frame size
-	// (256x224 in SGB mode, 160x144 otherwise). No core loaded yet
-	// (startup) means the 160x144 default.
+	// Core Phase 8 Stage 3 (0.8.7 fix15): the base size follows the
+	// display size (256x224 in SGB mode, 160x144 otherwise; an SGB
+	// game whose border never arrived is cropped to 160x144, so the
+	// window is 160-wide too). No core loaded yet (startup) means
+	// the 160x144 default.
 	w, h := 160*s, 144*s
 	if app.core != nil {
-		if cw := int(app.core.Call("emu_width")); cw > 0 {
-			w = cw * s
-		}
-		if ch := int(app.core.Call("emu_height")); ch > 0 {
-			h = ch * s
-		}
+		ew, eh := emuDisplaySize()
+		w, h = ew*s, eh*s
+		app.effW, app.effH = ew, eh
+	} else {
+		app.effW, app.effH = 160, 144
 	}
 	if app.p2 != nil {
 		w = 2*w + 8
 	}
+	// ROM sidebar (0.8.7 fix14): the window is wider by the sidebar
+	// so the game itself keeps its exact scale.
+	w += romSidebarOffset()
 	for i := 0; i < 2; i++ { // second pass corrects for menu bar wrapping
 		r := RECT{0, 0, int32(w), int32(h)}
 		pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&r)), WS_OVERLAPPEDWINDOW, 1, 0x10)
@@ -506,6 +547,7 @@ func buildMenu() uintptr {
 	}
 	addSub(view, size, L("画面サイズ"))
 	addItem(view, idFull, L("フルスクリーン\tF11 / Alt+Enter"))
+	addItem(view, idRomSidebar, L("ROMリスト"))
 	addSep(view)
 	flt := popup()
 	for i, n := range filterNames {
@@ -556,22 +598,26 @@ func buildMenu() uintptr {
 	addItem(la, idLinkAudioBase+2, L("両方を混ぜる"))
 	addSub(emu, la, L("通信プレイの音声"))
 	addSep(emu)
-	addItem(emu, idKeyBind, L("キー設定..."))
-	// Unified controller selection (v0.7.0): detected controllers are
-	// listed by name; click to assign one to 1P or 2P. This replaces
-	// the old controller-number submenu (1-4) and the separate PS4
-	// toggle; XInput and DualShock 4 are the same list now.
-	addItem(emu, idPadSelect, L("コントローラーの設定..."))
 	// Tilt calibration (cart API v1): DS4 accelerometer to milli-g.
 	// Always available — it works before opening an extension cart,
 	// and the values apply when one is opened.
 	addItem(emu, idTiltCalib, L("傾きの校正..."))
-	addItem(emu, idKeyReset, L("キー設定を初期値に戻す"))
 	addSep(emu)
 	addItem(emu, idMute, L("ミュート\tM"))
 	addItem(emu, idPopReduce, L("ポップノイズ軽減（音の切り替え時のプチッを消す）"))
 	addItem(emu, idVolDialog, L("音量..."))
 	addSub(bar, emu, L("エミュレーション(&E)"))
+
+	// Operation menu (0.8.7): unified input settings, moved out of
+	// the Emulation menu. One dialog per player. The device select
+	// box lists the connected controllers (DirectInput / XInput /
+	// DS4) and the 8 function buttons remap a DirectInput pad's
+	// buttons. The old keyboard bind wizard is started from inside
+	// that dialog (it coexists).
+	op := popup()
+	addItem(op, idPad1Settings, L("1P操作設定"))
+	addItem(op, idPad2Settings, L("2P操作設定"))
+	addSub(bar, op, L("操作(&O)"))
 
 	pl := popup()
 	if len(app.plugins) == 0 {
@@ -591,6 +637,10 @@ func buildMenu() uintptr {
 	dbg := popup()
 	pAppendMenuW.Call(dbg, MF_STRING, idDebugOpen, uintptr(unsafe.Pointer(u16(L("デバッガを開く...")))))
 	pAppendMenuW.Call(dbg, MF_STRING, idAudioLog, uintptr(unsafe.Pointer(u16(L("音声ログを開く...")))))
+	// PPU trace (0.8.7 fix8): logs SCX/SCY/LCDC/STAT/WY/WX writes to
+	// logs/ppu_trace.log without stopping execution. The checkmark is
+	// refreshed by refreshMenuChecks().
+	pAppendMenuW.Call(dbg, MF_STRING, idPPUTrace, uintptr(unsafe.Pointer(u16(L("PPUトレース")))))
 	addSub(bar, dbg, L("ROMデバッグ(&D)"))
 
 	// ROM吸い出し（ROMデバッグの隣、ヘルプの左。UI Phase 7）。
@@ -678,9 +728,11 @@ func refreshMenuChecks() {
 	}
 	w, h := clientSize()
 	for i := 1; i <= 6; i++ {
-		check(idSizeBase+i, !app.fullscreen && w == 160*i && h == 144*i)
+		// The client is wider than the game by the sidebar (0.8.7 fix14).
+		check(idSizeBase+i, !app.fullscreen && w-romSidebarOffset() == 160*i && h == 144*i)
 	}
 	check(idFull, app.fullscreen)
+	check(idRomSidebar, romSidebarVisible())
 	choice := app.currentFilterChoice()
 	for i := 0; i < FilterCount; i++ {
 		check(idFilterBase+i, choice.builtin == i)
@@ -732,9 +784,10 @@ func refreshMenuChecks() {
 		check(idPluginBase+i, app.core == p)
 	}
 	loaded := app.core != nil
-	for _, id := range []int{idReset, idClose, idStateSave, idStateLoad, idDebugOpen, idAudioLog} {
+	for _, id := range []int{idReset, idClose, idStateSave, idStateLoad, idDebugOpen, idAudioLog, idPPUTrace} {
 		enable(id, loaded)
 	}
+	check(idPPUTrace, ppuTraceOn)
 	if !app.fullscreen {
 		pDrawMenuBar.Call(app.hwnd)
 	}
@@ -811,6 +864,15 @@ func setPaused(paused bool) {
 		dbgOnPause()
 	} else {
 		showOSD(L("再開"))
+		// fix7: remember the resume frame while the debugger is
+		// open, so a stop on the very next frame can be logged as
+		// an instant re-stop (a still-armed per-frame watchpoint
+		// looks exactly like "resume does nothing"). Covers every
+		// resume path (debugger Run/P, menu, P key) in one place.
+		if dbg.hwnd != 0 {
+			dbg.lastResumeFrame = app.totalFrame
+			dbg.resumeArmed = true
+		}
 	}
 	refreshMenuChecks()
 	updateTitle()
@@ -894,14 +956,24 @@ func loadROM(path string) {
 	app.romTitle = app.romBase
 	app.romCGB = gbIsCGB(data)
 	app.saveLock = lock
-	// Core Phase 8 Stage 3: an SGB game renders 256x224, so resize the
-	// window to the SGB base size on load. Other games keep the current
-	// window size (a manual resize survives a ROM reload).
-	if p.Call("emu_width") == 256 {
+	// Core Phase 8 Stage 3 (0.8.7 fix15): resize the window when
+	// the game's display size changes (SGB 256x224 vs 160x144, or
+	// an SGB game whose border never arrived -> cropped to
+	// 160x144). Other games keep the current window size (a manual
+	// resize survives a ROM reload).
+	if ew, eh := emuDisplaySize(); ew != app.effW || eh != app.effH {
 		setWindowScale(app.cfg.Scale)
 	}
 	p.Call("emu_set_audio_rate", audioRate)
 	p.Call("emu_set_time", uintptr(time.Now().Unix()))
+	// fix17: default palette per ROM type, from the CGB flag ($0143):
+	// DMG-only -> オリジナル, CGB-compatible -> ポケット, CGB-only
+	// and anything else -> keep the current palette. Runs once here,
+	// so a manual menu choice afterwards stays until the next ROM.
+	if idx, ok := autoPaletteForROM(data); ok {
+		app.cfg.Palette = idx
+		logf("palette auto: %s (CGB flag $%02X)", palettes[idx].Name, data[0x143])
+	}
 	applyPalette()
 	// battery save
 	if n := p.Call("emu_sram_size"); n > 0 {
@@ -925,6 +997,7 @@ func loadROM(path string) {
 	updateTitle()
 	dbgInvalidateMem()   // new ROM: re-seed the debugger's memory snapshot
 	audioLogInvalidate() // new ROM: re-seed the audio log's NR snapshot
+	layoutRomSidebar()   // 0.8.7 fix15: hide the » expand button now that a ROM is loaded
 }
 
 func addRecent(path string) {
@@ -987,6 +1060,7 @@ func closeROM() {
 	refreshMenuChecks()
 	updateTitle()
 	pInvalidateRect.Call(app.hwnd, 0, 1)
+	layoutRomSidebar() // 0.8.7 fix15: no ROM loaded, so show the » expand button again when the sidebar is hidden
 }
 
 func saveState() {
@@ -1184,6 +1258,16 @@ func bindPrompt() {
 	draw()
 }
 
+// startKeyBindWizard starts the keyboard bind wizard (the old
+// keyboard-only binding, kept alongside the unified input settings
+// dialog). It is invoked from the dialog's "キーボード設定..." button.
+func startKeyBindWizard() {
+	app.bindBackup = app.cfg.Keys
+	app.bindIdx = 0
+	app.keys = 0
+	bindPrompt()
+}
+
 // vkFromModifier turns the generic Shift/Ctrl/Alt code into the left/right specific one.
 func vkFromModifier(vk int, down bool) int {
 	l, r := 0xA0, 0xA1
@@ -1216,16 +1300,34 @@ func ctrlDown() bool {
 	return int16(r) < 0
 }
 
+func altDown() bool {
+	r, _, _ := pGetKeyState.Call(0x12)
+	return int16(r) < 0
+}
+
 func pollPad() {
-	// Unified controller selection (v0.7.0): each player reads from
-	// the device assigned to them by name (XInput or DualShock 4).
-	// An unassigned or disconnected device reads as 0; the keyboard
-	// still drives the player (app.keys).
+	// Unified input settings (0.8.7): each player reads from the
+	// device assigned to them by name (DirectInput, XInput or
+	// DualShock 4). An unassigned or disconnected device reads as 0;
+	// the keyboard still drives the player (app.keys).
 	app.padKeys = padKeysForPlayer(1)
 	if app.p2 != nil {
 		app.p2.padKeys = padKeysForPlayer(2)
 	}
 	ps4Tick()
+	// DirectInput pad button capture (0.8.7): while the unified
+	// input settings dialog waits for a button press, watch the
+	// device being remapped for a new press and assign it.
+	if app.padBindIdx >= 0 {
+		src, buttons, pov, x, y, found := joyDetectNewPress(app.padBindJoyID, app.padBindPrevButtons, app.padBindPrevPOV, app.padBindPrevX, app.padBindPrevY)
+		app.padBindPrevButtons = buttons
+		app.padBindPrevPOV = pov
+		app.padBindPrevX = x
+		app.padBindPrevY = y
+		if found {
+			padBindAssign(src)
+		}
+	}
 }
 
 // padConnected reports whether XInput controller index (0-3) is plugged in.
@@ -1299,6 +1401,23 @@ func setIR(on bool) {
 }
 
 func onKey(vk int, down, repeat bool) bool {
+	if app.padBindIdx >= 0 {
+		// DirectInput pad button capture (0.8.7): Esc cancels it;
+		// other keys are swallowed while waiting for a pad button
+		// (the capture is driven by the pad, not the keyboard).
+		if !down || repeat {
+			return true
+		}
+		if vk == 0x1B {
+			padBindCancel()
+			padUpdateFuncCombos()
+			if app.padWin != 0 {
+				setText(app.padStatusLabel, L("ボタンの割り当てを中止しました"))
+			}
+			return true
+		}
+		return true
+	}
 	if app.bindIdx >= 0 {
 		if !down || repeat {
 			return true
@@ -1513,15 +1632,6 @@ func command(id int) {
 	case id == idLinkStop:
 		stopLink()
 		showOSD(L("通信プレイを終了しました"))
-	case id == idKeyBind:
-		app.bindBackup = app.cfg.Keys
-		app.bindIdx = 0
-		app.keys = 0
-		bindPrompt()
-	case id == idKeyReset:
-		app.cfg.Keys = defaultConfig().Keys
-		saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
-		showOSD(L("キー設定を初期値に戻しました"))
 	case id == idClose:
 		closeROM()
 	case id == idExit:
@@ -1548,6 +1658,8 @@ func command(id int) {
 		setWindowScale(id - idSizeBase)
 	case id == idFull:
 		toggleFullscreen()
+	case id == idRomSidebar:
+		romSidebarToggle()
 	case id >= idFilterBase && id < idFilterBase+FilterCount:
 		filterSelect(filterChoice{builtin: id - idFilterBase})
 	case id >= idFilterPluginBase && id < idFilterPluginBase+len(app.filterMenu):
@@ -1627,6 +1739,8 @@ func command(id int) {
 		openDebugger()
 	case id == idAudioLog:
 		openAudioLog()
+	case id == idPPUTrace:
+		ppuTraceSet(!ppuTraceOn)
 	case id >= idDumpSysBase && id < idDumpSysBase+len(dumpAvailableSystems()):
 		// Dump system (0.8.7): remember the choice and show the
 		// checkmark. ROM dumps use it as DumperCart.system; save
@@ -1647,8 +1761,10 @@ func command(id int) {
 		} else {
 			showOSD(L("ミュート解除"))
 		}
-	case id == idPadSelect:
-		openPadSelectWindow()
+	case id == idPad1Settings:
+		openPadSettingsWindow(1)
+	case id == idPad2Settings:
+		openPadSettingsWindow(2)
 	case id == idTiltCalib:
 		tiltCalibOpen()
 	case id == idVolDialog:
@@ -1726,7 +1842,7 @@ func pluginInfoFrom(cores []*Plugin, carts []*cartExt, attached *cartExt, dumper
 }
 
 func keysHelp() string {
-	return L("ゲーム操作（初期設定。エミュレーション > キー設定... で変更可）\n  十字キー: 矢印キー\n  A: X    B: Z\n  START: Enter    SELECT: Backspace\n  Xboxコントローラー・PS4コントローラー対応（右トリガーで早送り）\n\n機能\n  Ctrl+O  ROMを開く（ウィンドウへのドラッグ&ドロップも可）\n  Ctrl+R  リセット\n  F5 / F7  ステートセーブ / ロード\n  1～9  スロット選択\n  Ctrl+1～6  画面サイズ\n  F9  フィルター切替\n  F11 / Alt+Enter  フルスクリーン（Escで解除）\n  Tab（長押し）  早送り\n  P  一時停止    M  ミュート\n  R（長押し）  赤外線リモコン（ちっちゃいエイリアン）\n  F2  通信プレイ中に操作する側（1P/2P）を切替")
+	return L("ゲーム操作（初期設定。操作 > 1P操作設定／2P操作設定で変更可）\n  十字キー: 矢印キー\n  A: X    B: Z\n  START: Enter    SELECT: Backspace\n  Xbox・PS4・DirectInputコントローラー対応（右トリガーで早送り）\n\n機能\n  Ctrl+O  ROMを開く（ウィンドウへのドラッグ&ドロップも可）\n  Ctrl+R  リセット\n  F5 / F7  ステートセーブ / ロード\n  1～9  スロット選択\n  Ctrl+1～6  画面サイズ\n  F9  フィルター切替\n  F11 / Alt+Enter  フルスクリーン（Escで解除）\n  Tab（長押し）  早送り\n  P  一時停止    M  ミュート\n  R（長押し）  赤外線リモコン（ちっちゃいエイリアン）\n  F2  通信プレイ中に操作する側（1P/2P）を切替")
 }
 
 // ------------------------------------------------------------------ wndproc
@@ -1735,6 +1851,11 @@ func wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	defer logPanic("window")
 	switch msg {
 	case WM_COMMAND:
+		// ROM sidebar (0.8.7 fix14): list double-click and the
+		// « / » buttons arrive here as control notifications.
+		if romSidebarWndCommand(wp, lp) {
+			return 0
+		}
 		command(loword(wp))
 		return 0
 	case WM_KEYDOWN, WM_KEYUP:
@@ -1780,7 +1901,15 @@ func wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			}
 		}
 		return 0
+	case WM_ACTIVATE:
+		// ROM sidebar (0.8.7 fix14): a ROM added to / removed from
+		// roms/ while the app runs shows up when the window is
+		// activated again (the refresh is a no-op when unchanged).
+		if loword(wp) == WA_ACTIVE || loword(wp) == WA_CLICKACTIVE {
+			romSidebarRefresh()
+		}
 	case WM_SIZE:
+		layoutRomSidebar()
 		refreshMenuChecks()
 		pInvalidateRect.Call(hwnd, 0, 0)
 		return 0
@@ -1813,6 +1942,37 @@ func run() {
 			}
 			if msg.Message == WM_QUIT {
 				return
+			}
+			// DirectInput pad button capture (0.8.7): Esc cancels the
+			// capture without closing the dialog. This is intercepted
+			// here, before IsDialogMessage (which would turn Esc into
+			// IDCANCEL and close the dialog) and before the key
+			// reaches the focused button.
+			if msg.Message == WM_KEYDOWN && msg.WParam == 0x1B && app.padBindIdx >= 0 {
+				padBindCancel()
+				padUpdateFuncCombos()
+				if app.padWin != 0 {
+					setText(app.padStatusLabel, L("ボタンの割り当てを中止しました"))
+				}
+				continue
+			}
+			// Debugger plain-key shortcuts (fix7): the debugger
+			// buttons show (&S) etc. mnemonics, but a plain letter
+			// key never reaches a dialog button, so pressing the
+			// keys looked like a frozen debugger. Handled here,
+			// before IsDialogMessage (which only maps Alt+letter).
+			if dbgKeyShortcut(&msg) {
+				continue
+			}
+			// ROM sidebar (0.8.7 fix14): Enter on the sidebar list
+			// loads the selected ROM. The list is a child window, so
+			// its keys never reach the main wndProc; intercept them
+			// here in the pump, before IsDialogMessage.
+			if msg.Message == WM_KEYDOWN && msg.WParam == 0x0D {
+				if focus, _, _ := pGetFocus.Call(); focus != 0 && focus == app.romSideList {
+					romSidebarLoadSelected()
+					continue
+				}
 			}
 			// Modeless child windows (volume slider / ROM picker /
 			// debugger / ROM dumper / controller selection / tilt
@@ -1871,6 +2031,17 @@ func run() {
 		tiltCalibFrameTick()
 		now := time.Now()
 		if app.core == nil || app.paused {
+			// DirectInput pad button capture (0.8.7 fix4): the
+			// unified input settings dialog's "press a button to
+			// assign it" capture is driven by pollPad(), which
+			// only ran on the emulated-frame path below. With no
+			// ROM loaded (or while paused) the loop never
+			// reached it, so a button press was never detected
+			// and the capture hung at "押下待機中...". Poll here
+			// too, so remapping works before a ROM is opened.
+			// pollPad only reads devices (and the capture state);
+			// padKeys is not consumed while no frame runs.
+			pollPad()
 			time.Sleep(15 * time.Millisecond)
 			next = now
 			dbgRefresh() // the debugger stays live while paused
@@ -1941,6 +2112,7 @@ func emulateFrame(fast bool) {
 		tiltTick() // extension carts: one tilt input per emulated frame
 		p.Call("emu_run_frame")
 		app.totalFrame++ // "リアル電池" counter: one emulated frame
+		ppuTraceDrain()  // fix8: PPU register writes -> logs/ppu_trace.log (no stop)
 		n := int(p.Call("emu_audio_read", uintptr(unsafe.Pointer(&app.audioBuf[0])), 8192))
 		if i == 0 && !fast && n > 0 {
 			vol := app.cfg.Volume
@@ -1954,6 +2126,17 @@ func emulateFrame(fast bool) {
 			app.audio.Push(app.audioBuf[:n*2], vol)
 		}
 		captureFrame()
+		// 0.8.7 fix15: an SGB game can transfer its border after
+		// boot (or lose it on reset), changing the display size
+		// mid-game. Resize the window when it changes, so the game
+		// keeps its scale. Not in fullscreen: the window must stay
+		// fullscreen; draw() scales to fill there. Cheap: two
+		// plugin calls and a compare per frame.
+		if !app.fullscreen {
+			if ew, eh := emuDisplaySize(); ew != app.effW || eh != app.effH {
+				setWindowScale(app.cfg.Scale)
+			}
+		}
 		draw()
 		if time.Since(app.sramTimer) > 3*time.Second {
 			app.sramTimer = time.Now()
@@ -1975,16 +2158,60 @@ func emulateFrame(fast bool) {
 
 func captureFrame() { app.shown = capture(app.core, &app.frame, &app.prev) }
 
+// emuDisplaySizeFor returns the size the game is actually shown at.
+// An SGB game whose border was never transferred renders a black
+// 256x224 frame with the 160x144 game in the middle (Tamagotchi:
+// verified 0/8576 border pixels non-black at 3600 frames). Showing
+// the empty border wastes most of the window, so the host crops to
+// the central game window instead (0.8.7 fix15). A transferred
+// border (any border data at all) keeps the full 256x224 frame.
+func emuDisplaySizeFor(p *Plugin) (int, int) {
+	if p == nil {
+		return 160, 144
+	}
+	w, h := int(p.Call("emu_width")), int(p.Call("emu_height"))
+	if w <= 0 || h <= 0 {
+		return 160, 144
+	}
+	if w == 256 && h == 224 && p.Has("emu_sgb_border_empty") && p.Call("emu_sgb_border_empty") != 0 {
+		return 160, 144
+	}
+	return w, h
+}
+
+func emuDisplaySize() (int, int) { return emuDisplaySizeFor(app.core) }
+
+// sgbCrop returns the source offset of the central 160x144 game
+// window inside a 256x224 SGB frame, and whether the frame should
+// be cropped (empty border). Pure, so it is unit-tested.
+func sgbCrop(rawW, rawH, effW, effH int) (sx, sy int, crop bool) {
+	if rawW == 256 && rawH == 224 && effW == 160 && effH == 144 {
+		return 48, 40, true
+	}
+	return 0, 0, false
+}
+
 // capture copies a core's framebuffer and applies the LCD ghosting setting.
 func capture(p *Plugin, frame *Image, prevp *[]uint32) *Image {
-	w, h := int(p.Call("emu_width")), int(p.Call("emu_height"))
+	rawW, rawH := int(p.Call("emu_width")), int(p.Call("emu_height"))
+	w, h := emuDisplaySizeFor(p)
 	ptr := p.Call("emu_framebuffer")
-	if ptr == 0 || w <= 0 || h <= 0 {
+	if ptr == 0 || rawW <= 0 || rawH <= 0 || w <= 0 || h <= 0 {
 		return nil
 	}
 	ensure(frame, w, h)
-	src := unsafe.Slice((*uint32)(unsafe.Pointer(ptr)), w*h)
-	copy(frame.Pix, src)
+	src := unsafe.Slice((*uint32)(unsafe.Pointer(ptr)), rawW*rawH)
+	if sx, sy, crop := sgbCrop(rawW, rawH, w, h); crop {
+		// Empty-border SGB frame: copy the central 160x144 game
+		// window at (48,40) row by row (0.8.7 fix15). The rest of
+		// capture (ghosting, filter) works on the cropped 160x144
+		// frame, which is a DMG LCD frame.
+		for y := 0; y < h; y++ {
+			copy(frame.Pix[y*w:(y+1)*w], src[(y+sy)*rawW+sx:(y+sy)*rawW+sx+w])
+		}
+	} else {
+		copy(frame.Pix, src)
+	}
 	// Core Phase 8 Stage 3: no LCD ghosting on SGB frames (256x224 is
 	// SNES output, not a DMG LCD).
 	// Filter plugins with the NO_GHOST cap (filter API v1, 0.8.6)
@@ -2027,21 +2254,36 @@ func draw() {
 	if cw <= 0 || ch <= 0 {
 		return
 	}
+	// ROM sidebar (0.8.7 fix14): the game area starts right of it.
+	gx := romSidebarOffset()
+	// 0.8.7 fix15: the strip above the sidebar list (0,0,gx,28)
+	// belongs to no child window and was never painted: draw()
+	// only paints x>=gx, and WM_ERASEBKGND is a no-op (returns 1).
+	// So whatever was there when the window opened (menu-bar ghost
+	// text, the no-ROM prompt drawn while the sidebar was hidden)
+	// stayed visible forever. Paint it white every frame, like the
+	// list below it. The « button is a child window, excluded from
+	// the parent DC by WS_CLIPCHILDREN (the hidden-sidebar » button
+	// staying visible over the game painting proves the clipping
+	// works), so this cannot cover the button.
+	if gx > 0 {
+		pPatBlt.Call(hdc, 0, 0, uintptr(gx), 28, 0x00FF0062) // WHITENESS
+	}
 	if app.core == nil || app.shown == nil {
-		pPatBlt.Call(hdc, 0, 0, uintptr(cw), uintptr(ch), BLACKNESS)
-		drawText(hdc, 16, 16, L("ROMを開いてください（Ctrl+O またはドラッグ&ドロップ）"))
+		pPatBlt.Call(hdc, uintptr(gx), 0, uintptr(cw-gx), uintptr(ch), BLACKNESS)
+		drawText(hdc, gx+16, 16, L("ROMを開いてください（Ctrl+O またはドラッグ&ドロップ）"))
 		drawOSD(hdc, cw, ch)
 		return
 	}
 	if app.p2 == nil || app.p2.shown == nil {
-		x, y, _, _ := drawScreen(hdc, app.shown, &app.work, app.core, &app.filterSess, 0, 0, cw, ch, app.totalFrame)
+		x, y, _, _ := drawScreen(hdc, app.shown, &app.work, app.core, &app.filterSess, gx, 0, cw-gx, ch, app.totalFrame)
 		drawStatus(hdc, x, y)
 		drawOSD(hdc, cw, ch)
 		return
 	}
-	half := (cw - 8) / 2
-	x1, y1, w1, h1 := drawScreen(hdc, app.shown, &app.work, app.core, &app.filterSess, 0, 0, half, ch, app.totalFrame)
-	x2, y2, w2, h2 := drawScreen(hdc, app.p2.shown, &app.p2.work, app.p2.core, &app.p2.filterSess, half+8, 0, cw-half-8, ch, app.totalFrame2)
+	half := (cw - gx - 8) / 2
+	x1, y1, w1, h1 := drawScreen(hdc, app.shown, &app.work, app.core, &app.filterSess, gx, 0, half, ch, app.totalFrame)
+	x2, y2, w2, h2 := drawScreen(hdc, app.p2.shown, &app.p2.work, app.p2.core, &app.p2.filterSess, gx+half+8, 0, cw-gx-half-8, ch, app.totalFrame2)
 	pPatBlt.Call(hdc, uintptr(half), 0, 8, uintptr(ch), BLACKNESS)
 	// mark the console the keyboard controls
 	mark := func(x, y, w, h int, on bool) {
@@ -2121,6 +2363,7 @@ func drawText(hdc uintptr, x, y int, s string) {
 
 func drawOSD(hdc uintptr, cw, ch int) {
 	if app.osd != "" && time.Now().Before(app.osdUntil) {
-		drawText(hdc, 12, ch-36, app.osd)
+		// ROM sidebar (0.8.7 fix14): keep the text out from under it.
+		drawText(hdc, romSidebarOffset()+12, ch-36, app.osd)
 	}
 }

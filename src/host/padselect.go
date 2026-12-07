@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -31,6 +32,7 @@ type padKind int
 const (
 	padXInput padKind = iota
 	padDS4
+	padDirectInput // DirectInput (WinMM) joystick, 0.8.7
 )
 
 type padDevice struct {
@@ -114,9 +116,10 @@ func enumerateDeviceInterfaces(classGUID guid) []devIface {
 }
 
 // enumeratePadDevices lists every controller currently visible to the
-// host: connected XInput devices (by index, with SetupDi names) and
-// detected DualShock 4s (by HID path). The order is XInput first (by
-// user index), then DS4s (by scan order).
+// host: connected XInput devices (by index, with SetupDi names),
+// detected DualShock 4s (by HID path) and DirectInput joysticks
+// (WinMM, by product name). The order is XInput first (by user
+// index), then DS4s (by scan order), then DirectInput (by WinMM ID).
 //
 // XInput names come from the XInput device-interface enumeration. The
 // Nth enumerated XInput interface is XInput user index N; this holds
@@ -181,6 +184,39 @@ func enumeratePadDevices() []padDevice {
 		if slot := ps4SlotByPath(path); slot >= 0 {
 			d.adopted = true
 		}
+		out = append(out, d)
+	}
+	// --- DirectInput (WinMM) joysticks (0.8.7) ---
+	// A WinMM joystick ID is transient (connection order), so the
+	// identity is the product name; the ID is resolved fresh on
+	// every read (joyIDForName).
+	//
+	// Exception: when two devices report the SAME product name
+	// (e.g. the generic "Microsoft PC ジョイスティック ドライバー"
+	// reported both by a no-name Saturn-style pad and by a DualShock
+	// 4 in WinMM), a name identity cannot tell them apart — every
+	// entry would read the first device, so the second pad could
+	// never be selected or read (its D-pad "doesn't work"). Those
+	// devices get index identities (dinput#<joyID>) instead, and the
+	// detail shows the WinMM ID, so the list entries are distinct
+	// and each reads its own physical device. A stored name identity
+	// from before this change matches neither entry; re-select the
+	// device in the dialog once after updating.
+	joyDevs := joyEnumerate()
+	nameCount := make(map[string]int, len(joyDevs))
+	for _, jd := range joyDevs {
+		nameCount[jd.name]++
+	}
+	for _, jd := range joyDevs {
+		name := jd.name
+		id := padIDForDirectInput(name)
+		detail := "DirectInput"
+		if nameCount[name] > 1 {
+			id = padIDForDirectInputIndex(jd.id)
+			detail = fmt.Sprintf("DirectInput #%d", jd.id)
+		}
+		d := padDevice{kind: padDirectInput, index: jd.id, connected: true,
+			id: id, name: name, detail: detail}
 		out = append(out, d)
 	}
 	// Identical display names get a suffix so two of the same pad stay
@@ -300,6 +336,30 @@ func padKeysForPlayer(player int) uint32 {
 		return readPad(n)
 	case "ds4":
 		return ps4PadKeysForPath(arg)
+	case "dinput":
+		// DirectInput (WinMM): resolve the transient joystick ID
+		// from the product name on every read. The name identity is
+		// its own fallback key for the button mapping.
+		if joyID, ok := joyIDForName(arg); ok {
+			return readJoy(joyID, id, arg)
+		}
+		return 0
+	case "dinput-index":
+		n, err := strconv.Atoi(arg)
+		if err != nil {
+			return 0
+		}
+		// The WinMM joystick ID is transient; pass the product name
+		// too so the button mapping is found by name when the ID
+		// changed since the mapping was saved (fix5).
+		name := ""
+		for _, d := range padCache {
+			if d.kind == padDirectInput && d.index == n {
+				name = d.name
+				break
+			}
+		}
+		return readJoy(n, id, name)
 	}
 	return 0
 }
@@ -316,6 +376,9 @@ func padKeysForPlayer(player int) uint32 {
 //   - A fresh install (no pad keys at all) auto-assigns the first
 //     connected device to 1P, keeping the old out-of-the-box behaviour
 //     (an Xbox-style pad drives 1P without opening the dialog).
+//   - A stored identity whose device is gone is re-resolved by the
+//     remembered display name (fix9, resolvePadDevices), so the
+//     player does not have to re-select the device every launch.
 //
 // The migrated assignment is saved immediately so it is not redone.
 func migratePadConfig() {
@@ -394,20 +457,124 @@ func migratePadConfig() {
 			}
 		}
 	}
+	// Remember the last used controller (fix9): a stored identity
+	// whose device is gone (its WinMM joystick ID changed since the
+	// last launch, a DS4 moved to another USB port) is re-resolved
+	// by the remembered display name, so the player does not have
+	// to re-select the device in the dialog every launch. See
+	// resolvePadDevices.
+	if resolvePadDevices(cfg, devs) {
+		migrated = true
+	}
 	if migrated {
 		saveConfig(filepath.Join(app.exeDir, "config.ini"), *cfg)
 	}
 }
 
-// --- controller selection dialog (modeless) ---------------------------
+// padBaseName strips the duplicate-name suffix (" #2") that
+// enumeratePadDevices adds when two devices share a name and a
+// detail, so a remembered name still matches after the suffix moved
+// to the other device.
+func padBaseName(name string) string {
+	if i := strings.LastIndex(name, " #"); i >= 0 {
+		if _, err := strconv.Atoi(name[i+2:]); err == nil {
+			return name[:i]
+		}
+	}
+	return name
+}
+
+// resolvePadDevices re-resolves the stored 1P/2P assignments against
+// the connected devices, once, at startup (fix9: remember the last
+// used controller). The identity (pad1=/pad2=) is tried first; when
+// the device is gone, the remembered display name (pad1name=/
+// pad2name=) is tried next — the same idea as the fix5 button-mapping
+// fallback. The other player's device is never stolen. A player whose
+// device is not found at all keeps the stored identity (shown as
+// "name（未接続）") and falls back to the keyboard. Returns true
+// when an assignment changed.
+//
+// A player whose identity is empty but whose name is set is also
+// resolved by name (fix10): a config with pad1= empty and pad1name=
+// set (リコ's config, 2026-12-08) was skipped entirely by the old
+// "empty id means skip" check, so the controller was never
+// remembered. Only a player with neither an id nor a name is
+// skipped now.
+func resolvePadDevices(cfg *Config, devs []padDevice) bool {
+	changed := false
+	byID := func(id string) (padDevice, bool) {
+		for _, d := range devs {
+			if d.id == id {
+				return d, true
+			}
+		}
+		return padDevice{}, false
+	}
+	ids := [2]string{cfg.Pad1, cfg.Pad2}
+	names := [2]string{cfg.Pad1Name, cfg.Pad2Name}
+	for p := 0; p < 2; p++ {
+		if ids[p] == "" && names[p] == "" {
+			continue
+		}
+		if ids[p] != "" {
+			if _, ok := byID(ids[p]); ok {
+				continue
+			}
+		}
+		if names[p] == "" {
+			continue
+		}
+		other := ids[1-p]
+		for _, d := range devs {
+			if d.id == other {
+				continue
+			}
+			if padBaseName(d.name) == padBaseName(names[p]) {
+				oldID := ids[p]
+				if p == 0 {
+					cfg.Pad1, cfg.Pad1Name = d.id, d.name
+				} else {
+					cfg.Pad2, cfg.Pad2Name = d.id, d.name
+				}
+				ids[p] = d.id
+				if oldID == "" {
+					logf("controller: %dP device id empty; found by name as %s (%s)", p+1, d.name, d.id)
+				} else {
+					logf("controller: %dP device %q not found by id; found by name as %s (%s)", p+1, names[p], d.name, d.id)
+				}
+				changed = true
+				break
+			}
+		}
+	}
+	return changed
+}
+
+// --- unified input settings dialog (modeless) ---------------------------
+// One dialog per player, opened from the menu ("1P操作設定" /
+// "2P操作設定"). It combines input-device selection (a select box
+// listing the connected devices) and pad button assignment (a button
+// per function: clicking one enters "waiting for a button press" and
+// the pressed pad button is assigned). The old keyboard bind
+// wizard is not removed: it is started from the "キーボード設定..."
+// button inside this dialog, so the two coexist (0.8.7).
+//
+// Why buttons, not select boxes, for the functions: a select box
+// shows a dropdown arrow and technical source names ("ボタン 2",
+// "POV 上") that say nothing about which physical button that is,
+// and the dropdown could open instead of starting the capture. A
+// button labelled with the current assignment is unambiguous:
+// click "上", press the controller's up, and it is assigned. Any
+// function can be assigned to any physical button — a Saturn-style
+// pad has no Select button, so Select goes on C or Z, for example.
 
 var padWinClassRegistered bool
 
 const (
-	idPadSet1    = 101 // assign the selected device to 1P
-	idPadSet2    = 102 // assign the selected device to 2P
-	idPadClear   = 103 // remove the selected device's assignment
-	idPadRefresh = 104 // re-enumerate devices
+	idPadRefresh  = 104 // re-enumerate devices
+	idPadKeyBind  = 105 // start the keyboard bind wizard
+	idPadDevCombo = 201 // device select box
+	idPadFuncBase = 210 // first function button id (210..217, one per row)
 )
 
 func registerPadClass() {
@@ -433,17 +600,22 @@ func registerPadClass() {
 	padWinClassRegistered = true
 }
 
-// openPadSelectWindow opens the controller selection dialog (modeless).
-// If it is already open it is brought to the front and refreshed.
-func openPadSelectWindow() {
+// openPadSettingsWindow opens the unified input settings dialog for a
+// player (1 or 2). If it is already open it switches to that player,
+// refreshes, and is brought to the front.
+func openPadSettingsWindow(player int) {
+	if player != 1 && player != 2 {
+		player = 1
+	}
 	if app.padWin != 0 {
-		padRefreshList()
+		app.padDlgPlayer = player
+		padRefreshDialog()
 		pSetForegroundWindow.Call(app.padWin)
 		return
 	}
 	registerPadClass()
 	hinst, _, _ := pGetModuleHandleW.Call(0)
-	r := RECT{0, 0, 440, 312}
+	r := RECT{0, 0, 460, 416}
 	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&r)), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 0, 0)
 	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
 	var mr RECT
@@ -456,8 +628,9 @@ func openPadSelectWindow() {
 	if y < 0 {
 		y = 0
 	}
+	app.padDlgPlayer = player
 	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("MusashiGBPadWindow"))),
-		uintptr(unsafe.Pointer(u16(L("コントローラーの設定")))),
+		uintptr(unsafe.Pointer(u16(""))),
 		WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_VISIBLE, uintptr(x), uintptr(y), uintptr(w), uintptr(h),
 		app.hwnd, 0, hinst, 0)
 	if hwnd == 0 {
@@ -465,35 +638,50 @@ func openPadSelectWindow() {
 	}
 	app.padWin = hwnd
 	app.padP1Label, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(""))), WS_CHILD|WS_VISIBLE, 12, 10, 416, 16, hwnd, 0, hinst, 0)
+		uintptr(unsafe.Pointer(u16(""))), WS_CHILD|WS_VISIBLE, 12, 10, 436, 16, hwnd, 0, hinst, 0)
 	app.padP2Label, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(""))), WS_CHILD|WS_VISIBLE, 12, 30, 416, 16, hwnd, 0, hinst, 0)
-	app.padHint, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(L("検出したコントローラーを選んで 1P／2P に割り当ててください")))), WS_CHILD|WS_VISIBLE, 12, 52, 416, 16, hwnd, 0, hinst, 0)
-	app.padList, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("LISTBOX"))),
-		0, WS_CHILD|WS_VISIBLE|WS_BORDER|WS_VSCROLL|WS_TABSTOP|LBS_NOTIFY,
-		12, 74, 416, 190, hwnd, 0, hinst, 0)
-	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("1Pに設定")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,
-		12, 276, 88, 24, hwnd, uintptr(idPadSet1), hinst, 0)
-	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("2Pに設定")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-		108, 276, 88, 24, hwnd, uintptr(idPadSet2), hinst, 0)
-	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("割り当て解除")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-		204, 276, 88, 24, hwnd, uintptr(idPadClear), hinst, 0)
+		uintptr(unsafe.Pointer(u16(""))), WS_CHILD|WS_VISIBLE, 12, 30, 436, 16, hwnd, 0, hinst, 0)
+	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
+		uintptr(unsafe.Pointer(u16(L("使用機器:")))), WS_CHILD|WS_VISIBLE, 12, 56, 60, 16, hwnd, 0, hinst, 0)
+	app.padDevCombo, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("COMBOBOX"))),
+		0, WS_CHILD|WS_VISIBLE|WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL,
+		76, 52, 300, 150, hwnd, uintptr(idPadDevCombo), hinst, 0)
 	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
 		uintptr(unsafe.Pointer(u16(L("更新")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-		300, 276, 56, 24, hwnd, uintptr(idPadRefresh), hinst, 0)
+		384, 52, 64, 24, hwnd, uintptr(idPadRefresh), hinst, 0)
+	app.padHint, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
+		uintptr(unsafe.Pointer(u16(L("機器を選ぶとこのプレイヤーに割り当てられます")))), WS_CHILD|WS_VISIBLE, 12, 82, 436, 16, hwnd, 0, hinst, 0)
+	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
+		uintptr(unsafe.Pointer(u16(L("ボタンの割り当て（DirectInput の機器のみ変更できます）")))), WS_CHILD|WS_VISIBLE, 12, 106, 436, 16, hwnd, 0, hinst, 0)
+	for r := 0; r < 8; r++ {
+		bit := bindOrder[r]
+		y := 126 + r*28
+		_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
+			uintptr(unsafe.Pointer(u16(L(bindNames[bit])))), WS_CHILD|WS_VISIBLE, 12, uintptr(y+2), 60, 16, hwnd, 0, hinst, 0)
+		// A button (not a select box): its text is the assigned
+		// source, and clicking it starts waiting for a pad button
+		// press. A select box would show a dropdown arrow and
+		// technical names ("ボタン 2") that say nothing about which
+		// physical button that is.
+		btn, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
+			0, WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
+			76, uintptr(y), 300, 24, hwnd, uintptr(idPadFuncBase+r), hinst, 0)
+		app.padFuncButtons[r] = btn
+	}
+	app.padStatusLabel, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
+		uintptr(unsafe.Pointer(u16(""))), WS_CHILD|WS_VISIBLE, 12, 352, 436, 16, hwnd, 0, hinst, 0)
+	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
+		uintptr(unsafe.Pointer(u16(L("キーボード設定...")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
+		12, 380, 140, 24, hwnd, uintptr(idPadKeyBind), hinst, 0)
 	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
 		uintptr(unsafe.Pointer(u16(L("閉じる")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-		364, 276, 64, 24, hwnd, uintptr(IDCANCEL), hinst, 0)
-	padRefreshList()
+		384, 380, 64, 24, hwnd, uintptr(IDCANCEL), hinst, 0)
+	padRefreshDialog()
 }
 
-// padDeviceLabel is one listbox row: name (detail・state), plus the
-// player it is assigned to, if any.
-func padDeviceLabel(d padDevice) string {
+// padDeviceComboLabel is one device select box row: name
+// (detail・state), plus the player it is assigned to, if any.
+func padDeviceComboLabel(d padDevice) string {
 	state := L("接続中")
 	if d.kind == padDS4 && !d.adopted {
 		state = L("検出済み")
@@ -508,107 +696,260 @@ func padDeviceLabel(d padDevice) string {
 	return s
 }
 
-// padRefreshList re-enumerates devices and rebuilds the dialog list and
-// the assignment labels. It is a no-op when the dialog is not open.
-func padRefreshList() {
-	if app.padWin == 0 || app.padList == 0 {
+// padRefreshDialog re-enumerates devices and rebuilds the dialog: the
+// title, the current player's assignment label (the other player's row
+// is hidden), the device select box, and the function
+// buttons for the currently selected device. It is a no-op when
+// the dialog is not open. It also ends any button capture in progress
+// (the device may have changed).
+func padRefreshDialog() {
+	if app.padWin == 0 || app.padDevCombo == 0 {
 		return
 	}
-	padRefreshDevices(true)
-	sendMsg(app.padList, LB_RESETCONTENT, 0, 0)
-	app.padListDevs = nil
-	for _, d := range padCache {
-		sendMsg(app.padList, LB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(padDeviceLabel(d)))))
-		app.padListDevs = append(app.padListDevs, d)
+	padBindCancel()
+	title := "1P操作設定"
+	if app.padDlgPlayer == 2 {
+		title = "2P操作設定"
 	}
-	if len(app.padListDevs) == 0 {
-		sendMsg(app.padList, LB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(L("コントローラーが見つかりません")))))
+	setText(app.padWin, L(title))
+	// Only the player this dialog configures is shown: the other
+	// player's row is hidden so the dialog stays readable (0.8.7).
+	// The visible row is always at the top (y=10).
+	if app.padDlgPlayer == 2 {
+		setText(app.padP2Label, fmt.Sprintf("2P: %s", padDisplayName(app.cfg.Pad2, app.cfg.Pad2Name)))
+		pSetWindowPos.Call(app.padP2Label, 0, 12, 10, 436, 16, SWP_NOZORDER)
+		pShowWindow.Call(app.padP1Label, SW_HIDE)
+		pShowWindow.Call(app.padP2Label, SW_SHOW)
 	} else {
-		sendMsg(app.padList, LB_SETCURSEL, 0, 0)
+		setText(app.padP1Label, fmt.Sprintf("1P: %s", padDisplayName(app.cfg.Pad1, app.cfg.Pad1Name)))
+		pSetWindowPos.Call(app.padP1Label, 0, 12, 10, 436, 16, SWP_NOZORDER)
+		pShowWindow.Call(app.padP2Label, SW_HIDE)
+		pShowWindow.Call(app.padP1Label, SW_SHOW)
 	}
-	setText(app.padP1Label, fmt.Sprintf("1P: %s", padDisplayName(app.cfg.Pad1, app.cfg.Pad1Name)))
-	setText(app.padP2Label, fmt.Sprintf("2P: %s", padDisplayName(app.cfg.Pad2, app.cfg.Pad2Name)))
-	padUpdateButtons()
+	padRefreshDevices(true)
+	sendMsg(app.padDevCombo, CB_RESETCONTENT, 0, 0)
+	app.padComboDevs = nil
+	sendMsg(app.padDevCombo, CB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(L("キーボードのみ")))))
+	app.padComboDevs = append(app.padComboDevs, padDevice{})
+	curID := app.cfg.Pad1
+	if app.padDlgPlayer == 2 {
+		curID = app.cfg.Pad2
+	}
+	sel := 0
+	for _, d := range padCache {
+		sendMsg(app.padDevCombo, CB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(padDeviceComboLabel(d)))))
+		app.padComboDevs = append(app.padComboDevs, d)
+		if d.id != "" && d.id == curID {
+			sel = len(app.padComboDevs) - 1
+		}
+	}
+	sendMsg(app.padDevCombo, CB_SETCURSEL, uintptr(sel), 0)
+	padUpdateFuncCombos()
 }
 
-// padSelectedDevice returns the device currently selected in the list,
-// or false when nothing (or the "no controllers" row) is selected.
+// padSelectedDevice returns the device currently chosen in the device
+// select box, or false for "keyboard only" (index 0).
 func padSelectedDevice() (padDevice, bool) {
-	if app.padWin == 0 || app.padList == 0 {
+	if app.padWin == 0 || app.padDevCombo == 0 {
 		return padDevice{}, false
 	}
-	sel := int(sendMsg(app.padList, LB_GETCURSEL, 0, 0))
-	if sel < 0 || sel >= len(app.padListDevs) {
+	sel := int(sendMsg(app.padDevCombo, CB_GETCURSEL, 0, 0))
+	if sel <= 0 || sel >= len(app.padComboDevs) {
 		return padDevice{}, false
 	}
-	return app.padListDevs[sel], true
+	return app.padComboDevs[sel], true
 }
 
-// padUpdateButtons enables the action buttons for the current selection:
-// assign buttons need a device selected; remove needs the selected
-// device to be assigned to 1P or 2P.
-func padUpdateButtons() {
+// padUpdateFuncCombos rebuilds the 8 function buttons for the
+// device currently chosen in the device select box: each button
+// shows the source assigned to that function ("POV 上", "ボタン 2",
+// "Y軸 上", "未設定"). They are enabled only for a DirectInput
+// device (XInput/DS4 use a fixed mapping); for keyboard-only they
+// show the default mapping, disabled. The row being captured shows
+// "押下待機中..." instead of its assignment.
+func padUpdateFuncCombos() {
 	if app.padWin == 0 {
 		return
 	}
 	d, ok := padSelectedDevice()
-	enableCtl := func(id int, on bool) {
-		h, _, _ := pGetDlgItem.Call(app.padWin, uintptr(id))
-		if h != 0 {
-			v := uintptr(0)
-			if on {
-				v = 1
-			}
-			pEnableWindow.Call(h, v)
+	remap := ok && d.kind == padDirectInput
+	var m [8]int
+	if ok {
+		m = padMapForDevice(d.id, d.name)
+	} else {
+		m = defaultPadMap()
+	}
+	for r := 0; r < 8; r++ {
+		btn := app.padFuncButtons[r]
+		if btn == 0 {
+			continue
+		}
+		bit := bindOrder[r]
+		if app.padBindIdx == bit {
+			setText(btn, L("押下待機中..."))
+		} else {
+			setText(btn, padSrcLabel(m[bit]))
+		}
+		pEnableWindow.Call(btn, boolToUintptr(remap))
+	}
+	if app.padBindIdx >= 0 {
+		return // a capture is in progress: keep its status text
+	}
+	if !ok {
+		setText(app.padStatusLabel, L("キーボードのみ：パッドのボタン割り当てはありません"))
+	} else if d.kind == padDirectInput {
+		setText(app.padStatusLabel, L("ボタンをクリックして、割り当てたいパッドのボタンを押してください"))
+	} else {
+		setText(app.padStatusLabel, L("XInput／DS4 は固定の割り当てです（変更できません）"))
+	}
+}
+
+// padAssignSelectedDevice assigns the device chosen in the device
+// select box to the player the dialog is configuring (or clears the
+// assignment for "keyboard only"), saves the config, and refreshes
+// the dialog.
+func padAssignSelectedDevice() {
+	padBindCancel()
+	if app.padDlgPlayer == 1 {
+		if d, ok := padSelectedDevice(); ok {
+			app.cfg.Pad1, app.cfg.Pad1Name = d.id, d.name
+			logf("controller: player 1 -> %s (%s)", d.name, d.id)
+			showOSD(fmt.Sprintf(L("1P: %s に設定しました"), d.name))
+		} else {
+			app.cfg.Pad1, app.cfg.Pad1Name = "", ""
+			logf("controller: player 1 -> none (keyboard only)")
+			showOSD(L("1P: キーボードのみにしました"))
+		}
+	} else {
+		if d, ok := padSelectedDevice(); ok {
+			app.cfg.Pad2, app.cfg.Pad2Name = d.id, d.name
+			logf("controller: player 2 -> %s (%s)", d.name, d.id)
+			showOSD(fmt.Sprintf(L("2P: %s に設定しました"), d.name))
+		} else {
+			app.cfg.Pad2, app.cfg.Pad2Name = "", ""
+			logf("controller: player 2 -> none (keyboard only)")
+			showOSD(L("2P: キーボードのみにしました"))
 		}
 	}
-	enableCtl(idPadSet1, ok)
-	enableCtl(idPadSet2, ok)
-	assigned := ok && (d.id == app.cfg.Pad1 || d.id == app.cfg.Pad2)
-	enableCtl(idPadClear, assigned)
+	saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
+	padRefreshDialog()
 }
 
-// padAssignSelected assigns the selected device to a player (1 or 2),
-// saves the config, and refreshes the dialog.
-func padAssignSelected(player int) {
-	d, ok := padSelectedDevice()
-	if !ok {
+// padBindStart begins waiting for a pad button press for the function
+// in row r (bit bindOrder[r]) on the currently selected DirectInput
+// device. The function button shows "押下待機中..." and the status
+// shows which function is waiting. It is a no-op when no capture
+// can start (no DirectInput device, device unplugged, or a capture
+// already in progress). Any physical button can be assigned to any
+// function — a Saturn-style pad has no Select button, so Select goes
+// on C or Z, for example.
+func padBindStart(row int) {
+	if app.padBindIdx >= 0 || row < 0 || row >= 8 {
 		return
 	}
-	if player == 1 {
-		app.cfg.Pad1, app.cfg.Pad1Name = d.id, d.name
-	} else {
-		app.cfg.Pad2, app.cfg.Pad2Name = d.id, d.name
+	d, ok := padSelectedDevice()
+	if !ok || d.kind != padDirectInput {
+		return
 	}
-	saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
-	logf("controller: player %d -> %s (%s)", player, d.name, d.id)
-	showOSD(fmt.Sprintf(L("%dP: %s に設定しました"), player, d.name))
-	padRefreshList()
+	// Use the WinMM ID captured at enumeration time (d.index): the
+	// device the user sees in the list. Resolving by product name
+	// (joyIDForName) always returns the first device with that name,
+	// so with two same-named devices the second pad could never be
+	// captured — presses on it are never detected, and the dialog
+	// said "機器が見つかりません" even though the device was
+	// connected. Fall back to name lookup only when the stored
+	// index is out of range.
+	joyID := d.index
+	if joyID < 0 || joyID > 15 {
+		if kind, arg, ok := parsePadID(d.id); ok {
+			switch kind {
+			case "dinput":
+				var found bool
+				joyID, found = joyIDForName(arg)
+				if !found {
+					setText(app.padStatusLabel, L("機器が見つかりません（再接続して更新してください）"))
+					return
+				}
+			case "dinput-index":
+				n, err := strconv.Atoi(arg)
+				if err != nil {
+					return
+				}
+				joyID = n
+			default:
+				return
+			}
+		} else {
+			return
+		}
+	}
+	// Verify the device still answers before starting the capture.
+	buttons, pov, x, y, ok := joyReadRaw(joyID)
+	if !ok {
+		setText(app.padStatusLabel, L("機器が見つかりません（再接続して更新してください）"))
+		return
+	}
+	bit := bindOrder[row]
+	app.padBindIdx = bit
+	app.padBindRow = row
+	app.padBindDevice = d.id
+	app.padBindDeviceName = d.name
+	app.padBindJoyID = joyID
+	app.padBindBackup = padMapForDevice(d.id, d.name)
+	// Seed the edge detector with the current raw state so a button
+	// already held down is not treated as a new press.
+	app.padBindPrevButtons = buttons
+	app.padBindPrevPOV = pov
+	app.padBindPrevX = x
+	app.padBindPrevY = y
+	setText(app.padFuncButtons[row], L("押下待機中..."))
+	setText(app.padStatusLabel, fmt.Sprintf(L("「%s」のボタン押下待機中...（Escで中止）"), L(bindNames[bit])))
 }
 
-// padClearSelected removes the selected device's assignment (whichever
-// player holds it), saves the config, and refreshes the dialog.
-func padClearSelected() {
-	d, ok := padSelectedDevice()
-	if !ok {
+// padBindCancel ends a button capture without changing the mapping
+// (Esc, device change, or dialog close). It only clears the state;
+// the caller refreshes the dialog display.
+func padBindCancel() {
+	if app.padBindIdx < 0 {
 		return
 	}
-	cleared := 0
-	if d.id == app.cfg.Pad1 {
-		app.cfg.Pad1, app.cfg.Pad1Name = "", ""
-		cleared = 1
-	}
-	if d.id == app.cfg.Pad2 {
-		app.cfg.Pad2, app.cfg.Pad2Name = "", ""
-		cleared = 2
-	}
-	if cleared == 0 {
+	app.padBindIdx = -1
+}
+
+// padBindAssign assigns the pressed source to the function being
+// captured, saves the config, and ends the capture. It is called from
+// the main loop (pollPad) when a new button press is detected on the
+// device being remapped. The same source is cleared from any other
+// function first, so one button never drives two functions.
+func padBindAssign(src int) {
+	if app.padBindIdx < 0 {
 		return
+	}
+	bit := app.padBindIdx
+	id := app.padBindDevice
+	m := padMapForDevice(id, app.padBindDeviceName)
+	for i := range m {
+		if m[i] == src {
+			m[i] = -1
+		}
+	}
+	m[bit] = src
+	padMapSet(id, m)
+	// Also store under the product-name identity (fix5): the WinMM
+	// joystick ID in a dinput#<n> identity can change next session,
+	// but the name does not, so the mapping is found by name when
+	// the exact key misses. For a name identity this is the same key.
+	if name := app.padBindDeviceName; name != "" {
+		padMapSet(padIDForDirectInput(padMapName(name)), m)
 	}
 	saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
-	logf("controller: player %d -> none (removed %s)", cleared, d.name)
-	showOSD(fmt.Sprintf(L("%dP: コントローラーの割り当てを外しました"), cleared))
-	padRefreshList()
+	logf("controller: remap %s bit %d -> source %d", id, bit, src)
+	app.padBindIdx = -1
+	if app.padWin != 0 {
+		padUpdateFuncCombos()
+		setText(app.padStatusLabel, fmt.Sprintf(L("「%s」を %s に割り当てました"), L(bindNames[bit]), padSrcLabel(src)))
+	}
+	showOSD(fmt.Sprintf(L("「%s」を %s に割り当てました"), L(bindNames[bit]), padSrcLabel(src)))
 }
 
 func padWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
@@ -617,43 +958,68 @@ func padWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	case WM_COMMAND:
 		id := loword(wp)
 		code := hiword(wp)
-		if lp == app.padList && code == LBN_DBLCLK {
-			// Double-click assigns to 1P (the common case).
-			padAssignSelected(1)
-			return 0
-		}
-		if lp == app.padList && code == LBN_SELCHANGE {
-			padUpdateButtons()
-			return 0
+		switch {
+		case id == idPadDevCombo:
+			switch code {
+			case CBN_DROPDOWN:
+				// Re-enumerate before the list shows, so the
+				// dropdown always lists the connected devices.
+				padRefreshDialog()
+				return 0
+			case CBN_SELCHANGE:
+				padAssignSelectedDevice()
+				return 0
+			}
+		case id >= idPadFuncBase && id < idPadFuncBase+8:
+			row := id - idPadFuncBase
+			if code == BN_CLICKED {
+				// A button, not a select box: clicking it enters
+				// "waiting for a button press" (no dropdown to
+				// suppress, no list to pick from). The pressed pad
+				// button is assigned to this function.
+				padBindStart(row)
+				return 0
+			}
 		}
 		switch id {
-		case idPadSet1:
-			padAssignSelected(1)
-			return 0
-		case idPadSet2:
-			padAssignSelected(2)
-			return 0
-		case idPadClear:
-			padClearSelected()
-			return 0
 		case idPadRefresh:
-			padRefreshList()
+			padRefreshDialog()
+			return 0
+		case idPadKeyBind:
+			// Close the dialog, then start the keyboard bind wizard
+			// (the old keyboard bind coexists with the new UI).
+			pDestroyWindow.Call(hwnd)
+			startKeyBindWizard()
 			return 0
 		case IDCANCEL:
 			pDestroyWindow.Call(hwnd)
 			return 0
+		}
+	case WM_KEYDOWN:
+		if wp == 0x1B { // VK_ESCAPE
+			if app.padBindIdx >= 0 {
+				padBindCancel()
+				padUpdateFuncCombos()
+				setText(app.padStatusLabel, L("ボタンの割り当てを中止しました"))
+				return 0
+			}
 		}
 	case WM_CLOSE:
 		pDestroyWindow.Call(hwnd)
 		return 0
 	case WM_DESTROY:
 		if hwnd == app.padWin {
+			padBindCancel()
 			app.padWin = 0
-			app.padList = 0
+			app.padDevCombo = 0
 			app.padP1Label = 0
 			app.padP2Label = 0
 			app.padHint = 0
-			app.padListDevs = nil
+			app.padStatusLabel = 0
+			for i := range app.padFuncButtons {
+				app.padFuncButtons[i] = 0
+			}
+			app.padComboDevs = nil
 		}
 		return 0
 	}

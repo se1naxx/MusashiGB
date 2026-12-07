@@ -3,9 +3,11 @@
 package main
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
+	"unsafe"
 )
 
 // copyTestFilterDLL copies the real LCD filter DLL into dir under
@@ -249,6 +251,38 @@ func TestFilterCallerBatteryLevelAbsent(t *testing.T) {
 	}
 	if got := c.batteryLevel(0); got != 1000 {
 		t.Errorf("batteryLevel with no session = %d, want 1000", got)
+	}
+}
+
+// TestFilterCallerBatteryLevelShortTable: a 40-byte FilterApi table
+// (Real Battery 1.2, no batteryLevel) must not crash the first
+// frame. The 8 bytes past the table read as garbage — that DLL gave
+// -1 — and the old code stored the garbage as fnBatteryLevel, which
+// the == 0 guard cannot catch, so SyscallN jumped to -1
+// (0xc0000005 at 0xffffffffffffffff). newFilterWindowsCaller must
+// leave fnBatteryLevel 0 for a short table, so batteryLevel()
+// reports full (1000).
+func TestFilterCallerBatteryLevelShortTable(t *testing.T) {
+	// Fake 40-byte table, with 0xFF bytes past its end (the garbage
+	// Real Battery 1.2's memory gave for the missing pointer).
+	var raw [48]byte
+	binary.LittleEndian.PutUint32(raw[4:8], 40) // structSize
+	for _, off := range []int{8, 16, 24, 32} {
+		binary.LittleEndian.PutUint64(raw[off:off+8], 0x1000)
+	}
+	for i := 40; i < 48; i++ {
+		raw[i] = 0xFF
+	}
+	p := &filterPlugin{
+		funcs: filterFuncsPresent(40),
+		api:   uintptr(unsafe.Pointer(&raw[0])),
+	}
+	c := newFilterWindowsCaller(p)
+	if c.fnBatteryLevel != 0 {
+		t.Fatalf("fnBatteryLevel = %#x, want 0 (short table must not yield a pointer)", c.fnBatteryLevel)
+	}
+	if got := c.batteryLevel(12345); got != 1000 {
+		t.Errorf("batteryLevel = %d, want 1000", got)
 	}
 }
 

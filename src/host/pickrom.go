@@ -14,14 +14,17 @@ import (
 
 // ROM picker (UI Phase 2).
 //
-// At startup with no ROM argument (and from File > "roms フォルダから選ぶ..."),
-// list the .gb/.gbc files in roms/ (plus loose ROMs next to the exe) in a
-// modeless GUI list window, following gb-from-scratch's pick_rom() rules:
+// From File > "roms フォルダから選ぶ...", list the .gb/.gbc files in
+// roms/ (plus loose ROMs next to the exe) in a modeless GUI list
+// window, following gb-from-scratch's pick_rom() rules:
 //   - 0 ROMs: show the window with a hint telling where to put ROMs.
 //   - 1 ROM: load it automatically, no window.
 //   - many ROMs: show the list; double-click (or Enter / 開く button) loads.
-// Closing the window without picking leaves the app with no ROM loaded,
-// exactly like launching with no argument used to.
+// Closing the window without picking leaves the app with no ROM loaded.
+//
+// 0.8.7 fix16: the picker no longer auto-opens at startup (it used
+// to when the sidebar was hidden). At startup the sidebar lists the
+// ROMs instead; a single ROM still auto-loads from main().
 //
 // The window is modeless (like the volume slider): the main loop keeps
 // running, so the game can start from the picker without any modal loop.
@@ -36,8 +39,10 @@ type romEntry struct {
 var pickWinClassRegistered bool
 
 // collectROMs scans roms/ first, then loose ROMs next to the exe.
-// Labels are "roms/<name>" for roms/ entries and "<name>" for loose ones,
-// sorted case-insensitively by label (same as gb-from-scratch).
+// Labels are bare filenames (0.8.7 fix16), except when the same
+// filename exists in both places, where the roms/ entry keeps its
+// "roms/" prefix so the two can be told apart. Sorted
+// case-insensitively by label (same as gb-from-scratch).
 func collectROMs() []romEntry {
 	var list []romEntry
 	add := func(dir, prefix string) {
@@ -65,6 +70,19 @@ func collectROMs() []romEntry {
 	}
 	add(filepath.Join(app.exeDir, "roms"), "roms/")
 	add(app.exeDir, "")
+	// 0.8.7 fix16: show bare filenames in the list ("DKC_2001.gbc",
+	// not "roms/DKC_2001.gbc"). The "roms/" prefix is kept only
+	// when the same filename exists in both places, so the two can
+	// still be told apart. Opening always uses the full path.
+	seen := map[string]int{}
+	for _, e := range list {
+		seen[strings.ToLower(filepath.Base(e.path))]++
+	}
+	for i, e := range list {
+		if seen[strings.ToLower(filepath.Base(e.path))] == 1 {
+			list[i].label = filepath.Base(e.path)
+		}
+	}
 	sort.Slice(list, func(i, j int) bool {
 		return strings.ToLower(list[i].label) < strings.ToLower(list[j].label)
 	})
@@ -104,7 +122,7 @@ func registerPickClass() {
 	pickWinClassRegistered = true
 }
 
-// showRomPicker implements the startup / menu ROM picker.
+// showRomPicker implements the File menu ROM picker.
 // Returns true when a ROM was loaded (or the picker window is showing).
 func showRomPicker() {
 	ensurePutRomsHere()

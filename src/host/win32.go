@@ -82,6 +82,8 @@ var (
 	pInvalidateRect      = user32.NewProc("InvalidateRect")
 	pDestroyWindow       = user32.NewProc("DestroyWindow")
 	pDestroyMenu         = user32.NewProc("DestroyMenu")
+	pGetFocus            = user32.NewProc("GetFocus")
+	pIsChild             = user32.NewProc("IsChild")
 
 	pStretchDIBits         = gdi32.NewProc("StretchDIBits")
 	pSetStretchBltMode     = gdi32.NewProc("SetStretchBltMode")
@@ -121,6 +123,14 @@ var (
 	pWaveOutClose           = winmm.NewProc("waveOutClose")
 	pTimeBeginPeriod        = winmm.NewProc("timeBeginPeriod")
 
+	// DirectInput joysticks via WinMM (dinput.go, 0.8.7). winmm.dll
+	// is already loaded for audio; these three calls are all that is
+	// needed to enumerate and poll a DirectInput (USB HID) gamepad.
+	// joyGetDevCapsW is the Unicode form: szPname comes back UTF-16.
+	pJoyGetNumDevs  = winmm.NewProc("joyGetNumDevs")
+	pJoyGetDevCapsW = winmm.NewProc("joyGetDevCapsW")
+	pJoyGetPosEx    = winmm.NewProc("joyGetPosEx")
+
 	pInitCommonControlsEx = comctl32.NewProc("InitCommonControlsEx")
 
 	pSendMessageW        = user32.NewProc("SendMessageW")
@@ -134,6 +144,7 @@ var (
 
 const (
 	WS_OVERLAPPEDWINDOW = 0x00CF0000
+	WS_CLIPCHILDREN     = 0x02000000 // main window: draw() must not paint over the ROM sidebar child (0.8.7 fix14)
 	WS_VISIBLE          = 0x10000000
 	WS_POPUP            = 0x80000000
 	CW_USEDEFAULT       = 0x80000000
@@ -141,6 +152,9 @@ const (
 	WM_DESTROY             = 0x0002
 	WM_GETTEXT             = 0x000D
 	WM_SIZE                = 0x0005
+	WM_ACTIVATE            = 0x0006 // ROM sidebar list refresh on activation (0.8.7 fix14)
+	WA_ACTIVE              = 1
+	WA_CLICKACTIVE         = 2
 	WM_KILLFOCUS           = 0x0008
 	WM_PAINT               = 0x000F
 	WM_CLOSE               = 0x0010
@@ -197,6 +211,7 @@ const (
 
 	SWP_NOMOVE        = 0x0002
 	SWP_NOZORDER      = 0x0004
+	SWP_NOACTIVATE    = 0x0010 // sidebar layout (0.8.7 fix14): do not steal focus on resize
 	SWP_FRAMECHANGED  = 0x0020
 	SWP_NOOWNERZORDER = 0x0200
 
@@ -232,7 +247,9 @@ const (
 	CB_ADDSTRING     = 0x0143
 	CB_GETCURSEL     = 0x0147
 	CB_SETCURSEL     = 0x014E
+	CB_SHOWDROPDOWN  = 0x014F
 	CBN_SELCHANGE    = 1
+	CBN_DROPDOWN     = 7
 
 	ES_MULTILINE   = 0x0004
 	ES_AUTOHSCROLL = 0x0080
@@ -289,6 +306,7 @@ const (
 	LB_GETTEXTLEN   = 0x018A
 	LB_RESETCONTENT = 0x0184
 	LB_DELETESTRING = 0x0182
+	LB_GETTOPINDEX  = 0x0196 // sidebar refresh: keep the scroll position (0.8.7 fix14)
 	LB_SETTOPINDEX  = 0x0197
 
 	LBN_SELCHANGE = 1

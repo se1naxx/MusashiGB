@@ -40,11 +40,16 @@ func TestParsePadID(t *testing.T) {
 		{padIDForXInputIndex(0), "xinput-index", "0", true},
 		{padIDForXInputIndex(3), "xinput-index", "3", true},
 		{padIDForDS4(path), "ds4", path, true},
+		{padIDForDirectInput("BGCFC801"), "dinput", "BGCFC801", true},
+		{padIDForDirectInputIndex(0), "dinput-index", "0", true},
+		{padIDForDirectInputIndex(15), "dinput-index", "15", true},
 		{"", "", "", false},
 		{"0", "", "", false},  // legacy integer form: not an identity
 		{"-1", "", "", false}, // legacy "none": not an identity
 		{"xinput#99", "", "", false},
 		{"xinput#x", "", "", false},
+		{"dinput#99", "", "", false},
+		{"dinput#x", "", "", false},
 		{"foo:bar", "", "", false},
 	}
 	for _, c := range cases {

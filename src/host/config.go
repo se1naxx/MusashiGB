@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -18,14 +19,23 @@ type Config struct {
 	ColorCorrection bool
 	PopReduction    bool
 	ForceDMG        bool
-	Hardware        int // emulated hardware model: 0 auto, 1 DMG0, 2 DMG, 3 MGB, 4 SGB, 5 SGB2, 6 CGB (Core Phase 7)
+	RomSidebar      bool // ROM list sidebar docked on the left of the main window (0.8.7 fix14); default shown
+	Hardware        int  // emulated hardware model: 0 auto, 1 DMG0, 2 DMG, 3 MGB, 4 SGB, 5 SGB2, 6 CGB (Core Phase 7)
 	BootAnim        bool
 	LinkAudio       int    // 0 active console, 1 always 1P, 2 mix
 	Lang            int    // -1 auto, 0 Japanese, 1 English
 	Pad1, Pad2      string // controller device identity for 1P / 2P (see padid.go; "" = none, keyboard only)
 	Pad1Name        string // remembered display name for 1P's device (shown when it is disconnected)
 	Pad2Name        string // remembered display name for 2P's device
-	DumpPort        string // remembered COM port for the ROM dumper (UI Phase 7)
+	// PadMaps holds the per-device button mapping for DirectInput
+	// devices (0.8.7): device identity (dinput:<name>) -> the source
+	// for each of the 8 Game Boy functions (bit order Right, Left,
+	// Up, Down, A, B, Select, Start; see dinput.go for the source
+	// encoding). XInput/DS4 use fixed mappings and have no entry.
+	// A device with no entry uses defaultPadMap(). Saved as one
+	// padmap=<id>,<8 ints> line per device.
+	PadMaps  map[string][8]int
+	DumpPort string // remembered COM port for the ROM dumper (UI Phase 7)
 	// DumpSystem is the target system for ROM dumps (gb, gbc, fc,
 	// sfc, md, msx, ...), chosen in the dump menu's "機種" submenu.
 	// Empty means "follow the loaded ROM" (gb, or gbc for a CGB
@@ -50,8 +60,8 @@ type Config struct {
 }
 
 func defaultConfig() Config {
-	return Config{Scale: 4, Filter: FilterNearest, Palette: 0, Slot: 1, Volume: 80, ColorCorrection: true, PopReduction: true, AudioBuffers: 4, BootAnim: true, Bios: true, Lang: -1, legacyPad1: -1, legacyPad2: -1,
-		Tilt: defaultTiltConfig(),
+	return Config{Scale: 4, Filter: FilterNearest, Palette: 0, Slot: 1, Volume: 50, ColorCorrection: true, PopReduction: true, AudioBuffers: 4, BootAnim: true, Bios: true, Lang: -1, RomSidebar: true, legacyPad1: -1, legacyPad2: -1,
+		Tilt: defaultTiltConfig(), PadMaps: make(map[string][8]int),
 		Keys: [8]int{0x27, 0x25, 0x26, 0x28, 'X', 'Z', 0x08, 0x0D}}
 }
 
@@ -69,6 +79,17 @@ func parseHardware(v string) (int, bool) {
 		return n, true
 	}
 	return 0, false
+}
+
+// padSrcValid reports whether a padmap source value is in range:
+// -1 (unassigned), 0-31 (button), 100-103 (POV direction),
+// 200-203 (X/Y axis direction). fix5: the loader used to reject
+// 200-203 (it only allowed up to 103), so a mapping whose D-pad was
+// reported as axes — e.g. リコ's Saturn-style pad, whose directions
+// are 200-203 — was saved fine but dropped on the next load, and the
+// user had to remap all 8 buttons every session.
+func padSrcValid(x int) bool {
+	return x == -1 || (x >= 0 && x < 32) || (x >= 100 && x <= 103) || (x >= 200 && x <= 203)
 }
 
 func loadConfig(path string) Config {
@@ -90,7 +111,16 @@ func loadConfig(path string) Config {
 		}
 		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
 		if k != "recent" { // allow trailing "# comment" on setting lines
-			v = strings.TrimSpace(strings.SplitN(v, "#", 2)[0])
+			// Split on " # " (space-hash-space), not on a bare '#':
+			// device identities contain '#' themselves
+			// (dinput#<n>, xinput#<n>), and splitting on '#' cut
+			// "dinput#0" down to "dinput", which parsePadID
+			// rejects — so the assignment was lost on every load
+			// (fix10, リコ's config 2026-12-08: pad1= empty).
+			// saveConfig always writes comments as " # ...", and
+			// a display name with a duplicate suffix ("Foo #2")
+			// has no space after its '#', so it survives too.
+			v = strings.TrimSpace(strings.SplitN(v, " # ", 2)[0])
 		}
 		n, _ := strconv.Atoi(v)
 		switch k {
@@ -152,6 +182,37 @@ func loadConfig(path string) Config {
 			} else {
 				c.Pad2Name = v
 			}
+		case "padmap":
+			// Per-device DirectInput button mapping (0.8.7):
+			// padmap=<device-id>,<8 source ints>. The device id is
+			// the config identity (dinput:<name> or dinput#<n>); the
+			// 8 values are the sources for Right, Left, Up, Down, A,
+			// B, Select, Start (-1 = unassigned, 0-31 = button,
+			// 100-103 = POV, 200-203 = axis). The last 8 fields are
+			// the mapping values; everything before them is the
+			// device id (it may contain commas). Malformed lines are
+			// ignored; a later line for the same device replaces the
+			// earlier one.
+			parts := strings.Split(v, ",")
+			if len(parts) >= 9 {
+				var m [8]int
+				ok := true
+				for i := 0; i < 8; i++ {
+					x, err := strconv.Atoi(strings.TrimSpace(parts[len(parts)-8+i]))
+					if err != nil || !padSrcValid(x) {
+						ok = false
+						break
+					}
+					m[i] = x
+				}
+				if ok {
+					if c.PadMaps == nil {
+						c.PadMaps = make(map[string][8]int)
+					}
+					id := strings.Join(parts[:len(parts)-8], ",")
+					c.PadMaps[strings.TrimSpace(id)] = m
+				}
+			}
 		case "lang":
 			if n == 0 || n == 1 {
 				c.Lang = n
@@ -162,6 +223,8 @@ func loadConfig(path string) Config {
 			}
 		case "bootanim":
 			c.BootAnim = n != 0
+		case "romsidebar":
+			c.RomSidebar = n != 0
 		case "bios":
 			c.Bios = n != 0
 		case "ps4":
@@ -243,6 +306,11 @@ func saveConfig(path string, c Config) {
 	var b strings.Builder
 	b.WriteString("# MusashiGB settings\n")
 	b.WriteString("scale=" + strconv.Itoa(c.Scale) + "\n")
+	rs := 0
+	if c.RomSidebar {
+		rs = 1
+	}
+	b.WriteString("romsidebar=" + strconv.Itoa(rs) + " # ROM list sidebar on the left of the main window (1 = shown, 0 = hidden)\n")
 	b.WriteString("filter=" + filterFormatConfig(c.Filter, c.FilterPlugin) + " # 0-4 = built-in filter, plugin:<name>:<variant> = plugin filter\n")
 	b.WriteString("palette=" + strconv.Itoa(c.Palette) + "\n")
 	b.WriteString("ghost=" + strconv.Itoa(c.Ghost) + "\n")
@@ -272,10 +340,27 @@ func saveConfig(path string, c Config) {
 		ks[i] = strconv.FormatInt(int64(k), 16)
 	}
 	b.WriteString("keys=" + strings.Join(ks, ",") + " # right,left,up,down,A,B,select,start (VK hex)\n")
-	b.WriteString("pad1=" + c.Pad1 + " # controller for 1P: device identity (xinput:<path>, xinput#<n>, ds4:<path>), empty = none\n")
+	b.WriteString("pad1=" + c.Pad1 + " # controller for 1P: device identity (xinput:<path>, xinput#<n>, ds4:<path>, dinput:<name>, dinput#<n>), empty = none\n")
 	b.WriteString("pad1name=" + c.Pad1Name + " # remembered display name for 1P's controller\n")
 	b.WriteString("pad2=" + c.Pad2 + " # controller for 2P: device identity, empty = none\n")
 	b.WriteString("pad2name=" + c.Pad2Name + " # remembered display name for 2P's controller\n")
+	// Per-device DirectInput button mappings (0.8.7), one line per
+	// device, sorted by identity for stable output.
+	if len(c.PadMaps) > 0 {
+		ids := make([]string, 0, len(c.PadMaps))
+		for id := range c.PadMaps {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			m := c.PadMaps[id]
+			vs := make([]string, 8)
+			for i, v := range m {
+				vs[i] = strconv.Itoa(v)
+			}
+			b.WriteString("padmap=" + id + "," + strings.Join(vs, ",") + " # DirectInput button mapping: right,left,up,down,A,B,select,start (-1 = unassigned, 0-31 = button, 100-103 = POV, 200-203 = axis)\n")
+		}
+	}
 	b.WriteString("lang=" + strconv.Itoa(c.Lang) + " # 0 = Japanese, 1 = English\n")
 	b.WriteString("linkaudio=" + strconv.Itoa(c.LinkAudio) + "\n")
 	b.WriteString("bootanim=" + strconv.Itoa(ba) + "\n")
@@ -323,10 +408,45 @@ type Palette struct {
 	Colors [4]uint32
 }
 
+// Palette indices (fix17): named so the auto-select in loadROM
+// does not hardcode numbers. Order matches the palette menu.
+const (
+	palGreen    = iota // グリーン（BGB風）
+	palOriginal        // オリジナル（初代の黄緑）
+	palGray            // グレー
+	palPocket          // ポケット
+	palLight           // ライト（バックライト）
+)
+
 var palettes = []Palette{
 	{"グリーン（BGB風）", [4]uint32{0xE0F8D0, 0x88C070, 0x346856, 0x081820}},
 	{"オリジナル（初代の黄緑）", [4]uint32{0x9BBC0F, 0x8BAC0F, 0x306230, 0x0F380F}},
 	{"グレー", [4]uint32{0xFFFFFF, 0xAAAAAA, 0x555555, 0x000000}},
 	{"ポケット", [4]uint32{0xC4CFA1, 0x8B956D, 0x4D533C, 0x1F1F1F}},
 	{"ライト（バックライト）", [4]uint32{0x00B581, 0x009A71, 0x00694A, 0x004F3B}},
+}
+
+// autoPaletteForROM returns the default palette for a ROM from its
+// CGB flag ($0143), and whether the palette should change (fix17):
+//
+//	$0143=0x00 (DMG-only) -> オリジナル（初代の黄緑）
+//	$0143=0x80 (CGB-compatible) -> ポケット
+//	$0143=0xC0 (CGB-only) -> no change (CGB mode ignores the DMG palette)
+//	anything else -> no change (keep the current palette)
+//
+// In SGB mode the DMG palette is unused too (the SGB palettes rule),
+// so the auto-select is harmless there. Called once per loadROM;
+// a manual menu choice afterwards stays until the next ROM load.
+func autoPaletteForROM(data []byte) (int, bool) {
+	if len(data) <= 0x143 {
+		return 0, false
+	}
+	switch data[0x143] {
+	case 0x00:
+		return palOriginal, true
+	case 0x80:
+		return palPocket, true
+	default:
+		return 0, false
+	}
 }

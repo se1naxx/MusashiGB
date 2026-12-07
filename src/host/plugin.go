@@ -31,6 +31,12 @@ var pluginFuncs = []string{
 	"emu_debug_stop", "emu_debug_bp_set", "emu_debug_bp_clear",
 	"emu_debug_wp_set", "emu_debug_wp_clear", "emu_debug_step",
 	"emu_set_ir",
+	// PPU register write trace (0.8.7, fix8): the core records
+	// LCDC/STAT/SCY/SCX/WY/WX writes in a ring buffer. Optional
+	// like the cart API: a core without them has no trace support
+	// (Call returns 0, Has reports false).
+	"emu_ppu_trace_enable", "emu_ppu_trace_drain", "emu_ppu_trace_dropped",
+	"emu_sgb_border_empty", // 0.8.7 fix15: empty-border SGB crop
 	// Cartridge extensions (cart API v1, 0.8.1). Optional: a core
 	// without them simply has no extension support (Call returns 0
 	// for a missing export, Has reports false).
