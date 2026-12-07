@@ -101,6 +101,16 @@ typedef struct FilterApi {
     int  (*apply)(FilterSession *s, const FilterFrame *f);
     /* 前のフレームを忘れる（リセット・ステートロード・ROM 交換・巻き戻し・早送りの切り替え）。NULL 可 */
     void (*reset)(FilterSession *s);
+    /* 電池の残量を 0〜1000 で返す（Real Battery など）。NULL 可。
+       1000 = 通常（フェードなし）、0 = 完全に白へフェード済み。
+       返す値は「画面の見え方」と同じ曲線にすること：視覚のフェードと
+       同じタイミング・同じ割合で 1000 から 0 へ下げる。電池の残量その
+       もの（直線的に減る値）ではない。10 分おためしでは、最初の約 9 分は
+       1000 のまま、最後の約 1 分で 1000 から 0 になる。本体はこの値を
+       音量に掛けるだけなので、画面と音が同期する。返さない（NULL か
+       FILTER_HAS が偽）プラグインは電池切れの演出をしないものとみなす
+       （本体は 1000 として扱う）。 */
+    uint32_t (*batteryLevel)(FilterSession *s);
 } FilterApi;
 
 #define FILTER_HAS(api, fn) ((api)->structSize >= offsetof(FilterApi, fn) + sizeof((api)->fn) && (api)->fn)

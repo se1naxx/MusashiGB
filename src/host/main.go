@@ -185,6 +185,21 @@ type App struct {
 	// only drains when it increases.
 	totalFrame  uint64
 	totalFrame2 uint64
+	// batteryLevel / batteryLevelPrev / batteryClicks: the Real
+	// Battery filter plugin's screen-fade level (0..1000;
+	// 1000 = no fade, 0 = fully white), read after each filter
+	// apply (filterDraw in filter_windows.go). The game audio
+	// volume is multiplied by batteryLevel/1000 (battery.go), so
+	// the BGM fades with the same curve as the screen. prev
+	// remembers the previous level so the "プチッ" click plays once
+	// when the level first reaches 0; clicks counts the plays.
+	// Main UI thread only (draw and audio Push run there), so no
+	// atomic is needed. Both levels start at 1000 in main(): the
+	// zero value (0) would mean "dead battery" and silence the
+	// game before the first draw.
+	batteryLevel     uint32
+	batteryLevelPrev uint32
+	batteryClicks    int
 	// modeless controller selection window (padselect.go, v0.7.0)
 	padWin      uintptr
 	padList     uintptr
@@ -215,6 +230,10 @@ func main() {
 	}
 	app.cfg = loadConfig(filepath.Join(app.exeDir, "config.ini"))
 	app.bindIdx = -1
+	// Real Battery: the battery level starts full (see the App
+	// field comment — the zero value would silence the game).
+	app.batteryLevel = batteryLevelFull
+	app.batteryLevelPrev = batteryLevelFull
 	openLog()
 	defer logPanic("main")
 	if app.cfg.Lang < 0 {
@@ -1928,6 +1947,10 @@ func emulateFrame(fast bool) {
 			if app.muted {
 				vol = 0 // still queue silence so the audio clock keeps pacing the game
 			}
+			// Real Battery: fade the BGM with the screen (the
+			// level is read in filterDraw, one frame behind —
+			// Push runs before draw in this frame).
+			vol = batteryVolume(vol, app.batteryLevel)
 			app.audio.Push(app.audioBuf[:n*2], vol)
 		}
 		captureFrame()

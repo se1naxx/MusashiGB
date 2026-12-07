@@ -50,7 +50,7 @@ type filterPlugin struct {
 	systems     uint32 // FILTER_SYS_BIT(...) sum
 	scales      uint32 // bit k = k× (k is 1..8)
 	variants    []string
-	funcs       [4]bool // open/close/apply/reset present (FILTER_HAS)
+	funcs       [5]bool // open/close/apply/reset/batteryLevel present (FILTER_HAS)
 	api         uintptr // FilterApi table pointer (Windows only)
 }
 
@@ -303,6 +303,22 @@ func filterFormatConfig(builtin int, pluginSel string) string {
 // ("<dll-base>:<variant>", e.g. "filter_lcd:0").
 func filterSelFor(p *filterPlugin, variant int) string {
 	return strings.TrimSuffix(strings.ToLower(p.name), ".dll") + ":" + strconv.Itoa(variant)
+}
+
+// filterFuncsPresent reports which FilterApi functions exist from
+// structSize (FILTER_HAS, sdk/filter_plugin.h). A missing function
+// is never called. Offsets in the C FilterApi table (filterApiC in
+// filter_windows.go): open 8, close 16, apply 24, reset 32,
+// batteryLevel 40 — so a 40-byte table (the original v1) has no
+// batteryLevel, and a 48-byte table has it. Pure (no syscalls), so
+// it lives here in the platform-independent file and is unit-tested.
+func filterFuncsPresent(structSize uint32) [5]bool {
+	offs := [5]uint32{8, 16, 24, 32, 40}
+	var out [5]bool
+	for i, o := range offs {
+		out[i] = structSize >= o+8
+	}
+	return out
 }
 
 // changes, the host closes the session and opens a new one

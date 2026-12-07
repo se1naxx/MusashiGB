@@ -40,6 +40,10 @@ CHANGES IN v0.8.7 (save restore and save dump improvements)
     unsupported, so it now clearly says so. The handling of the
     clock trailer in save files was also fixed (80 bytes for TAMA5,
     264 bytes for HuC3).
+  - With the Real Battery screen filter (battery drain), the BGM now
+    fades out together with the screen when the battery dies, and a
+    small pop sounds at the end. The fade to white itself is fixed
+    on the plugin side.
 
 CHANGES IN v0.8.6 (filter plugin support in the host, network DLL check)
   - The host now speaks the filter plugin interface (filter API v1).
