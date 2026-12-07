@@ -68,6 +68,8 @@ func TestGBSRAMSize(t *testing.T) {
 		{0x20, 0, 0x108000, true}, // MBC6 regardless of $0149
 		{0x22, 0, 512, true},      // MBC7 EEPROM: 512 fallback (PROGRESS may say 256)
 		{0x22, 2, 512, true},      // MBC7 regardless of $0149
+		{0xFD, 0, 32, true},       // TAMA5: 32-byte internal RAM, $0149==0
+		{0xFD, 1, 32, true},       // TAMA5 regardless of $0149
 	}
 	for _, c := range cases {
 		got, ok := gbSRAMSize(header(c.typ, c.code))

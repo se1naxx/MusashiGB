@@ -31,6 +31,10 @@ CHANGES IN v0.8.7 (save restore and save dump improvements)
     5 V when Game Boy is selected, and 5 V can damage a Game Boy
     Advance cartridge. Yes starts the dump, No cancels it. Checking
     "Don't show this again" hides it until MusashiGB restarts.
+  - The save data of a Tamagotchi (TAMA5) cartridge can now be
+    dumped. Its header RAM size is 0, but the cartridge holds 32
+    bytes of internal RAM. Restoring a save is refused by the dumper
+    plugin and firmware, so it cannot be written back.
 
 CHANGES IN v0.8.6 (filter plugin support in the host, network DLL check)
   - The host now speaks the filter plugin interface (filter API v1).
