@@ -5,7 +5,7 @@
  * usage: probe_sgb_palset <rom> <hw> <frames>
  *   mode 0 (no input): PAL_SET (IDs 0,1,2,3) + ATTR_SET (ATF 1:
  *     left half pal 2, right half pal 3). Checks PAL_TRN + PAL_SET +
- *     ATTR_TRN + ATTR_SET and the shared color 0 (pal 3's $7C00 blue).
+ *     ATTR_TRN + ATTR_SET and the shared color 0 (pal 0's $7FFF white).
  *   mode 1 (A held, buttons=$10): MASK_EN=2, then PAL_SET flag $40
  *     (unmask). Checks PAL_SET's mask-cancel bit; attribute map all 0.
  *   mode 2 (B held, buttons=$20): PAL_SET flag $80 (apply ATF 0).
@@ -58,21 +58,21 @@ int main(int argc, char **argv) {
     int frames = atoi(argv[3]);
 
     /* Mode 0: PAL_SET + ATTR_SET (ATF 1: left pal2, right pal3).
-       Shared color 0 = pal3[0] = $7C00 blue. */
+       Shared color 0 = pal0[0] = $7FFF white. */
     static const struct pt m0[] = {
-        {8, 8, 0x0000FF}, {100, 8, 0x0000FF},
+        {8, 8, 0xFFFFFF}, {100, 8, 0xFFFFFF},
         {8, 40, 0xA5A5A5}, {100, 40, 0xFF0000},
         {8, 80, 0x525252}, {100, 80, 0xFF0000},
         {8, 120, 0x000000}, {100, 120, 0xFF0000},
     };
     /* Mode 1: unmask via PAL_SET flag $40; attr map all 0 (pal 0). */
     static const struct pt m1[] = {
-        {8, 8, 0x0000FF}, {8, 40, 0xFF0000}, {8, 80, 0x00FF00},
+        {8, 8, 0xFFFFFF}, {8, 40, 0xFF0000}, {8, 80, 0x00FF00},
         {8, 120, 0x0000FF}, {100, 40, 0xFF0000},
     };
     /* Mode 2: ATF 0 via PAL_SET flag $80; attr map all pal 1. */
     static const struct pt m2[] = {
-        {8, 8, 0x0000FF}, {8, 40, 0x00FFFF}, {100, 40, 0x00FFFF},
+        {8, 8, 0xFFFFFF}, {8, 40, 0x00FFFF}, {100, 40, 0x00FFFF},
         {8, 80, 0xFF00FF}, {8, 120, 0xFFFF00},
     };
     int bad = 0;
