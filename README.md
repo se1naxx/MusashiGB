@@ -11,6 +11,16 @@
 
 <p align="center"><img src="docs/musashi-icon.jpg" alt="MusashiGB のマスコット、愛犬ムサシ" width="240"></p>
 
+## スクリーンショット
+
+ドラゴンクエストモンスターズ テリーのワンダーランドのタイトル画面です。SGB のフレームとカラーに対応していることが分かります。左の ROM リスト（サイドバー）から ROM を選んで開けます。
+
+| SGB フレームあり・サイドバーあり | SGB フレームあり・サイドバーなし |
+|---|---|
+| <img src="docs/images/terry_sgb_frame_sidebar.png" width="400"> | <img src="docs/images/terry_sgb_frame.png" width="400"> |
+| DMG/CGB モード・サイドバーあり | DMG/CGB モード・サイドバーなし |
+| <img src="docs/images/terry_dmg_sidebar.png" width="400"> | <img src="docs/images/terry_dmg.png" width="400"> |
+
 ## 名前について
 
 MusashiGB という名前は、作者の愛犬ムサシからとりました。
