@@ -36,7 +36,8 @@ var pluginFuncs = []string{
 	// like the cart API: a core without them has no trace support
 	// (Call returns 0, Has reports false).
 	"emu_ppu_trace_enable", "emu_ppu_trace_drain", "emu_ppu_trace_dropped",
-	"emu_sgb_border_empty", // 0.8.7 fix15: empty-border SGB crop
+	"emu_sgb_border_empty",                               // 0.8.7 fix15: empty-border SGB crop
+	"emu_set_sgb_border_mode", "emu_get_sgb_border_mode", // fix25 (0.8.7.2): SGB border source (game / original)
 	// Cartridge extensions (cart API v1, 0.8.1). Optional: a core
 	// without them simply has no extension support (Call returns 0
 	// for a missing export, Has reports false).

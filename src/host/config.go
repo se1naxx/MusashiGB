@@ -13,6 +13,7 @@ type Config struct {
 	Filter          int    // built-in filter index (0..FilterCount-1)
 	FilterPlugin    string // plugin filter selection ("<dll-base>:<variant>", e.g. "filter_lcd:0"); "" = built-in
 	Palette         int
+	SGBBorder       int // SGB frame source (fix25, 0.8.7.2): 0 = game's border (default, real hardware), 1 = original MusashiGB border
 	Ghost           int // 0 off, 1 two-frame blend, 2 LCD-like
 	Slot            int
 	Volume          int // 0..100
@@ -139,6 +140,12 @@ func loadConfig(path string) Config {
 		case "palette":
 			if n >= 0 && n < len(palettes) {
 				c.Palette = n
+			}
+		case "sgbborder":
+			// SGB frame source (fix25, 0.8.7.2): 0 = game's border,
+			// 1 = original MusashiGB border. Out of range -> default 0.
+			if n == 0 || n == 1 {
+				c.SGBBorder = n
 			}
 		case "keys":
 			parts := strings.Split(strings.TrimSpace(strings.SplitN(v, "#", 2)[0]), ",")
@@ -313,6 +320,7 @@ func saveConfig(path string, c Config) {
 	b.WriteString("romsidebar=" + strconv.Itoa(rs) + " # ROM list sidebar on the left of the main window (1 = shown, 0 = hidden)\n")
 	b.WriteString("filter=" + filterFormatConfig(c.Filter, c.FilterPlugin) + " # 0-4 = built-in filter, plugin:<name>:<variant> = plugin filter\n")
 	b.WriteString("palette=" + strconv.Itoa(c.Palette) + "\n")
+	b.WriteString("sgbborder=" + strconv.Itoa(c.SGBBorder) + " # SGB frame source (fix25, 0.8.7.2): 0 = game's border, 1 = original MusashiGB border\n")
 	b.WriteString("ghost=" + strconv.Itoa(c.Ghost) + "\n")
 	cc := 0
 	if c.ColorCorrection {

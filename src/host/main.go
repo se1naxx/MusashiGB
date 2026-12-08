@@ -52,6 +52,7 @@ const (
 	idPad1Settings     = 347 // unified input settings dialog for 1P (0.8.7)
 	idPad2Settings     = 348 // unified input settings dialog for 2P (0.8.7)
 	idTiltCalib        = 363 // tilt calibration dialog (cart API v1, 0.8.1)
+	idSGBBorderBase    = 364 // +0..1 (SGB frame source: game's border / original border; fix25, 0.8.7.2)
 	idLinkAudioBase    = 360 // +0..2
 	idLangJa           = 370
 	idLangEn           = 371
@@ -568,6 +569,14 @@ func buildMenu() uintptr {
 		addItem(pal, idPalBase+i, L(p.Name))
 	}
 	addSub(view, pal, L("カラーパレット（白黒ソフト用）"))
+	// SGB frame (fix25, 0.8.7.2): which border the SGB display shows.
+	// "ゲームのボーダー" is the real-hardware behaviour (the game's
+	// own border if it sends one, else the cropped 160x144 window);
+	// "オリジナルのボーダー" always shows the MusashiGB border.
+	sgb := popup()
+	addItem(sgb, idSGBBorderBase+0, L("ゲームのボーダー"))
+	addItem(sgb, idSGBBorderBase+1, L("オリジナルのボーダー"))
+	addSub(view, sgb, L("SGBフレーム"))
 	gh := popup()
 	addItem(gh, idGhostBase+0, L("なし（くっきり）"))
 	addItem(gh, idGhostBase+1, L("2フレーム合成（点滅による半透明・多重スクロール向け）"))
@@ -750,6 +759,11 @@ func refreshMenuChecks() {
 	for i := range palettes {
 		check(idPalBase+i, app.cfg.Palette == i)
 		enable(idPalBase+i, !colorGame) // colour games use their own 15-bit palettes
+	}
+	// SGB frame source (fix25, 0.8.7.2): always selectable, even with
+	// no ROM loaded (the choice applies when an SGB game is opened).
+	for i := 0; i < 2; i++ {
+		check(idSGBBorderBase+i, app.cfg.SGBBorder == i)
 	}
 	enable(idColorCorr, app.core == nil || colorGame)
 	for i := 0; i < 3; i++ {
@@ -975,6 +989,7 @@ func loadROM(path string) {
 		logf("palette auto: %s (CGB flag $%02X)", palettes[idx].Name, data[0x143])
 	}
 	applyPalette()
+	applySGBBorderMode()
 	// battery save
 	if n := p.Call("emu_sram_size"); n > 0 {
 		if b, err := os.ReadFile(savePath()); err == nil && len(b) > 0 {
@@ -1241,6 +1256,27 @@ func applySGBPaletteTo(core *Plugin) {
 	defer func() { app.core = saved }()
 	c := palettes[app.cfg.Palette].Colors
 	app.core.Call("emu_set_sgb_palette", uintptr(unsafe.Pointer(&c[0])))
+}
+
+// applySGBBorderMode: the SGB-frame menu path (fix25, 0.8.7.2).
+// Sends the configured border source (0 = game's border, 1 =
+// original MusashiGB border) to the loaded core(s). A core without
+// the export keeps its default (game's border). Called on ROM load,
+// on link start, and on menu change; the mode itself survives a
+// reset (it is a user setting, not game state), but re-applying is
+// harmless and covers a freshly loaded core.
+func applySGBBorderMode() {
+	applySGBBorderModeTo(app.core)
+	if app.p2 != nil {
+		applySGBBorderModeTo(app.p2.core)
+	}
+}
+
+func applySGBBorderModeTo(core *Plugin) {
+	if core == nil || !core.Has("emu_set_sgb_border_mode") {
+		return
+	}
+	core.Call("emu_set_sgb_border_mode", uintptr(app.cfg.SGBBorder))
 }
 
 func shellOpen(path string) {
@@ -1697,6 +1733,18 @@ func command(id int) {
 		applyPaletteMenu()
 		app.prev = nil
 		showOSD(L("パレット: ") + L(palettes[app.cfg.Palette].Name))
+	case id >= idSGBBorderBase && id < idSGBBorderBase+2:
+		// SGB frame source (fix25, 0.8.7.2): the game's border
+		// (real hardware) or the original MusashiGB border. Applies
+		// at once; saved to config.ini so it survives a restart.
+		app.cfg.SGBBorder = id - idSGBBorderBase
+		applySGBBorderMode()
+		saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
+		if app.cfg.SGBBorder == 1 {
+			showOSD(L("SGBフレーム: オリジナルのボーダー"))
+		} else {
+			showOSD(L("SGBフレーム: ゲームのボーダー"))
+		}
 	case id == idBootAnim:
 		app.cfg.BootAnim = !app.cfg.BootAnim
 		if app.core != nil {

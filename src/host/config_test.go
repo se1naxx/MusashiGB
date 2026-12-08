@@ -142,3 +142,27 @@ func TestAutoPaletteForROM(t *testing.T) {
 		t.Errorf("palGreen = %q", palettes[palGreen].Name)
 	}
 }
+
+// SGB frame source (fix25, 0.8.7.2) survives a save/load round-trip
+// through config.ini; out-of-range values fall back to the default
+// (game's border, 0).
+func TestSGBBorderConfigRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.ini")
+	c := defaultConfig()
+	if c.SGBBorder != 0 {
+		t.Errorf("default SGBBorder = %d, want 0", c.SGBBorder)
+	}
+	c.SGBBorder = 1
+	saveConfig(path, c)
+	if loaded := loadConfig(path); loaded.SGBBorder != 1 {
+		t.Errorf("loadConfig SGBBorder = %d, want 1", loaded.SGBBorder)
+	}
+	// Out of range: falls back to 0.
+	if err := os.WriteFile(path, []byte("sgbborder=7\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if loaded := loadConfig(path); loaded.SGBBorder != 0 {
+		t.Errorf("loadConfig sgbborder=7 = %d, want 0", loaded.SGBBorder)
+	}
+}

@@ -1,6 +1,22 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.8.7.2 (SGB original border, CGB startup logo)
+  - In Super Game Boy (SGB) mode, you can now display a MusashiGB
+    original frame (border): an indigo background with a hand-drawn
+    "Musashi" kanji, gold lines, and a dotted edge. "View" -> "SGB
+    frame" switches between the game's border and the original
+    border. SGB and SGB2 behave the same. The game's border is the
+    default; when a game sends no border, the centre 160x144 is
+    shown as before.
+  - Colour-only (CGB-only) games now show a logo at startup, too.
+    The logo is the Pomeranian Musashi icon, faded. Monochrome
+    games keep the "MusashiGB" text logo as before.
+  - Fixed a VRAM bug in the startup-logo handover: the icon logo
+    uses 4 colours, so the high plane of its tiles was left behind
+    for the game to see. The high plane is now zeroed at handover,
+    so the VRAM the game sees matches the real boot ROM.
+
 CHANGES IN v0.8.7.1 (DS4 unplug/replug crash fix, link-play divider fix, colour palette now works in SGB mode)
   - Unplugging and replugging a DualShock 4 (DS4) controller while a
     game was running could crash MusashiGB. The cause was that every
