@@ -1,6 +1,7 @@
 # MusashiGB
 
 **性格悪く、正確に。**
+*Honest to the hardware's quirks.*
 
 プラグイン方式のゲームボーイ / ゲームボーイカラー エミュレータ（Windows 10/11 64bit）。
 

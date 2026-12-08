@@ -4,7 +4,7 @@ MusashiGB v0.8.7.5 - a plugin-based Game Boy / Game Boy Color emulator (Windows 
 Author: KuroiLoliko (MusashiGBProject) - otayori@kuroiloliko.com
 =======================================================================================
 
-Mean-spirited and accurate.
+Honest to the hardware's quirks.
 
 FOLDERS
   MusashiGB.exe        the program
