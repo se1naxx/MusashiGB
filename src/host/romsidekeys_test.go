@@ -9,11 +9,11 @@ import "testing"
 func TestRomSideGameKeyForward(t *testing.T) {
 	keys := [8]int{0x27, 0x25, 0x26, 0x28, 'X', 'Z', 0x08, 0x0D} // the defaults
 	cases := []struct {
-		name                                     string
-		vk                                       int
-		keys                                     [8]int
+		name                                        string
+		vk                                          int
+		keys                                        [8]int
 		coreLoaded, focusOnSidebar, ctrl, capturing bool
-		want                                          bool
+		want                                        bool
 	}{
 		{"Backspace is SELECT", 0x08, keys, true, true, false, false, true},
 		{"Up arrow", 0x26, keys, true, true, false, false, true},
