@@ -45,7 +45,7 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #define STATE_MAGIC 0x53424754u /* "TGBS" */
 #define STATE_VERSION 5u      /* v5 = state format (inherited from GBEmu 1.0) */
 #define STATE_MIN_VERSION 5u  /* oldest state version this core can still load */
-#define CORE_VERSION "0.8.7"
+#define CORE_VERSION "0.8.7.1"
 /* PPU-register write landing dots (within the write M-cycle). Phase 1
    retune: the M-cycle split strobe (T1) shifts the dot/cycle phase by 2,
    so PPU-register writes land 2 dots later unless these are reduced by 2
@@ -3730,6 +3730,33 @@ EXPORT void emu_run_frame(void) {
 }
 
 EXPORT void emu_set_palette(const uint32_t *p) { for (int i = 0; i < 4; i++) pal[i] = p[i] & 0xFFFFFF; }
+
+/* RGB32 (0xRRGGBB) -> RGB555, the SGB palette format. Inverse of
+   sgbRgb32 (same 5-bit expansion, so a round trip is exact for the
+   5-bit values). */
+static uint16_t rgb555(uint32_t rgb) {
+    uint32_t r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+    return (uint16_t)((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10));
+}
+
+/* SGB menu palette (fix24, 0.8.7.1): apply the user's DMG palette
+   choice to the SGB display. Called by the host only when the user
+   picks a palette from the menu (or after a hardware change /
+   force-DMG reset re-applies the current palette) -- NOT on ROM
+   load, so an SGB game still opens in the SGB default grayscale,
+   as on real hardware. No-op outside SGB mode (DMG display uses
+   pal[], CGB display uses its own palettes).
+   All four SGB palettes get the four chosen shades, so the whole
+   game screen follows the menu palette whatever attribute the game
+   uses. A later SGB palette command from the game overwrites sgbPal
+   (the game wins); re-picking from the menu re-applies the menu
+   palette. The border palettes are untouched. */
+EXPORT void emu_set_sgb_palette(const uint32_t *p) {
+    if (!sgbActive() || g.cgb) return;
+    for (int pl = 0; pl < 4; pl++)
+        for (int i = 0; i < 4; i++)
+            sgbPal[pl][i] = rgb555(p[i] & 0xFFFFFF);
+}
 
 EXPORT const uint32_t *emu_framebuffer(void) {
     if (sgbActive() && !g.cgb) {

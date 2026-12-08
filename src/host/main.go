@@ -1216,6 +1216,33 @@ func applyPaletteTo(core *Plugin) {
 	}
 }
 
+// applyPaletteMenu: the palette-menu path (fix24, 0.8.7.1). Like
+// applyPalette, plus the SGB menu palette: in SGB mode the chosen
+// palette also applies to the SGB display (emu_set_sgb_palette),
+// so the colour menu works for SGB games like Tamagotchi and
+// Pomape World. Used only where the user (re-)applies a palette
+// choice: the palette menu itself, hardware change, and force-DMG.
+// ROM load deliberately keeps plain applyPalette, so an SGB game
+// still opens in the SGB default grayscale, as on real hardware.
+func applyPaletteMenu() {
+	applyPalette()
+	applySGBPaletteTo(app.core)
+	if app.p2 != nil {
+		applySGBPaletteTo(app.p2.core)
+	}
+}
+
+func applySGBPaletteTo(core *Plugin) {
+	if core == nil || !core.Has("emu_set_sgb_palette") {
+		return
+	}
+	saved := app.core
+	app.core = core
+	defer func() { app.core = saved }()
+	c := palettes[app.cfg.Palette].Colors
+	app.core.Call("emu_set_sgb_palette", uintptr(unsafe.Pointer(&c[0])))
+}
+
 func shellOpen(path string) {
 	pShellExecuteW.Call(app.hwnd, uintptr(unsafe.Pointer(u16("open"))), uintptr(unsafe.Pointer(u16(path))), 0, 0, SW_SHOW)
 }
@@ -1667,7 +1694,7 @@ func command(id int) {
 		filterSelect(filterChoice{builtin: -1, plugin: m.plugin, variant: m.variant})
 	case id >= idPalBase && id < idPalBase+len(palettes):
 		app.cfg.Palette = id - idPalBase
-		applyPalette()
+		applyPaletteMenu()
 		app.prev = nil
 		showOSD(L("パレット: ") + L(palettes[app.cfg.Palette].Name))
 	case id == idBootAnim:
@@ -1687,7 +1714,7 @@ func command(id int) {
 			setOption(app.core, "force_dmg", app.cfg.ForceDMG)
 			app.core.Call("emu_reset")
 			filterResetAll() // plugin filters: forget the previous screen
-			applyPalette()
+			applyPaletteMenu()
 			app.prev = nil
 			if app.cfg.ForceDMG {
 				showOSD(L("白黒（初代ゲームボーイ）モードで再起動しました"))
@@ -1711,7 +1738,7 @@ func command(id int) {
 				app.p2.core.Call("emu_reset")
 			}
 			filterResetAll() // plugin filters: forget the previous screen
-			applyPalette()
+			applyPaletteMenu()
 			app.prev = nil
 			dbgInvalidateMem()   // new game state: no false "changed" bytes
 			audioLogInvalidate() // new game state: no false changes in the audio log
@@ -1877,7 +1904,7 @@ func wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		ps4HandleInput(lp)
 		return 0
 	case WM_INPUT_DEVICE_CHANGE:
-		ps4HandleDeviceChange(wp)
+		ps4HandleDeviceChange(wp, lp)
 		return 0
 	case WM_ENTERMENULOOP:
 		app.inMenu = true
@@ -2247,6 +2274,23 @@ func capture(p *Plugin, frame *Image, prevp *[]uint32) *Image {
 	return frame
 }
 
+// linkSplit computes the link-play split-screen geometry from the
+// client width cw and the game area's left edge gx (the ROM sidebar
+// width when visible, 0 when hidden): the 1P area (ax1, aw1), the 2P
+// area (ax2, aw2), and the divider x. The 8px gap between the two
+// areas is the divider.
+//
+// 0.8.7 fix23: the divider was painted at half, missing the sidebar
+// offset gx (a leftover from before the fix14 sidebar, when gx was
+// always 0). With the sidebar visible the divider landed 220px too
+// far left, cutting through the middle of the 1P screen, while the
+// two screens met at the true center with no black separation — so
+// full-width text (the Tetris copyright screen) looked overlapped.
+func linkSplit(cw, gx int) (ax1, aw1, ax2, aw2, divX int) {
+	half := (cw - gx - 8) / 2
+	return gx, half, gx + half + 8, cw - gx - half - 8, gx + half
+}
+
 func draw() {
 	hdc, _, _ := pGetDC.Call(app.hwnd)
 	defer pReleaseDC.Call(app.hwnd, hdc)
@@ -2281,10 +2325,10 @@ func draw() {
 		drawOSD(hdc, cw, ch)
 		return
 	}
-	half := (cw - gx - 8) / 2
-	x1, y1, w1, h1 := drawScreen(hdc, app.shown, &app.work, app.core, &app.filterSess, gx, 0, half, ch, app.totalFrame)
-	x2, y2, w2, h2 := drawScreen(hdc, app.p2.shown, &app.p2.work, app.p2.core, &app.p2.filterSess, gx+half+8, 0, cw-gx-half-8, ch, app.totalFrame2)
-	pPatBlt.Call(hdc, uintptr(half), 0, 8, uintptr(ch), BLACKNESS)
+	ax1, aw1, ax2, aw2, divX := linkSplit(cw, gx)
+	x1, y1, w1, h1 := drawScreen(hdc, app.shown, &app.work, app.core, &app.filterSess, ax1, 0, aw1, ch, app.totalFrame)
+	x2, y2, w2, h2 := drawScreen(hdc, app.p2.shown, &app.p2.work, app.p2.core, &app.p2.filterSess, ax2, 0, aw2, ch, app.totalFrame2)
+	pPatBlt.Call(hdc, uintptr(divX), 0, 8, uintptr(ch), BLACKNESS)
 	// mark the console the keyboard controls
 	mark := func(x, y, w, h int, on bool) {
 		if !on {

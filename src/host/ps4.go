@@ -33,8 +33,10 @@
 //
 // Detection has two independent paths, so a failure in one does not
 // disable the other:
-//   - ps4Scan (SetupDi + HidD_GetAttributes) at startup and on device
-//     change, for logging and removal detection.
+//   - ps4Scan (SetupDi + HidD_GetAttributes) at startup, for logging.
+//     It is never called on the plug/unplug hot paths (fix19):
+//     enumerating while a device is mid-arrival/mid-removal crashed
+//     the app.
 //   - ps4Adopt on the first WM_INPUT from an unknown device, checking
 //     VID/PID via GetRawInputDeviceInfo — this is the path that actually
 //     assigns slots, so a DS4 plugged in at any time works even if the
@@ -259,7 +261,7 @@ func ps4Adopt(hDevice uintptr) int {
 	// while the same handle worked for RIDI_DEVICENAME; whether the
 	// size was the cause is unconfirmed (not reproducible in this VM),
 	// so the call now matches the reference implementations and the
-	// DEVICENAME/ps4Scan fallback still covers any failure.
+	// DEVICENAME fallback still covers any failure.
 	var size uint32
 	n0, _, lastErr0 := pGetRawInputDeviceInfoW.Call(hDevice, RIDI_DEVICEINFO, 0,
 		uintptr(unsafe.Pointer(&size)))
@@ -286,7 +288,7 @@ func ps4Adopt(hDevice uintptr) int {
 	if n == 0 || uint32(n) == 0xFFFFFFFF {
 		// DEVICEINFO failed; the caller already confirmed this device
 		// sends DS4-format reports, so try the other identification
-		// paths (DEVICENAME, ps4Scan) instead of giving up here.
+		// path (DEVICENAME) instead of giving up here.
 		return ps4AdoptFallback(hDevice, lastErr)
 	}
 	dwType := *(*uint32)(unsafe.Pointer(&info[4]))
@@ -305,16 +307,16 @@ func ps4Adopt(hDevice uintptr) int {
 	}
 	// The path is the stable identity the player reads by
 	// (ps4SlotByPath); without it an adopted DS4 is unreachable.
-	// DEVICENAME can fail independently of DEVICEINFO, so resolve the
-	// path from the SetupDi scan when it does (unambiguous when
-	// exactly one DS4 is present).
+	// DEVICENAME can fail independently of DEVICEINFO. When it does
+	// the slot is still claimed with an empty path (the log below
+	// says so); the pad is adopted but unreachable until it is
+	// replugged. A SetupDi scan fallback used to live here, but
+	// enumerating on the WM_INPUT adoption path is the same hazard
+	// as on the device-change path (fix19): the query fails exactly
+	// when the device is mid-arrival/mid-removal.
 	path := ps4DevicePath(hDevice)
 	if path == "" {
-		if found := ps4Scan(); len(found) == 1 {
-			path = found[0]
-		} else {
-			logf("PS4: DualShock 4 (PID %04X) adopted but path unknown; input may not reach the player", pid)
-		}
+		logf("PS4: DualShock 4 (PID %04X) adopted but path unknown; input may not reach the player", pid)
 	}
 	if slot := ps4ClaimSlot(hDevice, path); slot >= 0 {
 		logf("PS4: DualShock 4 connected (slot %d, PID %04X)", slot, pid)
@@ -339,6 +341,10 @@ func ps4ClaimSlot(hDevice uintptr, path string) int {
 			ps4mgr.devs[i].hDevice = hDevice
 			ps4mgr.devs[i].path = normalizePadPath(path)
 			ps4mgr.known[hDevice] = i
+			// Record the adopted pad in the cached device list
+			// (fix20) so the dialog shows it without
+			// enumerating: the path and PID are known here.
+			padCacheNoteDS4(path)
 			return i
 		}
 	}
@@ -366,14 +372,12 @@ func ps4VIDPIDFromPath(path string) (vid, pid uint16, ok bool) {
 // ps4AdoptFallback runs when GetRawInputDeviceInfoW(RIDI_DEVICEINFO)
 // fails. The caller (ps4HandleInput) already confirmed this device
 // sends DS4-format reports, so identification is worth retrying by
-// two other paths instead of giving up:
-//   - RIDI_DEVICENAME: returns the HID path; VID/PID are parsed from
-//     it (vid_054c&pid_05c4). This uses a different internal path in
-//     GetRawInputDeviceInfoW (no cbSize) than DEVICEINFO.
-//   - ps4Scan(): the SetupDi + HidD_GetAttributes enumeration, which
-//     reliably finds DS4s even when GetRawInputDeviceInfoW fails.
-//     Only used when exactly one DS4 is present (unambiguous) and it
-//     is not already adopted by another handle.
+// the DEVICENAME path instead of giving up. A SetupDi scan fallback
+// used to live here too, but enumerating on the WM_INPUT adoption
+// path is the same hazard as on the device-change path (fix19): the
+// query fails exactly when the device is mid-arrival/mid-removal.
+// When both queries fail the device is remembered as not a DS4; a
+// replug retries it (arrival forgets failed adoptions).
 //
 // The true error code (Call's lastErr, not a separate GetLastError)
 // is logged so the failure cause is visible.
@@ -382,7 +386,7 @@ func ps4AdoptFallback(hDevice uintptr, lastErr error) int {
 	if e, ok := lastErr.(syscall.Errno); ok {
 		code = uint32(e)
 	}
-	// Fallback 1: DEVICENAME path -> VID/PID.
+	// Fallback: DEVICENAME path -> VID/PID.
 	if path := ps4DevicePath(hDevice); path != "" {
 		if vid, pid, ok := ps4VIDPIDFromPath(path); ok && vid == ps4VendorID && (pid == ps4ProductV1 || pid == ps4ProductV2 || pid == ps4ProductWA) {
 			if slot := ps4ClaimSlot(hDevice, path); slot >= 0 {
@@ -397,25 +401,6 @@ func ps4AdoptFallback(hDevice uintptr, lastErr error) int {
 		// happen (the caller confirmed a DS4-format report); treat
 		// it as not a DS4 rather than adopting the wrong device.
 		logf("PS4: adopt failed for device %#x: DEVICENAME path is not a DS4 (%s)", hDevice, path)
-		ps4mgr.known[hDevice] = -1
-		return -1
-	}
-	// Fallback 2: ps4Scan (exactly one DS4).
-	if found := ps4Scan(); len(found) == 1 {
-		path := found[0]
-		for i := range ps4mgr.devs {
-			if ps4mgr.devs[i].hDevice != 0 && ps4mgr.devs[i].path == normalizePadPath(path) {
-				logf("PS4: adopt failed for device %#x: GetRawInputDeviceInfo failed (GetLastError=%d); the only DS4 is already adopted", hDevice, code)
-				ps4mgr.known[hDevice] = -1
-				return -1
-			}
-		}
-		_, pid, _ := ps4VIDPIDFromPath(path)
-		if slot := ps4ClaimSlot(hDevice, path); slot >= 0 {
-			logf("PS4: DualShock 4 connected (slot %d, PID %04X) [DEVICEINFO failed GetLastError=%d; adopted via ps4Scan]", slot, pid, code)
-			return slot
-		}
-		logf("PS4: adopt failed for device %#x: no free slot", hDevice)
 		ps4mgr.known[hDevice] = -1
 		return -1
 	}
@@ -453,8 +438,8 @@ func ps4DevicePath(hDevice uintptr) string {
 // An unknown device is only adopted after its report parses as a DS4
 // report (v0.7.1): the report format is the discriminator. Without
 // this, a non-DS4 HID device (e.g. an XInput pad's HID interface)
-// could be adopted as the DS4 through the ps4Scan fallback in
-// ps4Adopt, consuming the DS4's path and blocking the real DS4.
+// could be adopted as the DS4, consuming the DS4's path and blocking
+// the real DS4.
 func ps4HandleInput(lParam uintptr) {
 	var size uint32
 	_, _, _ = pGetRawInputData.Call(lParam, RID_INPUT, 0,
@@ -537,15 +522,46 @@ func ps4HandleInput(lParam uintptr) {
 }
 
 // ps4HandleDeviceChange runs on WM_INPUT_DEVICE_CHANGE (wParam is
-// GIDC_ARRIVAL=1 or GIDC_REMOVAL=2). It re-enumerates DS4s and clears
-// any slot whose device path is gone, so a removed pad cannot leave
-// a button stuck down. (The 1 s staleness check in ps4PadKeys is the
-// second line of defence.) It also refreshes the unified controller
-// list, so an arriving/leaving DS4 appears in the selection dialog.
-func ps4HandleDeviceChange(wParam uintptr) {
+// GIDC_ARRIVAL=1 or GIDC_REMOVAL=2, lParam is the Raw Input device
+// handle). On removal it clears the slot of that device, so a
+// removed pad cannot leave a button stuck down. (The 1 s staleness
+// check in ps4PadKeys is the second line of defence.) It also
+// refreshes the unified controller dialog, so an arriving/leaving
+// DS4 appears in the selection dialog.
+//
+// The removed device is identified by its handle (lParam), not by
+// re-scanning: re-enumerating HID/WinMM devices while one is
+// mid-removal crashed the app (0.8.7, DS4 unplugged during play),
+// and a scan is not needed — the message names the device. The
+// cached device list is maintained surgically instead: removals
+// prune it (padCacheRemoveDS4 below) and adoptions add to it
+// (padCacheNoteDS4 in ps4ClaimSlot), so the dialog still shows the
+// devices that are actually connected even though nothing here
+// enumerates.
+//
+// The dialog refresh here must not enumerate either (fix19): the
+// old handler called padRefreshDialog, which re-enumerates whenever
+// the dialog is open — the same crash, one call deeper. A DS4
+// unplug/replug cycle with the operation-settings dialog open
+// crashed the app after fix18 because every device change triggered
+// a full SetupDi/ps4Scan enumeration. padRefreshDialogNoScan only
+// rebuilds the dialog from the cached list; the list itself is
+// maintained surgically (DS4 prune/add, XInput sync by
+// XInputGetState) and re-enumerated only on the dialog's 更新 button
+// (fix20: dialog open no longer enumerates; fix21: the dropdown and
+// the device assignment no longer enumerate either; fix22: the
+// 更新 button itself defers its enumeration until the bus has
+// been quiet for padEnumerateSettle).
+func ps4HandleDeviceChange(wParam, lParam uintptr) {
 	if wParam != GIDC_ARRIVAL && wParam != GIDC_REMOVAL {
 		return
 	}
+	// Record the change (fix22): a full enumeration is unsafe until
+	// the bus has been quiet for padEnumerateSettle, so the dialog's
+	// 更新 button defers its enumeration when a change is recent.
+	// Stamp every arrival/removal, even of a handle with no slot:
+	// the PnP tree is in flux either way.
+	padLastDeviceChangeAt = time.Now()
 	if wParam == GIDC_ARRIVAL {
 		// A device that failed adoption is recorded as known=-1 and
 		// never retried in-session. A (re)plug is a new chance, so
@@ -557,22 +573,39 @@ func ps4HandleDeviceChange(wParam uintptr) {
 				delete(ps4mgr.known, h)
 			}
 		}
-	}
-	found := ps4Scan()
-	alive := make(map[string]bool, len(found))
-	for _, p := range found {
-		alive[normalizePadPath(p)] = true
-	}
-	for i := range ps4mgr.devs {
-		d := &ps4mgr.devs[i]
-		if d.hDevice != 0 && d.path != "" && !alive[d.path] {
-			logf("PS4: DualShock 4 removed (slot %d)", i)
-			delete(ps4mgr.known, d.hDevice)
-			*d = ps4Device{}
+	} else {
+		// Removal: clear exactly the slot this handle belongs to.
+		// lParam is the Raw Input device handle, the same value
+		// WM_INPUT delivers in RAWINPUTHEADER.hDevice and the one
+		// stored in the slot at adoption. A handle that was never
+		// adopted (or already cleared) matches nothing and is
+		// ignored; the staleness check covers any missed removal.
+		for i := range ps4mgr.devs {
+			d := &ps4mgr.devs[i]
+			if d.hDevice != 0 && d.hDevice == lParam {
+				logf("PS4: DualShock 4 removed (slot %d)", i)
+				removedPath := d.path
+				delete(ps4mgr.known, d.hDevice)
+				*d = ps4Device{}
+				// Drop the removed pad from the cached device
+				// list (fix20) so the dialog no longer lists
+				// it; the path is known from the slot, no
+				// scan is needed.
+				padCacheRemoveDS4(removedPath)
+				break
+			}
 		}
 	}
-	padRefreshDevices(true)
-	padRefreshDialog()
+	// Keep the XInput entries in step too (fix21): an Xbox
+	// controller's arrival/removal also delivers this notification
+	// (it is an HID game pad), and XInputGetState alone — no
+	// enumeration — is enough to know which indices are live, so a
+	// newly plugged XInput controller appears in the dialog and a
+	// removed one disappears without ever enumerating.
+	padCacheSyncXInput()
+	// No enumeration here: padRefreshDialog would re-enumerate
+	// whenever the dialog is open (fix19, see above).
+	padRefreshDialogNoScan()
 }
 
 // ps4Tick advances the turbo counter. Call once per pollPad (once per

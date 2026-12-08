@@ -129,6 +129,8 @@ var trEN = map[string]string{
 	"1P: キーボードのみにしました": "1P: keyboard only",
 	"2P: キーボードのみにしました": "2P: keyboard only",
 	"機器が見つかりません（再接続して更新してください）": "Device not found (reconnect it and refresh)",
+	"機器の状態が落ち着くのを待っています…":       "Waiting for the devices to settle…",
+	"機器の一覧を更新しました":              "Device list refreshed",
 	"「%s」のボタン押下待機中...（Escで中止）":  "Waiting for a button press for %s... (Esc cancels)",
 	"「%s」を %s に割り当てました":         "Assigned %s to %s",
 	"ボタンの割り当てを中止しました":           "Button assignment cancelled",
