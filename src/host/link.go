@@ -149,6 +149,7 @@ func startLink() {
 	core.Call("emu_set_audio_rate", audioRate)
 	core.Call("emu_set_time", uintptr(time.Now().Unix()))
 	applyPalette()
+	applySGBBorderMode()
 	if n := core.Call("emu_sram_size"); n > 0 {
 		if b, err := os.ReadFile(p2SavePath()); err == nil && len(b) > 0 {
 			core.Call("emu_sram_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))

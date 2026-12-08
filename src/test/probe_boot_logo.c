@@ -68,12 +68,19 @@ int main(int argc, char **argv) {
         printf("FAIL: emu_load_rom\n"); return 1;
     }
 
-    /* 1. During the animation (frame 100, mid-scroll), VRAM tiles 1-24
-       must be the MusashiGB logo (== musashiLogoTiles) and must NOT be
-       the Nintendo logo. */
+    /* 1. During the animation (frame 100, mid-scroll), VRAM logo
+       tiles must be the MusashiGB logo and must NOT be the Nintendo
+       logo: the Pomeranian icon (tiles 1-144) for CGB, the text logo
+       (tiles 1-24) for DMG. */
     for (int i = 0; i < 100; i++) emu_run_frame();
     if (g.bootMode != 2) { printf("FAIL: bootMode != 2 at frame 100 (got %d)\n", g.bootMode); fails++; }
-    if (memcmp(g.vram + 0x10, musashiLogoTiles, sizeof musashiLogoTiles) != 0) {
+    if (g.cgb) {
+        if (memcmp(g.vram + 0x10, musashiIconTiles, sizeof musashiIconTiles) != 0) {
+            printf("FAIL: VRAM tiles during animation are not the Pomeranian icon logo\n"); fails++;
+        } else {
+            printf("PASS: VRAM tiles during animation are the Pomeranian icon logo\n");
+        }
+    } else if (memcmp(g.vram + 0x10, musashiLogoTiles, sizeof musashiLogoTiles) != 0) {
         printf("FAIL: VRAM tiles during animation are not the MusashiGB logo\n"); fails++;
     } else {
         printf("PASS: VRAM tiles during animation are the MusashiGB logo\n");
@@ -106,6 +113,17 @@ int main(int argc, char **argv) {
         printf("FAIL: VRAM logo tiles at handover differ from the Nintendo logo\n"); fails++;
     } else {
         printf("PASS: VRAM logo tiles at handover are the Nintendo logo\n");
+    }
+    /* The CGB icon logo used tiles 1-144; 26-144 must be zero again
+       (the (R) tile is tile 25, so it stays). */
+    if (g.cgb) {
+        int extra = 0;
+        for (int i = 25 * 16; i < 144 * 16; i++) extra |= g.vram[0x10 + i];
+        if (extra) {
+            printf("FAIL: icon tiles 26-144 are not zero at handover\n"); fails++;
+        } else {
+            printf("PASS: icon tiles 26-144 are zero at handover\n");
+        }
     }
     if (memcmp(g.vram + 0x190, expReg, 16) != 0) {
         printf("FAIL: (R) tile data at handover differs\n"); fails++;
