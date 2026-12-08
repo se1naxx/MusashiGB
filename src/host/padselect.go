@@ -243,6 +243,105 @@ func enumeratePadDevices() []padDevice {
 var padCache []padDevice
 var padCacheAt time.Time
 
+// padLastDeviceChangeAt is when the last WM_INPUT_DEVICE_CHANGE
+// (arrival or removal of any HID game pad) was delivered (fix22).
+// Enumerating devices while one is mid-arrival or mid-removal
+// crashed the app (0.8.7): the dialog's 更新 button was the last
+// path that enumerated on demand, and pressing it right after a
+// DS4 unplug crashed instantly. A full enumeration is therefore
+// only run once the bus has been quiet for padEnumerateSettle; the
+// 更新 button refreshes from the cache immediately and defers the
+// enumeration to a timer when the bus is not settled yet.
+var padLastDeviceChangeAt time.Time
+
+// padEnumerateSettle is how long the device bus must be quiet (no
+// WM_INPUT_DEVICE_CHANGE) before a full enumeration is safe.
+const padEnumerateSettle = 3 * time.Second
+
+// padRefreshTimerArmed reports whether a deferred full refresh is
+// already scheduled on the operation-settings dialog.
+var padRefreshTimerArmed bool
+
+// padRefreshTimerID is the Win32 timer ID for the deferred full
+// refresh in the operation-settings dialog.
+const padRefreshTimerID = 1
+
+// padEnumerateSettled reports whether a full device enumeration is
+// safe right now: no device arrival/removal notification in the
+// last padEnumerateSettle. (fix22)
+func padEnumerateSettled() bool {
+	return time.Since(padLastDeviceChangeAt) >= padEnumerateSettle
+}
+
+// padEnumerateDelay returns how long until a full enumeration is
+// safe (0 when already settled). (fix22)
+func padEnumerateDelay() time.Duration {
+	d := padEnumerateSettle - time.Since(padLastDeviceChangeAt)
+	if d < 0 {
+		return 0
+	}
+	return d
+}
+
+// padRefreshButton handles the dialog's 更新 button (fix22). When
+// the device bus is settled it re-enumerates immediately, as
+// before. When a device arrived or left recently — the DS4 was
+// just unplugged — enumerating now crashed the app (0.8.7), so it
+// refreshes from the cache at once and defers the full enumeration
+// to a timer that fires once the bus is quiet. The timer keeps the
+// DirectInput discovery the button exists for: a pad plugged in
+// after startup still appears, just a few seconds later. Without
+// the timer the button would never find a newly plugged
+// DirectInput pad, whose WinMM ID cannot be synced from a Raw
+// Input handle the way DS4/XInput entries are.
+func padRefreshButton() {
+	if app.padWin == 0 {
+		return
+	}
+	if padEnumerateSettled() {
+		padRefreshTimerDisarm()
+		padRefreshDialog()
+		setText(app.padStatusLabel, L("機器の一覧を更新しました"))
+		return
+	}
+	padRefreshDialogNoScan()
+	setText(app.padStatusLabel, L("機器の状態が落ち着くのを待っています…"))
+	padRefreshTimerArm()
+}
+
+// padRefreshTimerArm schedules the deferred full refresh for when
+// the device bus is settled. It is a one-shot Win32 timer on the
+// dialog window, so it fires on the main thread. Re-arming resets
+// the schedule to the remaining settle time. (fix22)
+func padRefreshTimerArm() {
+	if app.padWin == 0 {
+		return
+	}
+	d := padEnumerateDelay()
+	if d <= 0 {
+		return
+	}
+	ms := d.Milliseconds()
+	if ms < 1 {
+		ms = 1
+	}
+	pSetTimer.Call(app.padWin, padRefreshTimerID, uintptr(ms), 0)
+	padRefreshTimerArmed = true
+}
+
+// padRefreshTimerDisarm cancels a pending deferred refresh, if any.
+// (fix22)
+func padRefreshTimerDisarm() {
+	if !padRefreshTimerArmed {
+		return
+	}
+	padRefreshTimerArmed = false
+	if app.padWin == 0 {
+		return // window gone: Windows already destroyed its timers
+	}
+	pKillTimer.Call(app.padWin, padRefreshTimerID)
+}
+
 // lastIfaceMismatch is the (ifaceCount, connected) pair last logged by
 // enumeratePadDevices; a persistent XInput interface mismatch is
 // logged only when the pair changes.
@@ -258,6 +357,122 @@ func padRefreshDevices(force bool) []padDevice {
 	padCache = enumeratePadDevices()
 	padCacheAt = time.Now()
 	return padCache
+}
+
+// padCacheRemoveDS4 drops every cached DS4 entry for the given HID
+// path (fix20). Called when a DualShock 4 is removed, so the dialog
+// list — and the 1P/2P assignment label, via padDisplayName — stops
+// showing a pad that is gone, without enumerating anything: the
+// removed path is known from the Raw Input slot, and enumerating
+// while the device is mid-removal crashed the app (0.8.7). The
+// comparison is normalised: slots store the lowercase form.
+func padCacheRemoveDS4(path string) {
+	if path == "" || padCache == nil {
+		return
+	}
+	want := normalizePadPath(path)
+	kept := make([]padDevice, 0, len(padCache))
+	for _, d := range padCache {
+		if d.kind == padDS4 && normalizePadPath(d.path) == want {
+			continue
+		}
+		kept = append(kept, d)
+	}
+	padCache = kept
+}
+
+// padCacheNoteDS4 records a DualShock 4 in the cached device list
+// (fix20). When a DS4 is adopted on its first WM_INPUT, its HID path
+// and PID are known, so the dialog list can show it without
+// enumerating. Called from ps4ClaimSlot. An entry for the same path
+// is updated (adopted=true) rather than duplicated; a path with no
+// parseable PID is skipped (it appears on the next explicit refresh).
+// Together with padCacheRemoveDS4 this keeps the dialog-open list
+// accurate now that opening the dialog no longer enumerates (fix20):
+// removals prune the cache and adoptions add to it.
+func padCacheNoteDS4(path string) {
+	if path == "" {
+		return
+	}
+	_, pid, ok := ps4VIDPIDFromPath(path)
+	if !ok {
+		return
+	}
+	norm := normalizePadPath(path)
+	for i := range padCache {
+		if padCache[i].kind == padDS4 && normalizePadPath(padCache[i].path) == norm {
+			padCache[i].adopted = true
+			return
+		}
+	}
+	padCache = append(padCache, padDevice{
+		kind: padDS4, index: -1, connected: true,
+		path: norm, id: padIDForDS4(norm), name: "DualShock 4",
+		detail: fmt.Sprintf("PID %04X", pid), adopted: true,
+	})
+}
+
+// padCacheSyncXInput keeps the cached XInput entries in step with the
+// controllers XInputGetState actually sees (fix21). It uses only
+// padConnected (XInputGetState) — no SetupDi/HID/WinMM enumeration —
+// so it is safe to run on a device-change notification, when a device
+// may be mid-arrival or mid-removal and enumerating crashed the app
+// (0.8.7). Entries for indices that are no longer connected are
+// dropped; a connected index with no entry gains an index-identity
+// entry (generic name, no SetupDi path — the same fallback
+// enumeratePadDevices uses on an interface-count mismatch). Entries
+// for still-connected indices are kept as-is, so a friendly name and
+// device path found by an earlier full enumeration survive. Together
+// with the DS4 maintenance (padCacheRemoveDS4 / padCacheNoteDS4) this
+// keeps the dialog list accurate now that the dialog never enumerates
+// except on the 更新 button: a newly plugged XInput controller
+// appears when its arrival notification arrives, and a removed one
+// disappears. DirectInput entries are not synced here — a WinMM ID
+// cannot be mapped from a Raw Input handle — so a removed
+// DirectInput pad stays listed until the next full refresh; selecting
+// it is harmless (it reads as 0, i.e. keyboard fallback).
+func padCacheSyncXInput() {
+	if padCache == nil {
+		return
+	}
+	kept := make([]padDevice, 0, len(padCache))
+	for _, d := range padCache {
+		if d.kind == padXInput && !padConnected(d.index) {
+			continue
+		}
+		kept = append(kept, d)
+	}
+	padCache = kept
+	for i := 0; i < 4; i++ {
+		if !padConnected(i) {
+			continue
+		}
+		found := false
+		for _, d := range padCache {
+			if d.kind == padXInput && d.index == i {
+				found = true
+				break
+			}
+		}
+		if found {
+			continue
+		}
+		d := padDevice{kind: padXInput, index: i, connected: true,
+			id:     padIDForXInputIndex(i),
+			name:   fmt.Sprintf(L("XInput コントローラー %d"), i+1),
+			detail: fmt.Sprintf("XInput %d", i+1)}
+		// Insert after the last XInput entry, so the list keeps the
+		// enumeration order (XInput, DS4, DirectInput).
+		at := 0
+		for j := range padCache {
+			if padCache[j].kind == padXInput {
+				at = j + 1
+			}
+		}
+		padCache = append(padCache, padDevice{})
+		copy(padCache[at+1:], padCache[at:])
+		padCache[at] = d
+	}
 }
 
 // padDeviceByID looks a device up by its config identity in the cache.
@@ -308,9 +523,10 @@ func padKeysForPlayer(player int) uint32 {
 	// Use the cached device list; do not re-enumerate here.
 	// Enumeration (SetupDi + ps4Scan) runs on the main thread and
 	// stalls the audio pump every 2 s when the cache expires
-	// (v0.7.0 audio stutter). The cache is refreshed on device
-	// arrival/removal (WM_INPUT_DEVICE_CHANGE, now actually delivered
-	// with RIDEV_DEVNOTIFY), on dialog open, and on demand (dialog
+	// (v0.7.0 audio stutter). The cache is maintained for DS4s on
+	// device arrival/removal (WM_INPUT_DEVICE_CHANGE, now actually
+	// delivered with RIDEV_DEVNOTIFY: removals prune it, adoptions
+	// add to it) and re-enumerated on demand (dialog dropdown /
 	// 更新 button). Populate once if never built (startup already
 	// does this via migratePadConfig).
 	if padCache == nil {
@@ -603,13 +819,29 @@ func registerPadClass() {
 // openPadSettingsWindow opens the unified input settings dialog for a
 // player (1 or 2). If it is already open it switches to that player,
 // refreshes, and is brought to the front.
+//
+// The dialog opens from the cached device list only
+// (padRefreshDialogNoScan, fix20): enumerating on open raced a DS4
+// that had just been unplugged and crashed the app (0.8.7 — fix18 and
+// fix19 removed enumeration from the plug/unplug hot paths, but
+// opening the dialog still ran the full SetupDi/ps4Scan/WinMM
+// enumeration, and clicking 操作 right after a DS4 unplug crashed).
+// The list is re-enumerated only on the 更新 button instead (fix21:
+// the dropdown and the device assignment no longer enumerate either
+// — the dropdown was the last enumeration path in the dialog,
+// crashing when opened right after an unplug to switch to a newly
+// plugged XInput controller), and the cache itself is kept accurate
+// for DS4s and XInput: removals prune it (padCacheRemoveDS4,
+// padCacheSyncXInput) and adoptions add to it (padCacheNoteDS4,
+// padCacheSyncXInput), so reopening the dialog shows the devices
+// that are actually connected.
 func openPadSettingsWindow(player int) {
 	if player != 1 && player != 2 {
 		player = 1
 	}
 	if app.padWin != 0 {
 		app.padDlgPlayer = player
-		padRefreshDialog()
+		padRefreshDialogNoScan()
 		pSetForegroundWindow.Call(app.padWin)
 		return
 	}
@@ -676,7 +908,7 @@ func openPadSettingsWindow(player int) {
 	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
 		uintptr(unsafe.Pointer(u16(L("閉じる")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
 		384, 380, 64, 24, hwnd, uintptr(IDCANCEL), hinst, 0)
-	padRefreshDialog()
+	padRefreshDialogNoScan()
 }
 
 // padDeviceComboLabel is one device select box row: name
@@ -702,7 +934,37 @@ func padDeviceComboLabel(d padDevice) string {
 // buttons for the currently selected device. It is a no-op when
 // the dialog is not open. It also ends any button capture in progress
 // (the device may have changed).
+//
+// Only the dialog's 更新 button uses this function (fix21), via
+// padRefreshButton (fix22): it is an explicit user action, taken
+// when the device has settled — the button defers the enumeration
+// to a timer when a device arrived or left recently, because
+// enumerating while one is mid-arrival or mid-removal crashed the
+// app (0.8.7). Opening the dialog (fix20), the dropdown and the
+// device assignment (fix21) must NOT use it:
+// enumerating while a device was mid-arrival or mid-removal crashed
+// the app (0.8.7, fix18/fix19); use
+// padRefreshDialogNoScan instead.
 func padRefreshDialog() {
+	padRefreshDialogMode(true)
+}
+
+// padRefreshDialogNoScan rebuilds the dialog from the cached device
+// list without enumerating anything. Used by ps4HandleDeviceChange
+// (WM_INPUT_DEVICE_CHANGE), by openPadSettingsWindow, by the device
+// select box dropdown, and by padAssignSelectedDevice: the assignment
+// label is updated from the cache (a removed device shows as
+// "未接続"), and the select box keeps its previous entries — a stale
+// entry is harmless (selecting it assigns an id that reads as 0,
+// i.e. keyboard fallback). The cache itself is kept accurate for DS4s
+// (removals prune it, adoptions add to it) and for XInput
+// (padCacheSyncXInput on device change), and the list is fully
+// re-enumerated only on the 更新 button, an explicit user action.
+func padRefreshDialogNoScan() {
+	padRefreshDialogMode(false)
+}
+
+func padRefreshDialogMode(enumerate bool) {
 	if app.padWin == 0 || app.padDevCombo == 0 {
 		return
 	}
@@ -726,7 +988,13 @@ func padRefreshDialog() {
 		pShowWindow.Call(app.padP2Label, SW_HIDE)
 		pShowWindow.Call(app.padP1Label, SW_SHOW)
 	}
-	padRefreshDevices(true)
+	// The device list is rebuilt from the cache below. Only a
+	// user-initiated refresh re-enumerates (see padRefreshDialog):
+	// enumerating here, on a device-change notification, crashed
+	// the app while a DS4 was mid-removal/mid-arrival (fix19).
+	if enumerate {
+		padRefreshDevices(true)
+	}
 	sendMsg(app.padDevCombo, CB_RESETCONTENT, 0, 0)
 	app.padComboDevs = nil
 	sendMsg(app.padDevCombo, CB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(L("キーボードのみ")))))
@@ -832,7 +1100,11 @@ func padAssignSelectedDevice() {
 		}
 	}
 	saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
-	padRefreshDialog()
+	// Rebuild from the cache only (fix21): the assignment just
+	// happened, so the device is already in the list — only the
+	// "← 1P/2P" labels need updating. Enumerating here crashed the
+	// app when a device was selected right after an unplug/replug.
+	padRefreshDialogNoScan()
 }
 
 // padBindStart begins waiting for a pad button press for the function
@@ -962,9 +1234,14 @@ func padWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		case id == idPadDevCombo:
 			switch code {
 			case CBN_DROPDOWN:
-				// Re-enumerate before the list shows, so the
-				// dropdown always lists the connected devices.
-				padRefreshDialog()
+				// Rebuild the list from the cache only (fix21):
+				// enumerating here crashed the app when the
+				// dropdown was opened right after a device
+				// unplug/replug (0.8.7) — the list is kept
+				// fresh by the device-change maintenance
+				// (DS4 prune/add, XInput sync), and the 更新
+				// button below is the explicit full refresh.
+				padRefreshDialogNoScan()
 				return 0
 			case CBN_SELCHANGE:
 				padAssignSelectedDevice()
@@ -983,7 +1260,11 @@ func padWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		}
 		switch id {
 		case idPadRefresh:
-			padRefreshDialog()
+			// Re-enumerate only once the device bus is settled
+			// (fix22): pressing this right after a DS4 unplug
+			// crashed the app, so the button defers the
+			// enumeration to a timer when a change is recent.
+			padRefreshButton()
 			return 0
 		case idPadKeyBind:
 			// Close the dialog, then start the keyboard bind wizard
@@ -993,6 +1274,25 @@ func padWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			return 0
 		case IDCANCEL:
 			pDestroyWindow.Call(hwnd)
+			return 0
+		}
+	case WM_TIMER:
+		if wp == padRefreshTimerID {
+			// Deferred full refresh (fix22): the 更新 button
+			// could not enumerate yet when pressed, so it waits
+			// for the device bus to settle. Run it now if the
+			// bus is quiet; if another device changed meanwhile,
+			// wait out the new settle window instead.
+			padRefreshTimerArmed = false
+			if app.padWin == 0 {
+				return 0
+			}
+			if !padEnumerateSettled() {
+				padRefreshTimerArm()
+				return 0
+			}
+			padRefreshDialog()
+			setText(app.padStatusLabel, L("機器の一覧を更新しました"))
 			return 0
 		}
 	case WM_KEYDOWN:
@@ -1009,6 +1309,9 @@ func padWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		return 0
 	case WM_DESTROY:
 		if hwnd == app.padWin {
+			// Windows destroys the window's timers with it; just
+			// drop the flag so a later dialog starts clean.
+			padRefreshTimerArmed = false
 			padBindCancel()
 			app.padWin = 0
 			app.padDevCombo = 0

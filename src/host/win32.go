@@ -50,6 +50,8 @@ var (
 	pLoadIconW          = user32.NewProc("LoadIconW")
 	pMessageBoxW        = user32.NewProc("MessageBoxW")
 	pSetWindowTextW     = user32.NewProc("SetWindowTextW")
+	pSetTimer           = user32.NewProc("SetTimer")
+	pKillTimer          = user32.NewProc("KillTimer")
 	pGetKeyState        = user32.NewProc("GetKeyState")
 	pGetWindowLongPtrW  = user32.NewProc("GetWindowLongPtrW")
 	// Raw Input HID (PS4 DualShock 4 support; see ps4.go).
@@ -166,6 +168,7 @@ const (
 	WM_SYSKEYDOWN          = 0x0104
 	WM_SYSKEYUP            = 0x0105
 	WM_COMMAND             = 0x0111
+	WM_TIMER               = 0x0113
 	WM_HSCROLL             = 0x0114
 	WM_VSCROLL             = 0x0115
 	WM_MOUSEWHEEL          = 0x020A

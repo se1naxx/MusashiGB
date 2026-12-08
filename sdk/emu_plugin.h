@@ -39,6 +39,7 @@ EMU_API void     emu_reset(void);
 EMU_API void     emu_set_input(uint32_t buttons);
 EMU_API void     emu_set_time(int64_t unix_seconds);    /* wall clock for RTC cartridges */
 EMU_API void     emu_set_palette(const uint32_t *rgb4); /* 4 colours, lightest first */
+EMU_API void     emu_set_sgb_palette(const uint32_t *rgb4); /* fix24 (0.8.7.1): apply the menu palette to the SGB display; no-op outside SGB mode */
 EMU_API int      emu_set_option(const char *key, int value); /* 1 = handled; gb.dll: "color_correction", "pop_reduction", "force_dmg" */
 EMU_API int      emu_is_color(void);                    /* 1 if the loaded ROM runs in colour mode */
 

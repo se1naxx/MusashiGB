@@ -1,6 +1,32 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.8.7.1 (DS4 unplug/replug crash fix, link-play divider fix, colour palette now works in SGB mode)
+  - Unplugging and replugging a DualShock 4 (DS4) controller while a
+    game was running could crash MusashiGB. The cause was that every
+    device-change notification made the host re-enumerate all
+    controllers, and probing a half-removed device could crash it.
+    Device changes no longer trigger a re-enumeration, and the input
+    settings dialog and device dropdown now open from the cached
+    device list. The Refresh button only re-enumerates once the bus
+    has been quiet for 3 seconds; if devices were just changed, it
+    waits for them to settle and re-enumerates automatically.
+  - In link play, the thick black divider between the 1P and 2P
+    screens was shifted left by the width of the ROM list sidebar.
+    With the sidebar visible, the line cut through the middle of the
+    1P screen, so full-width text such as the Tetris copyright
+    screen overlapped and was unreadable. The divider is now drawn
+    exactly at the boundary between 1P and 2P.
+  - In Super Game Boy (SGB) mode, picking a colour from the "Colour
+    palette (for monochrome software)" menu had no effect, because
+    SGB mode uses SGB palettes and the monochrome palette was never
+    applied to them. The chosen colours are now applied to the SGB
+    display as well, so games like Tamagotchi and Pomape World can
+    use all five palettes from the menu. When a game sends its own
+    SGB palette commands, the game's colours take effect. Opening a
+    ROM is unchanged: Tamagotchi still opens in grayscale, as on a
+    real Super Game Boy.
+
 CHANGES IN v0.8.7 (save restore and save dump improvements)
   - Before writing save data back to a cartridge, the host now saves
     the latest save of the game being played to the file. The 3-second
