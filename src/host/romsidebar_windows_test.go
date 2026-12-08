@@ -19,6 +19,28 @@ func TestRomSidebarOffset(t *testing.T) {
 	}
 }
 
+// fix30: sameROMPath compares ROM paths the way Windows sees them —
+// case-insensitive, separator-insensitive. A ROM opened from the
+// file dialog must still match the sidebar scan of the same file.
+func TestSameROMPath(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want bool
+	}{
+		{`roms\TETRIS.gb`, `roms\TETRIS.gb`, true},
+		{`roms\TETRIS.gb`, `ROMS\tetris.gb`, true}, // case differs
+		{`roms/TETRIS.gb`, `roms\TETRIS.gb`, true}, // separator differs
+		{`roms\TETRIS.gb`, `roms\DKC_2001.gbc`, false},
+		{`roms\TETRIS.gb`, ``, false},
+		{``, `roms\TETRIS.gb`, false},
+	}
+	for _, c := range cases {
+		if got := sameROMPath(c.a, c.b); got != c.want {
+			t.Errorf("sameROMPath(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+
 // The list-refresh skip: identical entries must not rebuild the list
 // (keeps selection and scroll position when nothing changed).
 func TestRomSidebarPathsEqual(t *testing.T) {

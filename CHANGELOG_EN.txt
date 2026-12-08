@@ -1,6 +1,28 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.8.7.4 (SGB link disabled, sidebar Enter, boot_hwio-C, SGB receive timeout fix)
+  - Link play is no longer available in original Super Game Boy (SGB)
+    mode: the original SGB has no link port. "Start link play (2P)..."
+    is greyed out in SGB mode; SGB2, monochrome and colour modes work
+    as before.
+  - Pressing Enter in the ROM list (sidebar) while the running ROM was
+    selected restarted the game from the beginning. Enter is now
+    forwarded to the game as START instead of reloading the ROM.
+    Pressing Enter on a different ROM still opens it as before.
+  - Mooneye boot_hwio-C now passes. The CH1 duty phase at CGB startup
+    is aligned. Mooneye is now 89/105 (was 88/105). Game audio is
+    unchanged.
+  - Removed the 1024 M-cycle timeout from the SGB command-packet
+    receiver. When a VBlank interrupt landed in the middle of a packet
+    transfer, the receiver discarded the packet in progress. The second
+    half of marumuseum's frame tiles (tiles 128-255) never arrived, so
+    the bottom of its frame was black. With the timeout gone, every
+    game now delivers all of its commands, marumuseum's frame reaches
+    the bottom, and the frames of pomapejou and marufight (by the same
+    author) now appear too (they were entirely black before). Terry,
+    Tamagotchi and Pokemon Pinball are unchanged in colour and frame.
+
 CHANGES IN v0.8.7.3 (SGB packet polarity, frame transfer, PAL_SET shared colour 0 fix)
   - Fixed the bit polarity of Super Game Boy (SGB) command packets.
     Pan Docs says P15=0 ($10) is a "1" bit and P14=0 ($20) is a "0"

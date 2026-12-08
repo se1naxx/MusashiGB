@@ -19,6 +19,11 @@ import (
 
 const linkSlice = 64 // T-cycles per lockstep slice (shorter than the fastest CGB transfer)
 
+// fix29: hardware model indexes (config.go: 0 auto, 1 DMG0, 2 DMG, 3 MGB,
+// 4 SGB, 5 SGB2, 6 CGB). The original SGB has no link port, so link play
+// cannot start in SGB mode; SGB2 keeps it.
+const hwSGB = 4
+
 type Player2 struct {
 	core       *Plugin
 	cartExt    *cartExt   // extension attached to the 2P core (nil when none)
@@ -52,6 +57,11 @@ func startLink() {
 		return
 	}
 	if app.p2 != nil {
+		return
+	}
+	if app.cfg.Hardware == hwSGB {
+		// fix29: the original SGB has no link port (only SGB2 does).
+		msgBox(app.hwnd, L("SGB では通信できません。SGB にはリンクポートがありません（SGB2 なら通信できます）。"), appName, MB_ICONINFORMATION)
 		return
 	}
 	if !app.core.Has("emu_run_slice") {

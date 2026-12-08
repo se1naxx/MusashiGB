@@ -784,7 +784,7 @@ func refreshMenuChecks() {
 	check(idBootAnim, app.cfg.BootAnim)
 	check(idLangJa, app.cfg.Lang == 0)
 	check(idLangEn, app.cfg.Lang == 1)
-	enable(idLinkStart, app.core != nil && app.p2 == nil)
+	enable(idLinkStart, app.core != nil && app.p2 == nil && app.cfg.Hardware != hwSGB) // fix29: no link port on SGB
 	enable(idLinkStop, app.p2 != nil)
 	for i := 0; i < 3; i++ {
 		check(idLinkAudioBase+i, app.cfg.LinkAudio == i)
@@ -2043,10 +2043,24 @@ func run() {
 			// loads the selected ROM. The list is a child window, so
 			// its keys never reach the main wndProc; intercept them
 			// here in the pump, before IsDialogMessage.
-			if msg.Message == WM_KEYDOWN && msg.WParam == 0x0D {
+			// fix30: if the selected ROM is the one already running,
+			// do not reload it — forward Enter to the game as START
+			// instead, so pressing Enter mid-game does not reset it.
+			// The listbox would swallow the key, so onKey is called
+			// directly, mirroring wndProc. The matching keyup must
+			// be forwarded too, or START would stick down.
+			if (msg.Message == WM_KEYDOWN || msg.Message == WM_KEYUP) && msg.WParam == 0x0D {
 				if focus, _, _ := pGetFocus.Call(); focus != 0 && focus == app.romSideList {
-					romSidebarLoadSelected()
-					continue
+					if app.core != nil && sameROMPath(romSidebarSelectedPath(), app.romPath) {
+						onKey(0x0D, msg.Message == WM_KEYDOWN, msg.LParam&(1<<30) != 0)
+						continue
+					}
+					if msg.Message == WM_KEYDOWN {
+						romSidebarLoadSelected()
+						continue
+					}
+					// Keyup for a different (or no) ROM: let it fall
+					// through to the listbox as before.
 				}
 			}
 			// Modeless child windows (volume slider / ROM picker /
