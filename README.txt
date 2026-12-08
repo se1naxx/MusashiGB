@@ -1,6 +1,6 @@
 【Language / 言語】 ヘルプ(Help) > Language / 言語 で日本語 / English を切り替え。English manual: README_EN.txt
 
-MusashiGB v0.8.6 — プラグイン方式のゲームボーイ / ゲームボーイカラー エミュレータ（Windows 10/11 64bit）
+MusashiGB v0.8.7.4 — プラグイン方式のゲームボーイ / ゲームボーイカラー エミュレータ（Windows 10/11 64bit）
 =====================================================================
 バージョンごとの変更点は CHANGELOG.txt にまとめています。
 
@@ -27,6 +27,10 @@ MusashiGB v0.8.6 — プラグイン方式のゲームボーイ / ゲームボ�
   Tab（長押し） 早送り   P 一時停止   M ミュート
   F2            通信プレイ中、キーボードで操作する側（1P/2P）を切り替え
 
+  左の ROM リスト（サイドバー）はダブルクリック／Enter で開きます。
+  今動いている ROM を選んだまま Enter を押すと、開き直さず START として
+  ゲームに届きます。違う ROM を選んで Enter を押すと、その ROM が開きます。
+
 ■ コントローラー
   ・Xbox系：右トリガーで早送り
   ・PS4（DualShock 4）：×=A ○=B □=ターボB △=ターボA Share=SELECT Options=START R2=早送り
@@ -40,6 +44,9 @@ MusashiGB v0.8.6 — プラグイン方式のゲームボーイ / ゲームボ�
 ■ 通信プレイ（通信ケーブル）
   「エミュレーション > 通信プレイ（2P）を開始...」で2台目のゲームボーイを起動し、
   通信ケーブルでつないだ状態にします。2つの画面が横に並びます。
+  ※ 初代スーパーゲームボーイ（SGB）では通信プレイは使えません
+    （リンクポートがないため）。SGB モードではメニューが選べなく
+    なります。SGB2 なら使えます
   ・2P側は1Pと同じROMでも別のソフトでも可（ポケモン赤と緑など）
   ・同じROMの場合、2Pのセーブは saves\<ROM名>.2p.sav に分かれます
     （自分のセーブ同士で交換するときは .sav をコピーして使ってください）
@@ -132,11 +139,12 @@ MusashiGB v0.8.6 — プラグイン方式のゲームボーイ / ゲームボ�
   連絡先: otayori@kuroiloliko.com
 
 ■ 精度の目安
-  ・自前マニフェスト（Mooneye・Mealybug・Blargg・dmg-acid2 など全163本）: 143本合格
-  ・Mooneye: 85/105　mealybug-tearoom-tests（DMG）: 24/24　dmg-acid2: 参照画像と完全一致
-  ※ 測定条件：ブートROMを使わずに測定しています。143本合格は 143 PASS /
-     17 FAIL / 3 no-verdict のことで、ベースラインと比べて退行が0本
-     （GATE PASS）の意味です。全163本が合格したわけではありません。
+  ・自前マニフェスト（Mooneye・Mealybug・Blargg・dmg-acid2 など全163本）: STD 147本合格 / CGB 146本合格
+  ・Mooneye: 89/105　mealybug-tearoom-tests（DMG）: 24/24　dmg-acid2: 参照画像と完全一致
+  ※ 測定条件：ブートROMを使わずに測定しています。147本合格は STD 147 PASS /
+     13 FAIL / 3 no-verdict、CGB 146 PASS / 14 FAIL / 3 no-verdict のことで、
+     ベースラインと比べて退行が0本（GATE PASS）の意味です。全163本が合格
+     したわけではありません。
      CGBマニフェストの Mealybug 24本は DMG 測定の繰り返しで、CGBモード
      での測定ではありません。
   ・Blargg: cpu_instrs / instr_timing / mem_timing / halt_bug / dmg_sound / cgb_sound 合格

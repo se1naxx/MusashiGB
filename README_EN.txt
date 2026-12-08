@@ -1,6 +1,6 @@
 [Language / 言語] Help (ヘルプ) > Language / 言語 switches between English and 日本語. 日本語の説明: README.txt
 
-MusashiGB v0.8.6 - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
+MusashiGB v0.8.7.4 - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
 Author: KuroiLoliko (MusashiGBProject) - otayori@kuroiloliko.com
 =======================================================================================
 
@@ -48,6 +48,10 @@ CONTROLS (defaults, change them in Emulation > Key bindings...)
   Ctrl+1-6      window size         F9          cycle filters
   F11/Alt+Enter full screen (Esc)   Tab (hold)  fast forward
   P pause   M mute   F2 switch controlled console during link play
+  The ROM list (left sidebar) opens a ROM with a double-click or Enter.
+  Pressing Enter on the ROM that is already running no longer reloads it;
+  it reaches the game as START instead. Pressing Enter on a different ROM
+  opens that ROM as before.
 
 FEATURES
   - Game Boy and Game Boy Color (colour-compatible black cartridges can also be played
@@ -69,6 +73,8 @@ FEATURES
     the keyboard controls one console (F2 switches), and the first detected controller
     drives player 1 by default (see Controller settings...).
     With the same ROM on both sides, player 2 saves to <ROM>.2p.sav.
+    Note: link play is not available in original SGB mode (the original SGB has no
+    link port); the menu is greyed out in SGB mode. SGB2 works as before.
   - Filters: none / smooth / scanlines / LCD grid / Scale2x, five monochrome palettes,
     LCD ghosting (2-frame blend for flicker effects, or handheld LCD look).
     A filter plugin (filter_*.dll)
@@ -97,13 +103,14 @@ CHANGE HISTORY
   See CHANGELOG_EN.txt for the full change history.
 
 ACCURACY
-  Own manifest (Mooneye, Mealybug, Blargg, dmg-acid2 and more, 163 tests): 143 pass.
-  Mooneye test suite: 85/105 (with the hardware selected explicitly).
-  Measurement conditions: measured without a boot ROM. 143 pass means
-  143 PASS / 17 FAIL / 3 no-verdict, with 0 regressions against the
-  baseline (GATE PASS); it does not mean all 163 tests pass. The
-  Mealybug 24 in the CGB manifest repeat the DMG measurement and were
-  not run in CGB mode.
+  Own manifest (Mooneye, Mealybug, Blargg, dmg-acid2 and more, 163 tests):
+  STD 147 pass, CGB 146 pass.
+  Mooneye test suite: 89/105 (with the hardware selected explicitly).
+  Measurement conditions: measured without a boot ROM. 147 pass means
+  STD 147 PASS / 13 FAIL / 3 no-verdict (CGB 146 PASS / 14 FAIL /
+  3 no-verdict), with 0 regressions against the baseline (GATE PASS);
+  it does not mean all 163 tests pass. The Mealybug 24 in the CGB
+  manifest repeat the DMG measurement and were not run in CGB mode.
   Passes Blargg's cpu_instrs, instr_timing, mem_timing, mem_timing-2, halt_bug,
   dmg_sound (DMG), cgb_sound and interrupt_time (CGB), and matches dmg-acid2 pixel for pixel.
   The PPU draws dot by dot (pixel FIFO) so mid-scanline palette/scroll/window changes appear
