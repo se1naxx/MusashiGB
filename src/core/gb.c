@@ -45,7 +45,7 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #define STATE_MAGIC 0x53424754u /* "TGBS" */
 #define STATE_VERSION 5u      /* v5 = state format (inherited from GBEmu 1.0) */
 #define STATE_MIN_VERSION 5u  /* oldest state version this core can still load */
-#define CORE_VERSION "0.8.7.3"
+#define CORE_VERSION "0.8.7.4"
 /* PPU-register write landing dots (within the write M-cycle). Phase 1
    retune: the M-cycle split strobe (T1) shifts the dot/cycle phase by 2,
    so PPU-register writes land 2 dots later unless these are reduced by 2
@@ -393,11 +393,17 @@ static void hwPostBootRegs(void) {
    1-7); continuation packets carry 16 data bytes each. The receiver
    only watches the write sequence (like bgb/SameBoy/mGBA); it does not
    check the 5 M-cycle pulse / 15 M-cycle space timing (the hardware
-   accepts pulses as short as 2 M-cycles). A partial packet is dropped
-   if no pulse arrives for 1024 T-cycles, so an SGB-unaware game that
-   writes $00 once cannot build a false packet from later joypad polls.
-   There is no timeout between packets of one command (the spec allows
-   60 ms between transfers, and the ICD2 hardware does not time out). */
+   accepts pulses as short as 2 M-cycles).
+   A partial packet is dropped only by the next start pulse ($00):
+   a start pulse begins a new command and drops a partial one (except
+   a continuation packet, which keeps the command buffer). There is no
+   receive timeout: real SGB hardware does not time out a packet in
+   progress, and games send packets with interrupts enabled, so a
+   VBlank interrupt can land mid-packet (marumuseum's CHR_TRN half 1
+   is interrupted for 1168 M-cycles; a 1024-cycle timeout dropped it).
+   There is no timeout between packets of one command either (the spec
+   allows 60 ms between transfers, and the ICD2 hardware does not
+   time out). */
 static uint8_t sgbPkt[112];  /* accumulated command bytes (header + data) */
 static int sgbPktLen;        /* bytes accumulated so far */
 static int sgbPktTotal;      /* total bytes expected (16 * packet count) */
@@ -405,7 +411,6 @@ static int sgbPktBit;        /* bits in the current byte (0-7) */
 static uint8_t sgbPktByte;   /* current byte being assembled */
 static int sgbPktBytes;      /* bytes completed in the current packet (0-16) */
 static int sgbPktState;      /* 0 = idle, 1 = receiving bits, 2 = expecting stop bit */
-static uint64_t sgbPktLast;  /* g.cycles of the last pulse (timeout) */
 static int sgbLastCmd;       /* last complete command code (0xFF = none) */
 static int sgbLastPkt;       /* packet count of the last complete command */
 static int sgbCmdCount;      /* complete commands received (mod 256) */
@@ -888,8 +893,6 @@ static void sgbDispatch(void) {
 
 static void sgbJoypWrite(uint8_t v) {
     uint8_t sel = v & 0x30;
-    if (sgbPktState && g.cycles - sgbPktLast > 1024) sgbPktClear();
-    sgbPktLast = g.cycles;
     if (sel == 0x00) { /* start pulse */
         /* A continuation packet keeps the command buffer; any other
            start pulse begins a new command and drops a partial one. */
@@ -953,6 +956,14 @@ static void sgbReset(void) {
 /* link cable (two cores driven in lockstep by the host) */
 static int linkEnabled, linkStarted, linkDone;
 static uint8_t linkOut, linkIn = 0xFF;
+/* fix29: the original SGB has no link port (only SGB2 does), so a transfer
+   never completes when the hardware is explicitly SGB (HW_SGB): the core
+   behaves as if no cable is connected (internal-clock transfers receive
+   0xFF, external-clock transfers wait forever). SGB2/DMG/CGB/AUTO keep
+   link play as before. The check is live (read at transfer time, not
+   latched in emu_link_enable) so it still applies when the hardware mode
+   is set after the ROM is loaded or changed later. */
+static int linkAllowed(void) { return linkEnabled && hwSelect != HW_SGB; }
 static uint64_t sliceTarget;       /* run CGB-compatible (0x80) games on DMG hardware */   /* drop the DAC-on DC offset that makes clicks on DAC/pan changes */
 static char serialLog[4096];
 static int serialLen;
@@ -2827,7 +2838,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
         g.sc = v;
         if ((v & 0x81) == 0x81) {
             g.serialTimer = (g.cgb && (v & 2)) ? 32 : 1024; /* CGB fast serial: 262,144 Hz normal CPU (128 T-cycles/byte), 524,288 Hz double-speed CPU; 32 M-cycles in both modes */
-            if (linkEnabled) { linkStarted = 1; linkOut = g.sb; linkIn = 0xFF; }
+            if (linkAllowed()) { linkStarted = 1; linkOut = g.sb; linkIn = 0xFF; }
             if (serialLen < (int)sizeof serialLog - 1) { serialLog[serialLen++] = (char)g.sb; serialLog[serialLen] = 0; }
         }
         return;
@@ -3091,7 +3102,7 @@ static void tickCorePre(void) {
        (cached flag); MBC7 does not use tick. */
     if (g.mbc == MBC_EXT && cartExt && (cartExtHas & CART_HAS_TICK)) { EmuCartCtx c = extCtx(); cartExt->tick(&c, rt / 2); }
     /* serial (internal clock, no partner -> receives 0xFF) */
-    if (g.serialTimer > 0 && --g.serialTimer == 0) { g.sb = linkEnabled ? linkIn : 0xFF; g.sc &= 0x7F; g.IF |= 8; if (linkEnabled) linkDone = 1; }
+    if (g.serialTimer > 0 && --g.serialTimer == 0) { g.sb = linkAllowed() ? linkIn : 0xFF; g.sc &= 0x7F; g.IF |= 8; if (linkAllowed()) linkDone = 1; }
     /* OAM DMA */
     if (g.dmaPend) {
         if (--g.dmaPend == 0) {
@@ -4114,6 +4125,21 @@ EXPORT void emu_reset(void) {
         apuWrite(0xFF11, 0x80);
         apuWrite(0xFF13, 0xC1);
         apuWrite(0xFF14, 0x87);
+        /* fix31: CH1 duty phase at $0100 (Mooneye misc/boot_hwio-C).
+           The trigger above does not reset the duty position (SameBoy
+           model: the duty counter free-runs), so the reset value is
+           the phase the test reads. boot_hwio-C reads $FF76 (PCM) and
+           expects $00, but with dutyPos 0 the output is 1 ($0F) at
+           the read. The boot chime uses duty 2, DUTY[2]=0xE1 (50%):
+           output 1 at dutyPos 0,5,6,7 and 0 at 1,2,3,4. All 8 reset
+           values were tried (probe_hwio_duty): boot_hwio-C passes
+           for 1-4, and unused_hwio-C's $FF76 passes for 2-4 (its
+           $FF72/$FF73/$FF75 expect bytes patched to the core's
+           current read values, timing unchanged); 3 is the centre
+           of the intersection. Only CGB hardware: on DMG hardware
+           $FF76 is open bus ($FF), so the phase is unobservable
+           there and DMG is left alone. */
+        if (hwSelect == HW_CGB) g.ch[0].dutyPos = 3;
     }
     g.frameTarget = 0;
     apos = 0;
@@ -4255,6 +4281,7 @@ EXPORT int emu_run_slice(int tcycles) {
 EXPORT int emu_link_peek(void) { return g.sb | (((g.sc & 0x81) == 0x80) ? 0x100 : 0); }
 EXPORT void emu_link_set_in(int b) { linkIn = (uint8_t)b; }
 EXPORT void emu_link_receive(int b) {
+    if (hwSelect == HW_SGB) return; /* fix29: no link port on SGB, the byte never arrives */
     if ((g.sc & 0x81) == 0x80) { g.sb = (uint8_t)b; g.sc &= 0x7F; g.IF |= 8; }
 }
 

@@ -4,6 +4,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"unsafe"
 )
 
@@ -178,17 +179,41 @@ func romSidebarRefresh() {
 	}
 }
 
-// romSidebarLoadSelected loads the currently selected list entry (if
-// any). Used by double-click and by Enter in the message pump.
-func romSidebarLoadSelected() {
+// romSidebarSelectedPath returns the path of the currently selected
+// list entry, or "" if none is selected.
+func romSidebarSelectedPath() string {
 	if app.romSideList == 0 {
-		return
+		return ""
 	}
 	sel := int(sendMsg(app.romSideList, LB_GETCURSEL, 0, 0))
 	if sel < 0 || sel >= len(app.romSidePaths) {
+		return ""
+	}
+	return app.romSidePaths[sel]
+}
+
+// sameROMPath reports whether two ROM paths name the same file.
+// Windows paths are case-insensitive and may differ in separator
+// form (a ROM opened from the file dialog vs. the sidebar scan), so
+// both sides are cleaned and compared case-insensitively.
+func sameROMPath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	norm := func(p string) string {
+		return strings.ToLower(filepath.Clean(filepath.FromSlash(p)))
+	}
+	return norm(a) == norm(b)
+}
+
+// romSidebarLoadSelected loads the currently selected list entry (if
+// any). Used by double-click and by Enter in the message pump.
+func romSidebarLoadSelected() {
+	path := romSidebarSelectedPath()
+	if path == "" {
 		return
 	}
-	loadROM(app.romSidePaths[sel])
+	loadROM(path)
 	// Highlight the loaded ROM (loadROM does not touch the list).
 	romSidebarRefresh()
 }
