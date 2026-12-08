@@ -1,6 +1,36 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.8.7.3 (SGB packet polarity, frame transfer, PAL_SET shared colour 0 fix)
+  - Fixed the bit polarity of Super Game Boy (SGB) command packets.
+    Pan Docs says P15=0 ($10) is a "1" bit and P14=0 ($20) is a "0"
+    bit, but MusashiGB read them the other way round, so every
+    packet from a real game was discarded as garbage. Only two lines
+    changed. Dragon Quest Monsters: Terry's Wonderland now sends 125
+    commands in both SGB and SGB2 modes (0 before the fix). All six
+    SGB-enhanced games on hand now deliver their commands. The
+    seven SGB test ROMs were fixed to the same polarity.
+  - Fixed how SGB frame-transfer data (CHR_TRN / PCT_TRN / PAL_TRN /
+    ATTR_TRN) is read. MusashiGB read it directly from VRAM $8000,
+    but real games draw the transfer data on screen and the SGB side
+    reads it from the screen signal. Terry and Tamagotchi lay their
+    tiles out from $8800, so the data lives at $8800-$97FF. The data
+    is now reconstructed from the tiles shown on screen, so Terry's
+    silver frame, Tamagotchi's blue frame, and Pokemon Pinball's
+    green frame now appear. Games that send no frame still show only
+    the centre 160x144 as before.
+  - Fixed the PAL_SET shared colour 0 handling. Colour 0 is shared
+    across the four palettes and the first palette's colour 0 is the
+    one that counts, but MusashiGB used the last palette's colour 0.
+    Tamagotchi's title-screen background was black; it is now a
+    pale cream colour. Terry and Pokemon Pinball are unchanged
+    because all four of their palettes share the same colour 0.
+  - Split the startup logo by colour: colour-only (CGB-only) games
+    show the icon in full colour, SGB/SGB2 show the faded version,
+    and monochrome games keep the "MusashiGB" text logo as before.
+    On SGB the boot stub's BGP value is now remapped, fixing a bug
+    where the faded icon collapsed to white and dark grey.
+
 CHANGES IN v0.8.7.2 (SGB original border, CGB startup logo)
   - In Super Game Boy (SGB) mode, you can now display a MusashiGB
     original frame (border): an indigo background with a hand-drawn
