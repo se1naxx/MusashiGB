@@ -49,7 +49,7 @@ CONTROLS (defaults, change them in Emulation > Key bindings...)
   Ctrl+O        open ROM            Ctrl+R      reset
   F5 / F7       save / load state   1-9         select state slot
   Ctrl+1-6      window size         F9          cycle filters
-  F11/Alt+Enter full screen (Esc)   Tab (hold)  fast forward
+  F11/Alt+Enter full screen (Press Esc or Alt+Enter to exit fullscreen.)   Tab (hold)  fast forward
   P pause   M mute   F2 switch controlled console during link play
   The ROM list (left sidebar) opens a ROM with a double-click or Enter.
   Pressing Enter on the ROM that is already running no longer reloads it;
