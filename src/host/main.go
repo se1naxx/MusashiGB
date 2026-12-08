@@ -1026,6 +1026,12 @@ func loadROM(path string) {
 	dbgInvalidateMem()   // new ROM: re-seed the debugger's memory snapshot
 	audioLogInvalidate() // new ROM: re-seed the audio log's NR snapshot
 	layoutRomSidebar()   // 0.8.7 fix15: hide the » expand button now that a ROM is loaded
+	// fix40: a ROM started from the sidebar list left the focus on
+	// the listbox, so the game keys kept driving the list instead
+	// of the game. Move the focus to the main window now that the
+	// game is running (a no-op when the focus was never on the
+	// sidebar, e.g. loading from the file dialog or drag-and-drop).
+	romSidebarFocusToMain()
 }
 
 func addRecent(path string) {
@@ -1968,6 +1974,20 @@ func wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		app.keys = 0
 		app.tabDown = false
 		setIR(false) // release the IR remote key if it was held
+	case WM_LBUTTONDOWN:
+		// fix40: clicking the game area must take the keyboard
+		// focus back from the sidebar. A click on the parent
+		// window's own client area does not move the focus off a
+		// child control by itself, so after starting a game from
+		// the list the arrows kept moving the ROM selection even
+		// after clicking the game screen (リコ 2026-12-08). Only
+		// while a game is loaded; with no game the list keeps the
+		// keys. Clicks on the sidebar controls themselves never
+		// reach this window procedure, so picking ROMs is
+		// unaffected. Falls through to DefWindowProc afterwards.
+		if app.core != nil {
+			romSidebarFocusToMain()
+		}
 	case WM_INPUT:
 		ps4HandleInput(lp)
 		return 0
@@ -2114,6 +2134,29 @@ func run() {
 					} else {
 						romSidebarPageNext()
 					}
+					continue
+				}
+			}
+			// ROM sidebar game keys (0.8.7.5a fix40): while a game is
+			// running, the keyboard game keys must reach the game
+			// even when the focus is on a sidebar control — the
+			// listbox and pager buttons are child windows, so their
+			// keys never reach the main wndProc. Enter got this
+			// treatment in fix30 and Ctrl+O in fix36, but
+			// Backspace-as-SELECT (and the arrows, X, Z) were still
+			// swallowed: おそがみ's report (2026-12-08) was
+			// Backspace doing nothing after clicking the ROM list,
+			// although config.ini keys= was correct. The matching
+			// keyup is forwarded too, or a held key would stick.
+			// With no game loaded the keys stay with the list
+			// (arrow selection etc.), as before. The condition is
+			// romSideGameKeyForward (romsidekeys.go), pure and
+			// unit-tested; Enter is excluded here because fix30
+			// owns it above.
+			if msg.Message == WM_KEYDOWN || msg.Message == WM_KEYUP {
+				if focus, _, _ := pGetFocus.Call(); romSideFocus(focus) &&
+					romSideGameKeyForward(int(msg.WParam), app.cfg.Keys, app.core != nil, true, ctrlDown(), app.padBindIdx >= 0 || app.bindIdx >= 0) {
+					onKey(int(msg.WParam), msg.Message == WM_KEYDOWN, msg.LParam&(1<<30) != 0)
 					continue
 				}
 			}

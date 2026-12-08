@@ -1,6 +1,6 @@
 【Language / 言語】 ヘルプ(Help) > Language / 言語 で日本語 / English を切り替え。English manual: README_EN.txt
 
-MusashiGB v0.8.7.5 — プラグイン方式のゲームボーイ / ゲームボーイカラー エミュレータ（Windows 10/11 64bit）
+MusashiGB v0.8.7.5a — プラグイン方式のゲームボーイ / ゲームボーイカラー エミュレータ（Windows 10/11 64bit）
 =====================================================================
 性格悪く、正確に。
 バージョンごとの変更点は CHANGELOG.txt にまとめています。

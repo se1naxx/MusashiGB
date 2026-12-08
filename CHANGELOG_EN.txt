@@ -1,6 +1,19 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.8.7.5a (sidebar keyboard and focus fix)
+  - After clicking the ROM list (sidebar), the Backspace key
+    (SELECT), the arrow keys, X and Z stopped reaching the game:
+    while the list had the focus, it swallowed those keys. While a
+    game is running they are now forwarded to the game as game keys,
+    the same way Enter already was. With no game running they still
+    drive the list, as before.
+  - After starting a game from the ROM list, clicking the game
+    screen did not help: the arrow keys kept moving the ROM
+    selection. The focus now returns to the main window when a ROM
+    is opened, and clicking the game screen moves the focus there
+    too. No need to deactivate the window first.
+
 CHANGES IN v0.8.7.5 (ROM sidebar paging and sorting, "Open ROM" now shows the sidebar)
   - The ROM list (sidebar) now has paging. Turn pages with the arrow
     buttons at the bottom of the sidebar; the page number is shown.
