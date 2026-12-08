@@ -85,6 +85,7 @@ var (
 	pDestroyWindow       = user32.NewProc("DestroyWindow")
 	pDestroyMenu         = user32.NewProc("DestroyMenu")
 	pGetFocus            = user32.NewProc("GetFocus")
+	pSetFocus            = user32.NewProc("SetFocus")
 	pIsChild             = user32.NewProc("IsChild")
 
 	pStretchDIBits         = gdi32.NewProc("StretchDIBits")
@@ -98,6 +99,7 @@ var (
 	pTextOutW              = gdi32.NewProc("TextOutW")
 	pGetStockObject        = gdi32.NewProc("GetStockObject")
 	pCreateSolidBrush      = gdi32.NewProc("CreateSolidBrush")
+	pSetBkColor            = gdi32.NewProc("SetBkColor")
 	pDeleteObject          = gdi32.NewProc("DeleteObject")
 	pGetTextExtentPoint32W = gdi32.NewProc("GetTextExtentPoint32W")
 	pGetTextMetricsW       = gdi32.NewProc("GetTextMetricsW")
@@ -162,6 +164,9 @@ const (
 	WM_CLOSE               = 0x0010
 	WM_QUIT                = 0x0012
 	WM_ERASEBKGND          = 0x0014
+	WM_CTLCOLORLISTBOX     = 0x0134
+	WM_CTLCOLORBTN         = 0x0135
+	WM_CTLCOLORSTATIC      = 0x0138
 	WM_SETFONT             = 0x0030
 	WM_KEYDOWN             = 0x0100
 	WM_KEYUP               = 0x0101
@@ -259,7 +264,8 @@ const (
 	ES_AUTOVSCROLL = 0x0040
 	ES_READONLY    = 0x0800
 
-	SS_LEFT = 0x0000
+	SS_LEFT   = 0x0000
+	SS_CENTER = 0x0001
 
 	// Scrollbar (debugger memory view).
 	SB_VERT          = 1
@@ -301,16 +307,17 @@ const (
 
 	BN_CLICKED = 0
 
-	LB_ADDSTRING    = 0x0180
-	LB_GETCOUNT     = 0x018B
-	LB_GETCURSEL    = 0x0188
-	LB_SETCURSEL    = 0x0186
-	LB_GETTEXT      = 0x0189
-	LB_GETTEXTLEN   = 0x018A
-	LB_RESETCONTENT = 0x0184
-	LB_DELETESTRING = 0x0182
-	LB_GETTOPINDEX  = 0x0196 // sidebar refresh: keep the scroll position (0.8.7 fix14)
-	LB_SETTOPINDEX  = 0x0197
+	LB_ADDSTRING     = 0x0180
+	LB_GETCOUNT      = 0x018B
+	LB_GETCURSEL     = 0x0188
+	LB_SETCURSEL     = 0x0186
+	LB_GETTEXT       = 0x0189
+	LB_GETTEXTLEN    = 0x018A
+	LB_RESETCONTENT  = 0x0184
+	LB_DELETESTRING  = 0x0182
+	LB_GETTOPINDEX   = 0x0196 // sidebar refresh: keep the scroll position (0.8.7 fix14)
+	LB_SETTOPINDEX   = 0x0197
+	LB_GETITEMHEIGHT = 0x01A1 // sidebar paging: items per page (0.8.7 fix33)
 
 	LBN_SELCHANGE = 1
 	LBN_DBLCLK    = 2

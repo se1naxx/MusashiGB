@@ -77,3 +77,25 @@ func TestRomSideExpandVisible(t *testing.T) {
 		}
 	}
 }
+
+// fix36: the pump's Ctrl+O interception applies when the focus is on
+// any sidebar control (list, pager buttons, « / » buttons), not just
+// the list — after clicking ← / → the focus sits on the button, and
+// Ctrl+O there must still toggle the sidebar.
+func TestRomSideFocus(t *testing.T) {
+	oldList, oldPrev, oldNext, oldCollapse, oldExpand := app.romSideList, app.romSidePrev, app.romSideNext, app.romSideCollapse, app.romSideExpand
+	defer func() {
+		app.romSideList, app.romSidePrev, app.romSideNext, app.romSideCollapse, app.romSideExpand = oldList, oldPrev, oldNext, oldCollapse, oldExpand
+	}()
+	app.romSideList, app.romSidePrev, app.romSideNext, app.romSideCollapse, app.romSideExpand = 11, 22, 33, 44, 55
+	for _, h := range []uintptr{11, 22, 33, 44, 55} {
+		if !romSideFocus(h) {
+			t.Errorf("romSideFocus(%d) = false, want true", h)
+		}
+	}
+	for _, h := range []uintptr{0, 1, 99} {
+		if romSideFocus(h) {
+			t.Errorf("romSideFocus(%d) = true, want false", h)
+		}
+	}
+}

@@ -1,10 +1,13 @@
 # MusashiGB
 
+**性格悪く、正確に。**
+*Honest to the hardware's quirks.*
+
 プラグイン方式のゲームボーイ / ゲームボーイカラー エミュレータ（Windows 10/11 64bit）。
 
 カートリッジの吸い出し（ROM・セーブ）から、そのまま起動して遊ぶこと、ライブデバッガで動作を調べることまでを1本のソフトで行えます。日本語 / 英語のUIに対応しています。
 
-**最新版：v0.8.7.4** — [リリースノート](https://github.com/se1naxx/MusashiGB/releases/tag/v0.8.7.4) / [変更履歴](CHANGELOG.txt)
+**最新版：v0.8.7.5** — [リリースノート](https://github.com/se1naxx/MusashiGB/releases/tag/v0.8.7.5) / [変更履歴](CHANGELOG.txt)
 
 <p align="center"><img src="docs/musashi-icon.jpg" alt="MusashiGB のマスコット、愛犬ムサシ" width="240"></p>
 
@@ -24,18 +27,18 @@ MusashiGB という名前は、作者の愛犬ムサシからとりました。
 - 吸い出し機プラグイン：`dumper_*.dll` でカートリッジのROM・セーブを吸い出せます
 - 画面フィルター：内蔵5種＋プラグイン（`filter_*.dll`）
 
-## 更新履歴（最新版 v0.8.7.4）
+## 更新履歴（最新版 v0.8.7.5）
 
-- 初代スーパーゲームボーイ（SGB）では通信プレイが使えなくなりました。初代 SGB にはリンクポートがないためです。SGB2／白黒／カラーは今まで通り使えます。
-- ROM リスト（サイドバー）で今動いている ROM を選んだまま Enter を押すと、ゲームが最初から始まっていました。開き直さずに START としてゲームに届くように直しました。
-- Mooneye の boot_hwio-C が通るようになりました。Mooneye は 88/105 から 89/105 になりました。ゲームの音は変わりません。
-- SGB の命令パケットの受信で、1024 M サイクルのタイムアウトをなくしました。パケットの送信中に割り込みが入ると、受信機が送信途中のパケットを捨てていました。すべてのソフトで命令が全部届くようになり、SGB の枠が正しく表示されるようになりました。
+- ROM リスト（サイドバー）にページ送りが付きました。下段の ← → ボタンでページをめくれます。ページ番号も表示されます。PageUp／PageDown キーでもめくれます。ROM は数字・アルファベット・日本語の順に並びます。
+- 「ファイル」→「ROMを開く...」／Ctrl+O は、ファイルダイアログを開かなくなりました。サイドバーを表示するだけです。もう一度押すとサイドバーが閉じます。
+- 「ファイル」メニューの「roms フォルダから選ぶ...」をなくしました。サイドバーがあるため不要です。「roms フォルダを開く」でエクスプローラーが開きます。
+- サイドバー下段のページ送りの矢印ボタンの背景が、ROM リストと同じ色になりました。前に選んでいた ROM の色が残って見えることがありました。
 
 詳しい変更履歴は [CHANGELOG.txt](CHANGELOG.txt) を参照してください。
 
 ## 精度・互換性テスト
 
-MusashiGB v0.8.7.4 では、自前のテストマニフェスト163本を使用して検証しています。
+MusashiGB v0.8.7.5 では、自前のテストマニフェスト163本を使用して検証しています。
 
 以下は、各テストスイートの個別結果と、自前マニフェスト全体の測定結果です。テストごとに判定方法や測定条件は異なります。
 
@@ -161,7 +164,7 @@ HuC1専用テストは外部ROMを必要とせず、`src/test/huc1_test.c` と `
 
 ## ダウンロード
 
-- 本体： [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新のzipをダウンロードして展開してください。最新版は [v0.8.7.4](https://github.com/se1naxx/MusashiGB/releases/tag/v0.8.7.4) です。
+- 本体： [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新のzipをダウンロードして展開してください。最新版は [v0.8.7.5](https://github.com/se1naxx/MusashiGB/releases/tag/v0.8.7.5) です。
 - プラグイン： [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases) からzipをダウンロードし、`plugins` フォルダをMusashiGBのフォルダに上書きしてください。
 
 ROMは同梱されていません。自分で吸い出したROMを `roms` フォルダに入れて遊んでください。

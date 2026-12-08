@@ -1,8 +1,10 @@
 [Language / 言語] Help (ヘルプ) > Language / 言語 switches between English and 日本語. 日本語の説明: README.txt
 
-MusashiGB v0.8.7.4 - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
+MusashiGB v0.8.7.5 - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
 Author: KuroiLoliko (MusashiGBProject) - otayori@kuroiloliko.com
 =======================================================================================
+
+Honest to the hardware's quirks.
 
 FOLDERS
   MusashiGB.exe        the program
@@ -27,7 +29,8 @@ About the name
 
 GETTING STARTED
   1. Put ROMs you dumped yourself into the roms folder.
-  2. Start MusashiGB.exe and press Ctrl+O (or drag & drop a ROM onto the window or the exe).
+  2. Start MusashiGB.exe and press Ctrl+O to show or hide the ROM list (left sidebar);
+     pick a ROM from the list to open it (or drag & drop a ROM onto the window or the exe).
   If Windows shows "Windows protected your PC", choose "More info" > "Run anyway"
   (the exe is not code-signed). Some antivirus tools may also flag unsigned programs;
   the complete source is included if you prefer to build it yourself.
@@ -51,7 +54,9 @@ CONTROLS (defaults, change them in Emulation > Key bindings...)
   The ROM list (left sidebar) opens a ROM with a double-click or Enter.
   Pressing Enter on the ROM that is already running no longer reloads it;
   it reaches the game as START instead. Pressing Enter on a different ROM
-  opens that ROM as before.
+  opens that ROM as before. Turn pages with the arrow buttons at the bottom
+  of the sidebar (or PageUp / PageDown). ROMs are sorted numbers first,
+  then alphabet, then Japanese. Pressing Ctrl+O again hides the sidebar.
 
 FEATURES
   - Game Boy and Game Boy Color (colour-compatible black cartridges can also be played

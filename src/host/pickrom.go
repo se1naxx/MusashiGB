@@ -12,11 +12,17 @@ import (
 	"unsafe"
 )
 
-// ROM picker (UI Phase 2).
+// ROM picker (UI Phase 2) — retired in 0.8.7 fix33.
 //
-// From File > "roms フォルダから選ぶ...", list the .gb/.gbc files in
-// roms/ (plus loose ROMs next to the exe) in a modeless GUI list
-// window, following gb-from-scratch's pick_rom() rules:
+// The picker used to list the .gb/.gbc files in roms/ (plus loose
+// ROMs next to the exe) in a modeless GUI list window, following
+// gb-from-scratch's pick_rom() rules. The sidebar (romsidebar.go)
+// lists the same ROMs now, so the File menu entry is gone and
+// showRomPicker has no callers; the window code stays here for now
+// as unreachable (a later cleanup can remove it with the pickWin
+// fields and the pump's IsDialogMessage branch).
+//
+// collectROMs is still used: the sidebar rebuilds its list from it.
 //   - 0 ROMs: show the window with a hint telling where to put ROMs.
 //   - 1 ROM: load it automatically, no window.
 //   - many ROMs: show the list; double-click (or Enter / 開く button) loads.
@@ -41,8 +47,8 @@ var pickWinClassRegistered bool
 // collectROMs scans roms/ first, then loose ROMs next to the exe.
 // Labels are bare filenames (0.8.7 fix16), except when the same
 // filename exists in both places, where the roms/ entry keeps its
-// "roms/" prefix so the two can be told apart. Sorted
-// case-insensitively by label (same as gb-from-scratch).
+// "roms/" prefix so the two can be told apart. Sorted with
+// romSortLess (0.8.7 fix33): digits, then letters, then Japanese.
 func collectROMs() []romEntry {
 	var list []romEntry
 	add := func(dir, prefix string) {
@@ -84,7 +90,7 @@ func collectROMs() []romEntry {
 		}
 	}
 	sort.Slice(list, func(i, j int) bool {
-		return strings.ToLower(list[i].label) < strings.ToLower(list[j].label)
+		return romSortLess(list[i].label, list[j].label)
 	})
 	return list
 }

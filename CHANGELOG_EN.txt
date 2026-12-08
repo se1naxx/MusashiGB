@@ -1,6 +1,23 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.8.7.5 (ROM sidebar paging and sorting, "Open ROM" now shows the sidebar)
+  - The ROM list (sidebar) now has paging. Turn pages with the arrow
+    buttons at the bottom of the sidebar; the page number is shown.
+    PageUp / PageDown also turn pages. ROMs are sorted numbers first,
+    then alphabet, then Japanese. While a game is running, re-sorting
+    is deferred until the game stops or is paused.
+  - File > Open ROM... and Ctrl+O no longer open a file dialog. They
+    only show the sidebar. Pressing them again hides the sidebar.
+    Ctrl+O toggles the sidebar even while the list has the focus,
+    while a game is running, or when no ROM is loaded.
+  - Removed "Choose a ROM from the roms folder..." from the File menu.
+    The sidebar makes it unnecessary. "Open roms folder" still opens
+    the folder in Explorer.
+  - The paging arrow buttons at the bottom of the sidebar now use the
+    same background colour as the ROM list. The previously selected
+    ROM's highlight colour could show through behind them.
+
 CHANGES IN v0.8.7.4 (SGB link disabled, sidebar Enter, boot_hwio-C, SGB receive timeout fix)
   - Link play is no longer available in original Super Game Boy (SGB)
     mode: the original SGB has no link port. "Start link play (2P)..."

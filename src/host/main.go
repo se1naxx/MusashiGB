@@ -29,7 +29,11 @@ const (
 	idOpenRomDir
 	idOpenSaveDir
 	idOpenLogDir
-	idPickRom
+	// idPickRom was here (File > "roms フォルダから選ぶ...") until
+	// 0.8.7 fix33 retired the picker: the sidebar lists the ROMs now.
+	// idOpenElsewhere was here (File > "別の場所から ROM を開く...")
+	// until 0.8.7 fix35 retired it: File > "roms フォルダを開く"
+	// opens Explorer, so a ROM outside roms/ opens from there.
 )
 const (
 	idStateSave        = 200
@@ -148,6 +152,16 @@ type App struct {
 	romSideCollapse uintptr
 	romSideExpand   uintptr
 	romSidePaths    []string
+	// ROM sidebar paging (0.8.7 fix33): the « » pager row at the
+	// bottom of the sidebar, and the page the list is showing.
+	romSidePrev   uintptr  // ← button (previous page)
+	romSideNext   uintptr  // → button (next page)
+	romSidePage   uintptr  // "1 / 5" label (STATIC, centered)
+	romSideLabels []string // display labels, parallel to romSidePaths
+	romSideCur    int      // current page (0-based)
+	romSideSize   int      // items per page (from listbox height)
+	romSideSel    string   // selected ROM path (kept across pages)
+	romSidePend   bool     // refresh deferred while a game runs
 	// Effective display size in GB pixels the window was last sized
 	// for (0.8.7 fix15): usually emu_width/emu_height, but 160x144
 	// for an SGB game whose border never arrived (cropped). loadROM
@@ -376,9 +390,9 @@ func main() {
 	// sidebar shown or not. fix14 only suppressed it while the
 	// sidebar was visible, so with romsidebar=0 saved in
 	// config.ini it came back on every launch. Pick a ROM from
-	// the sidebar (» button or View > ROMリスト) or from File >
-	// "roms フォルダから選ぶ..." (which still opens the picker
-	// on demand).
+	// the sidebar (» button or View > ROMリスト). The picker
+	// itself (File > "roms フォルダから選ぶ...") was retired in
+	// 0.8.7 fix33: the sidebar replaces it.
 	run()
 
 	closeROM()
@@ -518,7 +532,6 @@ func buildMenu() uintptr {
 
 	file := popup()
 	addItem(file, idOpen, L("ROMを開く...\tCtrl+O"))
-	addItem(file, idPickRom, L("roms フォルダから選ぶ..."))
 	app.recentMenu = popup()
 	addSub(file, app.recentMenu, L("最近使ったROM"))
 	addSep(file)
@@ -1283,12 +1296,6 @@ func shellOpen(path string) {
 	pShellExecuteW.Call(app.hwnd, uintptr(unsafe.Pointer(u16("open"))), uintptr(unsafe.Pointer(u16(path))), 0, 0, SW_SHOW)
 }
 
-func openDialog() {
-	if p := pickROM(L("ROMを開く")); p != "" {
-		loadROM(p)
-	}
-}
-
 // ------------------------------------------------------------------ input
 
 const (
@@ -1541,7 +1548,9 @@ func onKey(vk int, down, repeat bool) bool {
 	ctrl := ctrlDown()
 	switch {
 	case ctrl && vk == 'O':
-		openDialog()
+		// fix34: Ctrl+O shows the sidebar ROM list (same as
+		// File > "ROMを開く..."), not the file dialog.
+		command(idOpen)
 	case ctrl && vk == 'R':
 		command(idReset)
 	case ctrl && vk >= '1' && vk <= '6':
@@ -1667,9 +1676,17 @@ func filterCloseAll() {
 func command(id int) {
 	switch {
 	case id == idOpen:
-		openDialog()
-	case id == idPickRom:
-		showRomPicker()
+		// fix34: "ROMを開く" shows the sidebar only — no file
+		// dialog. The sidebar list is the ROM picker now; focus
+		// moves to it so arrow keys + Enter pick a ROM at once.
+		// The game keeps running; showing the sidebar only
+		// resizes the window. A ROM outside roms/ opens from
+		// Explorer via File > "roms フォルダを開く" (fix35:
+		// "別の場所から ROM を開く..." was retired — the
+		// Explorer route does the same job).
+		// fix35: toggles — pressing Ctrl+O / "ROMを開く..." again
+		// closes the sidebar.
+		romSidebarToggleOpen()
 	case id == idReset:
 		if app.core != nil {
 			writeSRAM()
@@ -1700,6 +1717,9 @@ func command(id int) {
 	case id == idExit:
 		pDestroyWindow.Call(app.hwnd)
 	case id == idOpenRomDir:
+		// fix33: make sure roms/ exists before opening it in
+		// Explorer, so the folder opens even on a fresh install.
+		os.MkdirAll(filepath.Join(app.exeDir, "roms"), 0755)
 		shellOpen(filepath.Join(app.exeDir, "roms"))
 	case id == idOpenLogDir:
 		shellOpen(filepath.Join(app.exeDir, "logs"))
@@ -1988,7 +2008,28 @@ func wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		refreshMenuChecks()
 		pInvalidateRect.Call(hwnd, 0, 0)
 		return 0
+	case WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_CTLCOLORBTN:
+		// 0.8.7 fix35: the ROM sidebar list and its pager row share
+		// one background color (the list's). See romSidebarCtlColor.
+		if br, ok := romSidebarCtlColor(msg, wp, lp); ok {
+			return br
+		}
 	case WM_ERASEBKGND:
+		// 0.8.7 fix35: erase the sidebar strips (the top 28 px, fix15,
+		// and the pager row at the bottom) with the ROM list's
+		// background color. The strips belong to no child window and
+		// draw() never paints them, so a stale selection highlight
+		// could survive a resize in the gaps around the pager row.
+		// This runs only when Windows invalidates the area
+		// (event-driven), not every frame.
+		if gx := romSidebarOffset(); gx > 0 {
+			br, _ := romSideBg()
+			_, ch := clientSize()
+			rc := RECT{Left: 0, Top: 0, Right: int32(gx), Bottom: 28}
+			pFillRect.Call(wp, uintptr(unsafe.Pointer(&rc)), br)
+			rc = RECT{Left: 0, Top: int32(ch - 28), Right: int32(gx), Bottom: int32(ch)}
+			pFillRect.Call(wp, uintptr(unsafe.Pointer(&rc)), br)
+		}
 		return 1
 	case WM_PAINT:
 		var ps PAINTSTRUCT
@@ -2063,6 +2104,44 @@ func run() {
 					// through to the listbox as before.
 				}
 			}
+			// ROM sidebar paging (0.8.7 fix33): PageUp/PageDown on
+			// the sidebar list flips pages, like the ← → buttons.
+			// Display only — the game keeps running.
+			if msg.Message == WM_KEYDOWN && (msg.WParam == 0x21 || msg.WParam == 0x22) {
+				if focus, _, _ := pGetFocus.Call(); focus != 0 && focus == app.romSideList {
+					if msg.WParam == 0x21 {
+						romSidebarPagePrev()
+					} else {
+						romSidebarPageNext()
+					}
+					continue
+				}
+			}
+			// ROM sidebar toggle (0.8.7 fix36): Ctrl+O toggles the
+			// sidebar whenever MusashiGB is running — game running,
+			// paused, or no ROM loaded, whatever has the focus.
+			// fix35 added the toggle, but it only worked when the
+			// focus was on the main window: showing the sidebar
+			// moves the focus to the listbox, and a child window's
+			// keys never reach the main wndProc, so the second
+			// Ctrl+O was swallowed (the same reason Enter and
+			// PageUp/PageDown are intercepted above). リコの報告
+			// (2026-12-08): 「なんかできたりできなかったりするよ」
+			// — it worked or not depending on where the focus
+			// happened to be. Intercept it here in the pump,
+			// before IsDialogMessage, and call the toggle directly;
+			// no dialog uses Ctrl+O, so nothing is stolen from a
+			// dialog. Autorepeat is ignored, or holding Ctrl+O
+			// would flap the sidebar open and shut. Key-capture
+			// states are left alone: while the keyboard bind wizard
+			// or the pad button capture waits for a key, Ctrl+O
+			// still falls through to onKey and is captured there.
+			if msg.Message == WM_KEYDOWN && msg.WParam == 0x4F {
+				if ctrlDown() && msg.LParam&(1<<30) == 0 && app.padBindIdx < 0 && app.bindIdx < 0 {
+					romSidebarToggleOpen()
+					continue
+				}
+			}
 			// Modeless child windows (volume slider / ROM picker /
 			// debugger / ROM dumper / controller selection / tilt
 			// calibration) behave like dialogs: Tab navigation, Enter =
@@ -2120,6 +2199,10 @@ func run() {
 		tiltCalibFrameTick()
 		now := time.Now()
 		if app.core == nil || app.paused {
+			// ROM sidebar (0.8.7 fix33): a list rebuild deferred
+			// while a game was running is flushed here, where it
+			// cannot disturb the game.
+			romSidebarFlushPending()
 			// DirectInput pad button capture (0.8.7 fix4): the
 			// unified input settings dialog's "press a button to
 			// assign it" capture is driven by pollPad(), which
