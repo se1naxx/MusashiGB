@@ -397,15 +397,21 @@ static int hwSelect = 0; /* HW_AUTO by default; set via emu_set_option("hardware
 
 /* Core Phase 8 (SGB mode). SGB is active when the hardware is explicitly
    SGB/SGB2, or when HW_AUTO and the cartridge is SGB-flagged ($0146 ==
-   0x03). This mirrors the CGB precedent: in HW_AUTO, g.cgb is derived
-   from the $0143 header flag. Explicit HW_SGB/HW_SGB2 forces SGB mode
-   even for a non-flagged cartridge (useful for testing).
+   0x03) and NOT a CGB cartridge. In HW_AUTO, g.cgb is derived from the
+   $0143 header flag (as before). A CGB cartridge in HW_AUTO runs as pure
+   CGB with the receiver off: real CGB hardware has no SGB receiver, and
+   a CGB game that probes for SGB (MLT_REQ + JOYP player ID) would
+   otherwise detect SGB and take its SGB path (DQM Terry, 2026-12-09:
+   MLT_REQ made sgbMltCount=2, JOYP read $FE instead of $FF, WRAM
+   [$C81C]=1 for the whole session, orange SGB palette after the cave).
+   Explicit HW_SGB/HW_SGB2 still forces SGB mode even for a CGB
+   cartridge (play it as SGB with its frame when wanted).
    The packet receiver and the last-command records live in static
    globals outside g (SGB state is SNES-side, not GB state; sizeof(GB)
    stays 274808). emu_reset clears them via sgbReset(). */
 static int sgbActive(void) {
     if (hwSelect == HW_SGB || hwSelect == HW_SGB2) return 1;
-    if (hwSelect == HW_AUTO && rom[0x146] == 0x03) return 1;
+    if (hwSelect == HW_AUTO && rom[0x146] == 0x03 && !g.cgb) return 1;
     return 0;
 }
 
