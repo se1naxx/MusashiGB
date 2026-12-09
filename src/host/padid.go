@@ -96,6 +96,15 @@ func padIDForDS4(path string) string {
 	return "ds4:" + escapePadPath(path)
 }
 
+// padIDForDS4Slot builds the slot-fallback mapping key for a DualShock 4
+// (fix37): "ds4#<slot>". The slot is the Raw Input adoption order, so
+// it is only a fallback — the exact HID-path identity always wins.
+// This form is a PadMaps key only, never a player assignment
+// (parsePadID does not accept it), because a slot is transient.
+func padIDForDS4Slot(slot int) string {
+	return "ds4#" + strconv.Itoa(slot)
+}
+
 // padIDForDirectInput builds the identity for a DirectInput device
 // from its product name ("" when the name is unknown; use
 // padIDForDirectInputIndex then).

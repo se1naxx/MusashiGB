@@ -239,16 +239,23 @@ type App struct {
 	padDlgPlayer   int // player the dialog is configuring (1 or 2)
 	// DirectInput pad button capture (padselect.go, 0.8.7):
 	// padBindIdx is the bit being remapped (-1 when idle).
+	// padBindKind is which input API the capture reads from
+	// (fix37: XInput and DS4 capture too, not just DirectInput).
 	padBindIdx         int
 	padBindRow         int
+	padBindKind        padKind
 	padBindDevice      string
 	padBindDeviceName  string // product name of the device being remapped (fix5: name fallback)
 	padBindJoyID       int
+	padBindXInput      int // XInput user index being remapped (fix37)
+	padBindDS4Slot     int // DS4 slot being remapped (fix37)
 	padBindBackup      [8]int
 	padBindPrevButtons uint32
 	padBindPrevPOV     int
 	padBindPrevX       int
 	padBindPrevY       int
+	padBindPrevXInput  xinputState // previous XInput raw state (fix37)
+	padBindPrevDS4     ps4State    // previous DS4 raw state (fix37)
 }
 
 var app App
@@ -273,6 +280,8 @@ func main() {
 	app.cfg = loadConfig(filepath.Join(app.exeDir, "config.ini"))
 	app.bindIdx = -1
 	app.padBindIdx = -1
+	app.padBindXInput = -1
+	app.padBindDS4Slot = -1
 	// Real Battery: the battery level starts full (see the App
 	// field comment — the zero value would silence the game).
 	app.batteryLevel = batteryLevelFull
@@ -1391,17 +1400,37 @@ func pollPad() {
 		app.p2.padKeys = padKeysForPlayer(2)
 	}
 	ps4Tick()
-	// DirectInput pad button capture (0.8.7): while the unified
-	// input settings dialog waits for a button press, watch the
-	// device being remapped for a new press and assign it.
+	// Pad button capture (0.8.7 DirectInput, fix37 XInput/DS4):
+	// while the unified input settings dialog waits for a button
+	// press, watch the device being remapped for a new press and
+	// assign it. The capture reads from whichever input API the
+	// selected device belongs to; each kind keeps its own previous
+	// raw state for edge detection.
 	if app.padBindIdx >= 0 {
-		src, buttons, pov, x, y, found := joyDetectNewPress(app.padBindJoyID, app.padBindPrevButtons, app.padBindPrevPOV, app.padBindPrevX, app.padBindPrevY)
-		app.padBindPrevButtons = buttons
-		app.padBindPrevPOV = pov
-		app.padBindPrevX = x
-		app.padBindPrevY = y
-		if found {
-			padBindAssign(src)
+		switch app.padBindKind {
+		case padXInput:
+			if cur, ok := xinputReadRaw(app.padBindXInput); ok {
+				if src, found := xinputDetectNewPress(cur, app.padBindPrevXInput); found {
+					padBindAssign(src)
+				}
+				app.padBindPrevXInput = cur
+			}
+		case padDS4:
+			if st, ok := ps4LiveState(app.padBindDS4Slot); ok {
+				if src, found := ps4DetectNewPress(st, app.padBindPrevDS4); found {
+					padBindAssign(src)
+				}
+				app.padBindPrevDS4 = st
+			}
+		default: // padDirectInput
+			src, buttons, pov, x, y, found := joyDetectNewPress(app.padBindJoyID, app.padBindPrevButtons, app.padBindPrevPOV, app.padBindPrevX, app.padBindPrevY)
+			app.padBindPrevButtons = buttons
+			app.padBindPrevPOV = pov
+			app.padBindPrevX = x
+			app.padBindPrevY = y
+			if found {
+				padBindAssign(src)
+			}
 		}
 	}
 }
@@ -1417,47 +1446,16 @@ func padConnected(index int) bool {
 }
 
 func readPad(index int) uint32 {
-	if app.xinput == nil || index < 0 || index > 3 {
+	st, ok := xinputReadRaw(index)
+	if !ok {
 		return 0
 	}
-	var st struct {
-		Packet  uint32
-		Buttons uint16
-		LT, RT  uint8
-		LX, LY  int16
-		RX, RY  int16
+	// The fixed mapping lives in xinputmap.go (xinputLegacyKeys)
+	// so the Linux test run can exercise it.
+	k, ff := xinputLegacyKeys(st)
+	if ff {
+		app.fastHold = true
 	}
-	r, _, _ := app.xinput.Call(uintptr(index), uintptr(unsafe.Pointer(&st)))
-	if r != 0 {
-		return 0
-	}
-	b := st.Buttons
-	var k uint32
-	if b&0x1 != 0 || st.LY > 16000 {
-		k |= btnUp
-	}
-	if b&0x2 != 0 || st.LY < -16000 {
-		k |= btnDown
-	}
-	if b&0x4 != 0 || st.LX < -16000 {
-		k |= btnLeft
-	}
-	if b&0x8 != 0 || st.LX > 16000 {
-		k |= btnRight
-	}
-	if b&0x2000 != 0 || b&0x8000 != 0 { // B / Y
-		k |= btnA
-	}
-	if b&0x1000 != 0 || b&0x4000 != 0 { // A / X
-		k |= btnB
-	}
-	if b&0x10 != 0 {
-		k |= btnStart
-	}
-	if b&0x20 != 0 {
-		k |= btnSelect
-	}
-	app.fastHold = app.fastHold || st.RT > 128
 	return k
 }
 

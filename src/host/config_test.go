@@ -19,6 +19,14 @@ func TestPadMapConfigRoundTrip(t *testing.T) {
 	// X/Y axes, so its directions are 200-203. These must survive a
 	// save/load round-trip too — the loader used to reject them.
 	c.PadMaps["dinput:SaturnPad"] = [8]int{201, 200, 202, 203, 4, 2, 8, 9}
+	// XInput / DS4 mappings (fix37): the new source ranges
+	// (300-331 XInput, 400-413 DS4) must survive a round-trip too,
+	// including an identity containing '#' (the loader strips
+	// comments on " # " only).
+	c.PadMaps["xinput#0"] = [8]int{303, 302, 300, 301, 313, 312, 305, 304}
+	c.PadMaps["xinput:\\\\?\\hid#vid_045e&pid_02ff"] = [8]int{320, 321, 322, 323, 330, 331, 324, 325}
+	c.PadMaps["ds4:\\\\?\\hid#vid_054c&pid_05c4"] = [8]int{102, 103, 100, 101, 401, 402, 408, 409}
+	c.PadMaps["ds4#0"] = [8]int{400, 401, 402, 403, 404, 405, 406, 407}
 	saveConfig(path, c)
 	loaded := loadConfig(path)
 	for id, want := range c.PadMaps {

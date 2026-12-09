@@ -1,6 +1,6 @@
 【Language / 言語】 ヘルプ(Help) > Language / 言語 で日本語 / English を切り替え。English manual: README_EN.txt
 
-MusashiGB v0.8.7.5a — プラグイン方式のゲームボーイ / ゲームボーイカラー エミュレータ（Windows 10/11 64bit）
+MusashiGB v0.8.8 — プラグイン方式のゲームボーイ / ゲームボーイカラー エミュレータ（Windows 10/11 64bit）
 =====================================================================
 性格悪く、正確に。
 バージョンごとの変更点は CHANGELOG.txt にまとめています。
@@ -144,14 +144,17 @@ MusashiGB v0.8.7.5a — プラグイン方式のゲームボーイ / ゲーム�
   連絡先: otayori@kuroiloliko.com
 
 ■ 精度の目安
-  ・自前マニフェスト（Mooneye・Mealybug・Blargg・dmg-acid2 など全163本）: STD 147本合格 / CGB 146本合格
-  ・Mooneye: 89/105　mealybug-tearoom-tests（DMG）: 24/24　dmg-acid2: 参照画像と完全一致
-  ※ 測定条件：ブートROMを使わずに測定しています。147本合格は STD 147 PASS /
-     13 FAIL / 3 no-verdict、CGB 146 PASS / 14 FAIL / 3 no-verdict のことで、
+  ・自前マニフェスト（Mooneye・Mealybug・Blargg・dmg-acid2 など全163本）: STD 154本合格 / CGB 153本合格
+  ・Mooneye: 97/105（意図したハードウェア別）　mealybug-tearoom-tests（DMG）: 24/24　dmg-acid2: 参照画像と完全一致
+  ※ 測定条件：ブートROMを使わずに測定しています。154本合格は STD 154 PASS /
+     6 FAIL / 3 no-verdict、CGB 153 PASS / 7 FAIL / 3 no-verdict のことで、
      ベースラインと比べて退行が0本（GATE PASS）の意味です。全163本が合格
      したわけではありません。
      CGBマニフェストの Mealybug 24本は DMG 測定の繰り返しで、CGBモード
-     での測定ではありません。
+     での測定ではありません。CGBモードでの Mealybug は別途測定しており、
+     CGB-C 11/20、CGB-D 17/20 です。
+     残る Mooneye の FAIL 5本のうち、intr_2_mode0_timing_sprites（#38）
+     は未解決です。
   ・Blargg: cpu_instrs / instr_timing / mem_timing / halt_bug / dmg_sound / cgb_sound 合格
   ・未対応: oam_bug（DMG実機のOAM破壊バグ）
   CPUはMサイクル単位、画面は1ドットずつ（ピクセルFIFO）描画し、ライン途中の
