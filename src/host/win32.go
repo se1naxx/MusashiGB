@@ -104,6 +104,17 @@ var (
 	pGetTextExtentPoint32W = gdi32.NewProc("GetTextExtentPoint32W")
 	pGetTextMetricsW       = gdi32.NewProc("GetTextMetricsW")
 	pGetDeviceCaps         = gdi32.NewProc("GetDeviceCaps")
+	// APU waveform display (Stage 1, 0.8.8+): GDI line drawing +
+	// double buffering. Polyline is bound for completeness; the
+	// column rendering uses MoveToEx/LineTo (min/max bars).
+	pPolyline               = gdi32.NewProc("Polyline")
+	pCreatePen              = gdi32.NewProc("CreatePen")
+	pCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
+	pCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
+	pBitBlt                 = gdi32.NewProc("BitBlt")
+	pDeleteDC               = gdi32.NewProc("DeleteDC")
+	pMoveToEx               = gdi32.NewProc("MoveToEx")
+	pLineTo                 = gdi32.NewProc("LineTo")
 
 	pGetModuleHandleW = kernel32.NewProc("GetModuleHandleW")
 
@@ -229,6 +240,8 @@ const (
 	COLORONCOLOR   = 3
 	HALFTONE       = 4
 	TRANSPARENT    = 1
+
+	PS_SOLID = 0 // CreatePen style: solid line (waveform display)
 
 	MB_OK              = 0x0
 	MB_YESNO           = 0x4

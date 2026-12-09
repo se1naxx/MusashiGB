@@ -76,6 +76,7 @@ const (
 	idDumpSysBase      = 850 // dump systems (機種): +0..N, cap 16 -> 850-865 (0.8.7)
 	idAudioLog         = 803 // 音声ログメニュー（UI Phase 6。ROM 未ロード時はグレー表示）
 	idPPUTrace         = 804 // PPUトレース（0.8.7 fix8。ROM 未ロード時はグレー表示）
+	idWaveform         = 806 // 波形表示（APU Stage 1。ROM 未ロード時はグレー表示。設計書は 805 としたが 805 は ROMリストのため 806 を使う）
 	idRomSidebar       = 805 // ROMリストサイドバー（0.8.7 fix14。表示メニュー）
 )
 
@@ -408,6 +409,7 @@ func main() {
 	app.audio.Close()
 	saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
 	ppuTraceShutdown()
+	waveShutdown()
 	closeLog()
 }
 
@@ -672,6 +674,9 @@ func buildMenu() uintptr {
 	// logs/ppu_trace.log without stopping execution. The checkmark is
 	// refreshed by refreshMenuChecks().
 	pAppendMenuW.Call(dbg, MF_STRING, idPPUTrace, uintptr(unsafe.Pointer(u16(L("PPUトレース")))))
+	// APU waveform display (Stage 1): mix output waveform in a
+	// modeless window. Checkmark refreshed by refreshMenuChecks().
+	pAppendMenuW.Call(dbg, MF_STRING, idWaveform, uintptr(unsafe.Pointer(u16(L("波形表示")))))
 	addSub(bar, dbg, L("ROMデバッグ(&D)"))
 
 	// ROM吸い出し（ROMデバッグの隣、ヘルプの左。UI Phase 7）。
@@ -820,10 +825,11 @@ func refreshMenuChecks() {
 		check(idPluginBase+i, app.core == p)
 	}
 	loaded := app.core != nil
-	for _, id := range []int{idReset, idClose, idStateSave, idStateLoad, idDebugOpen, idAudioLog, idPPUTrace} {
+	for _, id := range []int{idReset, idClose, idStateSave, idStateLoad, idDebugOpen, idAudioLog, idPPUTrace, idWaveform} {
 		enable(id, loaded)
 	}
 	check(idPPUTrace, ppuTraceOn)
+	check(idWaveform, waveOn)
 	if !app.fullscreen {
 		pDrawMenuBar.Call(app.hwnd)
 	}
@@ -1034,6 +1040,7 @@ func loadROM(path string) {
 	updateTitle()
 	dbgInvalidateMem()   // new ROM: re-seed the debugger's memory snapshot
 	audioLogInvalidate() // new ROM: re-seed the audio log's NR snapshot
+	waveInvalidate()     // new ROM: discard the old game's waveform
 	layoutRomSidebar()   // 0.8.7 fix15: hide the » expand button now that a ROM is loaded
 	// fix40: a ROM started from the sidebar list left the focus on
 	// the listbox, so the game keys kept driving the list instead
@@ -1170,6 +1177,7 @@ func loadState() {
 	filterResetAll()     // plugin filters: forget the pre-load screen
 	dbgInvalidateMem()   // new state: no false "changed" bytes in the debugger
 	audioLogInvalidate() // new state: no false changes in the audio log
+	waveInvalidate()     // new state: discard the old waveform
 	if app.p2 != nil {
 		loaded2, refused2 := loadState2(app.cfg.Slot)
 		if loaded2 {
@@ -1706,6 +1714,7 @@ func command(id int) {
 			filterResetAll()     // plugin filters: forget the previous screen
 			dbgInvalidateMem()   // new game state: no false "changed" bytes
 			audioLogInvalidate() // new game state: no false changes in the audio log
+			waveInvalidate()     // new game state: discard the old waveform
 			showOSD(L("リセットしました"))
 		}
 	case id >= idLinkAudioBase && id < idLinkAudioBase+3:
@@ -1814,6 +1823,7 @@ func command(id int) {
 			app.prev = nil
 			dbgInvalidateMem()   // new game state: no false "changed" bytes
 			audioLogInvalidate() // new game state: no false changes in the audio log
+			waveInvalidate()     // new game state: discard the old waveform
 			showOSD(L("機種: ") + []string{L("自動"), "DMG0", "DMG", "MGB", "SGB", "SGB2", "CGB"}[app.cfg.Hardware])
 		}
 	case id == idPopReduce:
@@ -1840,6 +1850,8 @@ func command(id int) {
 		openAudioLog()
 	case id == idPPUTrace:
 		ppuTraceSet(!ppuTraceOn)
+	case id == idWaveform:
+		waveSet(!waveOn)
 	case id >= idDumpSysBase && id < idDumpSysBase+len(dumpAvailableSystems()):
 		// Dump system (0.8.7): remember the choice and show the
 		// checkmark. ROM dumps use it as DumperCart.system; save
@@ -2188,7 +2200,7 @@ func run() {
 			// calibration) behave like dialogs: Tab navigation, Enter =
 			// default button, Esc = cancel. IsDialogMessage handles those
 			// keys; other messages fall through to the normal pump.
-			if app.volWin != 0 || app.pickWin != 0 || dbgWindow() != 0 || app.dumpWin != 0 || audioLogWindow() != 0 || app.padWin != 0 || app.tiltWin != 0 {
+			if app.volWin != 0 || app.pickWin != 0 || dbgWindow() != 0 || app.dumpWin != 0 || audioLogWindow() != 0 || app.padWin != 0 || app.tiltWin != 0 || waveWindow() != 0 {
 				handled := false
 				if app.volWin != 0 {
 					if v, _, _ := pIsDialogMessageW.Call(app.volWin, uintptr(unsafe.Pointer(&msg))); v != 0 {
@@ -2222,6 +2234,11 @@ func run() {
 				}
 				if !handled && app.tiltWin != 0 {
 					if v, _, _ := pIsDialogMessageW.Call(app.tiltWin, uintptr(unsafe.Pointer(&msg))); v != 0 {
+						handled = true
+					}
+				}
+				if !handled && waveWindow() != 0 {
+					if v, _, _ := pIsDialogMessageW.Call(waveWindow(), uintptr(unsafe.Pointer(&msg))); v != 0 {
 						handled = true
 					}
 				}
@@ -2259,6 +2276,7 @@ func run() {
 			next = now
 			dbgRefresh() // the debugger stays live while paused
 			audioLogRefresh()
+			waveRefresh()
 			continue
 		}
 		if now.Before(next) {
@@ -2281,6 +2299,7 @@ func run() {
 			}
 			dbgRefresh()
 			audioLogRefresh()
+			waveRefresh()
 			if ran == 0 {
 				time.Sleep(time.Millisecond)
 			}
@@ -2294,6 +2313,7 @@ func run() {
 		emulateFrame(fast)
 		dbgRefresh()
 		audioLogRefresh()
+		waveRefresh()
 		next = next.Add(time.Duration(float64(time.Second) / fps))
 		if now.Sub(next) > 100*time.Millisecond {
 			next = now
@@ -2337,6 +2357,10 @@ func emulateFrame(fast bool) {
 			// Push runs before draw in this frame).
 			vol = batteryVolume(vol, app.batteryLevel)
 			app.audio.Push(app.audioBuf[:n*2], vol)
+			// APU waveform Stage 1: copy only. wavePush never
+			// modifies the slice, so the queued sound is identical
+			// whether the window is open or not.
+			wavePush(app.audioBuf[:n*2])
 		}
 		captureFrame()
 		// 0.8.7 fix15: an SGB game can transfer its border after

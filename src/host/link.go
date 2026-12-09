@@ -340,6 +340,10 @@ func emulateLinked(fast bool) {
 			// frame behind).
 			vol = batteryVolume(vol, app.batteryLevel)
 			app.audio.Push(app.audioBuf[:n1*2], vol)
+			// APU waveform Stage 1: the mix lane shows the mixed
+			// sound (what the ear hears). Copy only, like
+			// emulateFrame.
+			wavePush(app.audioBuf[:n1*2])
 		}
 	}
 	app.shown = capture(c1, &app.frame, &app.prev)

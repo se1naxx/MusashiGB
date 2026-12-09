@@ -601,6 +601,7 @@ func dumpTick() {
 				filterResetAll()     // plugin filters: forget the previous screen
 				dbgInvalidateMem()   // new game state: no false "changed" bytes
 				audioLogInvalidate() // new game state: no false changes in the audio log
+				waveInvalidate()     // new game state: discard the old waveform
 				showOSD(L("リセットしました"))
 			} else {
 				msgBox(app.hwnd, fmt.Sprintf(L("セーブデータを吸い出しました（%d バイト）。\n%s\nファイルは更新済みです。次に ROM を開いたときに反映されます。"), snap.received, snap.savedPath), L("セーブデータの吸い出し"), MB_ICONINFORMATION)
