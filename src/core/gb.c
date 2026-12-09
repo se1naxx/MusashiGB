@@ -4616,6 +4616,20 @@ EXPORT void emu_reset(void) {
         hwPpuPhase(&g.ly, &g.dot, &g.mode);
         g.lycCoinc = (g.ly == g.lyc) ? 4 : 0;
     }
+    /* Robustness fix12 (Gemini test 2 F2 / test 4): sliceTarget is a
+       static outside g, so emu_reset's memset(&g, 0) never clears it.
+       A stale target makes the next emu_run_slice run far past the
+       requested amount (the host's link pump calls emu_reset on
+       reset / hardware switch, and emu_load_rom calls emu_reset).
+       Reset it to the current cycle count: "no pending slice debt".
+       g.cycles -- not 0 -- is the right value: emu_run_slice clamps
+       a stale target up to g.cycles today, so both give the same
+       result today, but g.cycles states the invariant in
+       absolute-cycle units and stays correct if that clamp ever
+       changes; 0 would be wrong after a state load with large
+       g.cycles. (Here g.cycles is 0, so this is 0; the g.cycles
+       form matters in emu_state_load below.) */
+    sliceTarget = g.cycles;
 }
 
 EXPORT int emu_load_bootrom(const uint8_t *data, uint32_t size) {
@@ -4902,9 +4916,26 @@ EXPORT uint32_t emu_sram_save(uint8_t *buf, uint32_t max) {
 
 EXPORT int emu_sram_load(const uint8_t *buf, uint32_t size) {
     if (g.mbc == MBC_EXT && cartExt) { EmuCartCtx c = extCtx(); return cartExt->sramLoad(&c, buf, size); }
-    if (!g.battery || !g.ramSize) return 0;
-    uint32_t n = size < (uint32_t)g.ramSize ? size : (uint32_t)g.ramSize;
-    memcpy(g.ram, buf, n);
+    if (!buf || !g.battery || !g.ramSize) return 0;
+    /* Robustness fix12 (Gemini test 3): refuse a truncated save instead
+       of loading the readable prefix over stale RAM. A short file used
+       to return 1 with RAM = "new prefix + old tail", and the 3 s
+       autosave then wrote that mixture to disk, destroying the good
+       tail bytes for good. Rejecting here leaves g.ram untouched and
+       sramDirty as it was (0 at ROM open), so the host's autosave
+       skips the write and the good file on disk survives; the host
+       also refuses its unconditional saves until the game itself
+       writes RAM (writeSRAM's sramLoadFailed guard). Only the RAM
+       portion is validated here: a short RTC trailer keeps its
+       existing fallback (fresh clock for old trailer-less saves) --
+       that is legacy-format support, not truncation, and the clock
+       code is under HOLD. A full-size file with corrupt bytes
+       (bit flips, all FF / all 00) is still accepted: there is no
+       checksum or magic to tell it apart from a real save, and
+       adding one would change the save format (see T3 proposal 5).
+       Oversize files keep the old behaviour (tail ignored). */
+    if (size < (uint32_t)g.ramSize) return 0;
+    memcpy(g.ram, buf, (size_t)g.ramSize);
     if (g.mbc == MBC_HUC3) {
         if (size >= (uint32_t)g.ramSize + 264) {
             const uint8_t *p = buf + g.ramSize;
@@ -4978,6 +5009,11 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
     if (s->version < STATE_MIN_VERSION || s->version > STATE_VERSION) return 0;
     if (s->romCheck != romCheck()) return 0;
     memcpy(&g, buf, sizeof(GB));
+    /* Robustness fix12 (Gemini test 2 F2): sliceTarget is a static
+       outside g, so a state load never resets it either. Without this
+       the first emu_run_slice after the load runs to the stale target
+       from before the load. Same g.cycles reasoning as emu_reset. */
+    sliceTarget = g.cycles;
     rt = g.dbl ? 2 : 4;
     /* Re-derive the latched LYC flag for old states (their reserved bytes
        hold 0): when the LCD is on the flag always equals LY==LYC. When

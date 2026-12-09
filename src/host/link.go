@@ -41,6 +41,9 @@ type Player2 struct {
 	pend1      int // byte player 1 is sending
 	pend2      int // byte player 2 is sending
 	buf        []int16
+	// Robustness fix12: the 2P .sav failed to load; while set,
+	// writeSRAM2 refuses to save until the game writes RAM.
+	sramLoadFailed bool
 }
 
 func p2SavePath() string {
@@ -160,9 +163,21 @@ func startLink() {
 	core.Call("emu_set_time", uintptr(time.Now().Unix()))
 	applyPalette()
 	applySGBBorderMode()
+	// Robustness fix12 (Gemini test 3): check the 2P load result, same
+	// as the 1P load in loadROM -- a refused .sav stays on disk and
+	// writeSRAM2 stays blocked until the game writes RAM.
+	p2.sramLoadFailed = false
 	if n := core.Call("emu_sram_size"); n > 0 {
-		if b, err := os.ReadFile(p2SavePath()); err == nil && len(b) > 0 {
-			core.Call("emu_sram_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
+		if b, err := os.ReadFile(p2SavePath()); err == nil {
+			if len(b) == 0 {
+				p2.sramLoadFailed = true
+				logf("save %s is empty, ignoring (keeping the file)", p2SavePath())
+				msgBox(app.hwnd, L("2P側のセーブデータが空のため読み込めませんでした。ファイルはそのまま残しています。"), appName, MB_ICONERROR)
+			} else if core.Call("emu_sram_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b))) == 0 {
+				p2.sramLoadFailed = true
+				logf("save %s is truncated or invalid (%d bytes), ignoring (keeping the file)", p2SavePath(), len(b))
+				msgBox(app.hwnd, L("2P側のセーブデータが壊れているため読み込めませんでした。ファイルはそのまま残しています。"), appName, MB_ICONERROR)
+			}
 		}
 	}
 	app.core.Call("emu_link_enable", 1)
@@ -212,6 +227,13 @@ func writeSRAM2() {
 	p := app.p2
 	if p == nil {
 		return
+	}
+	// Robustness fix12: same guard as writeSRAM, for the 2P save.
+	if p.sramLoadFailed {
+		if p.core.Call("emu_sram_dirty") == 0 {
+			return
+		}
+		p.sramLoadFailed = false
 	}
 	n := p.core.Call("emu_sram_size")
 	if n == 0 {
@@ -347,10 +369,16 @@ func emulateLinked(fast bool) {
 	draw()
 	if time.Since(app.sramTimer) > 3*time.Second {
 		app.sramTimer = time.Now()
-		if c1.Call("emu_sram_dirty") != 0 {
+		// Robustness fix12: while a failed .sav load is pending, let
+		// writeSRAM/writeSRAM2 decide (see the 1P tick in main.go).
+		if app.sramLoadFailed {
+			writeSRAM()
+		} else if c1.Call("emu_sram_dirty") != 0 {
 			writeSRAM()
 		}
-		if c2.Call("emu_sram_dirty") != 0 {
+		if p.sramLoadFailed {
+			writeSRAM2()
+		} else if c2.Call("emu_sram_dirty") != 0 {
 			writeSRAM2()
 		}
 	}

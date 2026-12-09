@@ -114,7 +114,11 @@ type App struct {
 	font       uintptr
 	audio      *Audio
 	sramTimer  time.Time
-	saveLock   *saveLock // exclusive lock on saves/<rom>.sav, held while the ROM is open
+	// Robustness fix12: the .sav failed to load (truncated/invalid),
+	// so the RAM in the core is fresh, not the saved game. While set,
+	// writeSRAM refuses to save until the game itself writes RAM.
+	sramLoadFailed bool
+	saveLock       *saveLock // exclusive lock on saves/<rom>.sav, held while the ROM is open
 	// cartridge extensions (cart API v1, 0.8.1)
 	cartExts    []*cartExt // loaded plugins/cart_*.dll (startup order)
 	cartExtErrs []string   // loadCartExts errs (DLLs not loaded as cart extensions)
@@ -1013,9 +1017,25 @@ func loadROM(path string) {
 	applyPalette()
 	applySGBBorderMode()
 	// battery save
+	// Robustness fix12 (Gemini test 3): check the load result. A
+	// truncated/invalid .sav is refused by the core (emu_sram_load
+	// returns 0) and must NOT be loaded, warned about, or overwritten:
+	// the file stays on disk as-is and the game starts with fresh RAM.
+	// sramLoadFailed also blocks writeSRAM until the game itself
+	// writes RAM (the 3 s autosave is dirty-gated and would skip on
+	// its own, but closeROM/saveState call writeSRAM unconditionally).
+	app.sramLoadFailed = false
 	if n := p.Call("emu_sram_size"); n > 0 {
-		if b, err := os.ReadFile(savePath()); err == nil && len(b) > 0 {
-			p.Call("emu_sram_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
+		if b, err := os.ReadFile(savePath()); err == nil {
+			if len(b) == 0 {
+				app.sramLoadFailed = true
+				logf("save %s is empty, ignoring (keeping the file)", savePath())
+				msgBox(app.hwnd, L("セーブデータが空のため読み込めませんでした。ファイルはそのまま残しています。"), appName, MB_ICONERROR)
+			} else if p.Call("emu_sram_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b))) == 0 {
+				app.sramLoadFailed = true
+				logf("save %s is truncated or invalid (%d bytes), ignoring (keeping the file)", savePath(), len(b))
+				msgBox(app.hwnd, L("セーブデータが壊れているため読み込めませんでした。ファイルはそのまま残しています。"), appName, MB_ICONERROR)
+			}
 		}
 	}
 	if needsExt {
@@ -1068,6 +1088,18 @@ func writeSRAM() {
 	if p == nil {
 		return
 	}
+	// Robustness fix12: the .sav failed to load, so the core's RAM is
+	// fresh, not the saved game. Refuse every save (including the
+	// unconditional ones from closeROM/saveState/reset) until the game
+	// itself writes RAM -- then the in-memory state is authoritative
+	// and saving resumes. emu_sram_dirty consumes the bit: a 1 here
+	// means the game wrote, so the flag clears and this call writes.
+	if app.sramLoadFailed {
+		if p.Call("emu_sram_dirty") == 0 {
+			return
+		}
+		app.sramLoadFailed = false
+	}
 	n := p.Call("emu_sram_size")
 	if n == 0 {
 		return
@@ -1098,6 +1130,7 @@ func closeROM() {
 	app.core = nil
 	app.romTitle = ""
 	app.romCGB = false
+	app.sramLoadFailed = false
 	app.prev = nil
 	app.shown = nil
 	refreshMenuChecks()
@@ -2353,7 +2386,13 @@ func emulateFrame(fast bool) {
 		draw()
 		if time.Since(app.sramTimer) > 3*time.Second {
 			app.sramTimer = time.Now()
-			if p.Call("emu_sram_dirty") != 0 {
+			// Robustness fix12: while a failed .sav load is pending,
+			// let writeSRAM decide (it consults emu_sram_dirty itself)
+			// instead of consuming the dirty bit here and then having
+			// writeSRAM see a clean core and skip the save.
+			if app.sramLoadFailed {
+				writeSRAM()
+			} else if p.Call("emu_sram_dirty") != 0 {
 				writeSRAM()
 			}
 		}

@@ -503,8 +503,14 @@ func dumpSaveFile(save []byte, destPath, romPath string) (bool, error) {
 		os.Remove(tmp)
 		return false, err
 	}
+	// Robustness fix12 (Gemini test 3): check the load result. A dumped
+	// save the core refuses (truncated) must not be reported as loaded
+	// into the game: the file itself is already written to disk above
+	// (with the old one in .bak), but the core keeps its previous RAM.
 	if app.core != nil && app.romPath == romPath {
-		app.core.Call("emu_sram_load", uintptr(unsafe.Pointer(&save[0])), uintptr(len(save)))
+		if app.core.Call("emu_sram_load", uintptr(unsafe.Pointer(&save[0])), uintptr(len(save))) == 0 {
+			return false, fmt.Errorf("吸い出したセーブをゲームに読み込めませんでした（サイズが不正です）。ファイルは %s に保存されています", destPath)
+		}
 		return true, nil
 	}
 	return false, nil
