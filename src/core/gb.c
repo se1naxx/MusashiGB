@@ -133,6 +133,14 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 typedef struct {
     int on, dac, len, lenEn, duty, dutyPos, timer, freq;
     int vol, envDir, envPer, envTimer;
+    /* H1 (0.8.9): envelope zombie mode, CGB-E (SameBoy _nrx2_glitch).
+       envClock = clock armed on the rising DIV-APU edge (reload), cleared
+       on the next frame-sequencer step-7 tick. envLocked = envelope reached
+       its bound in its direction (stops ticking until retrigger).
+       envShouldLock = recorded at arming time, applied when the clock clears.
+       sizeof(GB) grows by 48 bytes (4 channels x 3 ints): save-state size
+       274840 -> 274888; 0.8.8 states no longer load (document in 0.8.9 notes). */
+    int envClock, envLocked, envShouldLock;
     int sweepPer, sweepNeg, sweepShift, sweepTimer, sweepEn, shadow, negUsed;
     int pos, volCode, sample;
     int lfsr, width, period;
@@ -408,7 +416,7 @@ static int hwSelect = 0; /* HW_AUTO by default; set via emu_set_option("hardware
    cartridge (play it as SGB with its frame when wanted).
    The packet receiver and the last-command records live in static
    globals outside g (SGB state is SNES-side, not GB state; sizeof(GB)
-   stays 274808). emu_reset clears them via sgbReset(). */
+   stays 274888). emu_reset clears them via sgbReset(). */
 static int sgbActive(void) {
     if (hwSelect == HW_SGB || hwSelect == HW_SGB2) return 1;
     if (hwSelect == HW_AUTO && rom[0x146] == 0x03 && !g.cgb) return 1;
@@ -1068,7 +1076,7 @@ static int serialLen;
 /* UI Phase 8 (core breakpoints + watchpoints). The tables live in
    static globals outside g: emu_reset does memset(&g, 0, sizeof g),
    which would wipe tables stored in g, and keeping them out of g
-   leaves sizeof(GB) = 274808 unchanged (state compatibility).
+   leaves sizeof(GB) = 274888 unchanged (state compatibility).
    Static globals also survive reset and ROM reload, matching
    gb-from-scratch (BPs/WPs preserved across reload) and Phase 4
    (host BPs survive ROM reload).
@@ -1318,7 +1326,7 @@ static void tama5_rtc_catchup(void) {
 /* ------------------------------------------------------------------ HuC3 (Hudson, header $0147 = 0xFE; Robot Ponkotts) */
 /* Pan Docs "HuC-3". g.mbc = 10. State lives in g.ram beyond the 32 KiB
    cartridge RAM (g.ram is 128 KiB), TAMA5-style, so reserved[] is untouched
-   and sizeof(GB) stays 274808:
+   and sizeof(GB) stays 274888:
      g.ram[0x8000..0x80FF]  RTC nibble memory, 256 nibbles one byte each:
                             $00-05 working copy of the time (cmd 6/0, 6/1),
                             $10-12 minutes of day (0-1439), $13-15 day counter
@@ -1429,7 +1437,7 @@ static void rtcRun(int t) {
  * so an etc_ver state loads unchanged: its MBC7 20 bytes are the last
  * 20 bytes of reserved[]) and ctx->ram (the core's cartridge RAM).
  * cartExt/cartExtHas/cartLoading live outside g so emu_reset's
- * memset(&g, 0) cannot clear them; sizeof(GB) stays 274808.
+ * memset(&g, 0) cannot clear them; sizeof(GB) stays 274888.
  * Optional entries are checked once, at attach (EMU_CART_HAS), and the
  * result is cached in cartExtHas; callers only read the cached bits. */
 #define MBC_EXT 7 /* the value etc_ver used: old etc_ver states keep g.mbc = 7 */
@@ -2483,6 +2491,51 @@ static int sweepCalc(void) {
     return nf;
 }
 
+static void envSetClock(Chan *c, int value) {
+    /* SameBoy set_envelope_clock: no-op if unchanged. Setting true arms
+       the clock and records whether the volume is at the bound in the
+       current direction; clearing applies the recorded lock. */
+    if (c->envClock == value) return;
+    if (value) {
+        c->envClock = 1;
+        c->envShouldLock = (c->vol == 15 && c->envDir) || (c->vol == 0 && !c->envDir);
+    } else {
+        c->envClock = 0;
+        if (c->envShouldLock) c->envLocked = 1;
+    }
+}
+
+/* H1 (0.8.9): envelope zombie mode, CGB-E (SameBoy _nrx2_glitch, model >
+   CGB_C, single transition). Called on an NRx2 write while the channel is
+   active and DAC stays on. newv = value being written, oldv = NRx2 value
+   before this write. After the glitch the envelope follows the new NRx2:
+   SameBoy reads period and direction fresh from the register at every
+   tick/reload, so the cached envDir/envPer are updated here. */
+static void envZombieGlitch(Chan *c, uint8_t newv, uint8_t oldv) {
+    if (c->envClock) c->envTimer = newv & 7;
+    int should_tick = (newv & 7) && !(oldv & 7) && !c->envLocked;
+    int should_invert = (newv & 8) ^ (oldv & 8);
+    if ((newv & 0xF) == 8 && (oldv & 0xF) == 8 && !c->envLocked) should_tick = 1;
+    if (should_invert) {
+        if (newv & 8) {
+            if (!(oldv & 7) && !c->envLocked) c->vol ^= 0xF;
+            else { c->vol = 0xE - c->vol; c->vol &= 0xF; }
+            should_tick = 0;
+        } else {
+            c->vol = 0x10 - c->vol; c->vol &= 0xF;
+        }
+    }
+    if (should_tick) {
+        if (newv & 8) c->vol++;
+        else c->vol--;
+        c->vol &= 0xF;
+    } else if (!(newv & 7) && c->envClock) {
+        envSetClock(c, 0);
+    }
+    c->envDir = (newv & 8) != 0;
+    c->envPer = newv & 7;
+}
+
 static void frameSeq(void) {
     if (!g.power) return;
     int s = g.fsStep;
@@ -2502,13 +2555,32 @@ static void frameSeq(void) {
             }
         }
     }
-    if (s == 7) {
+    if (s == 6) {
+        /* H1: envelope countdown ticks one frame-sequencer step before the
+           volume tick (SameBoy div_divider%8==7, i.e. fsStep 6 here).
+           The countdown decrements even while the clock is armed: the
+           CGB-E nrx2_glitch long-delay row only matches if the countdown
+           keeps running between arming and the tick (otherwise the last
+           cell is one tick short). The countdown cycles even with
+           period 0, and is reloaded on the rising DIV-APU edge. */
         static const int envCh[3] = {0, 1, 3};
         for (int k = 0; k < 3; k++) {
             Chan *c = &g.ch[envCh[k]];
-            if (c->envPer) {
-                if (--c->envTimer <= 0) {
-                    c->envTimer = c->envPer;
+            c->envTimer = (c->envTimer - 1) & 7;
+        }
+    }
+    if (s == 7) {
+        /* H1: the volume ticks only if the clock was armed on the rising
+           DIV-APU edge (SameBoy secondary event). Clearing the clock
+           applies the lock recorded at arming time; a locked envelope
+           never ticks again until retrigger. Tick times are unchanged
+           from the old immediate model (same falling edge). */
+        static const int envCh[3] = {0, 1, 3};
+        for (int k = 0; k < 3; k++) {
+            Chan *c = &g.ch[envCh[k]];
+            if (c->envClock) {
+                envSetClock(c, 0);
+                if (!c->envLocked && c->envPer) {
                     if (c->envDir && c->vol < 15) c->vol++;
                     else if (!c->envDir && c->vol > 0) c->vol--;
                 }
@@ -2537,6 +2609,10 @@ static void envTrigger(Chan *c, uint8_t nrx2) {
     c->envDir = (nrx2 & 8) != 0;
     c->envPer = nrx2 & 7;
     c->envTimer = c->envPer;
+    /* H1: trigger resets the envelope clock and lock (SameBoy). */
+    c->envClock = 0;
+    c->envLocked = 0;
+    c->envShouldLock = 0;
 }
 
 static int waveAccessIdx(uint16_t a) {
@@ -2687,6 +2763,7 @@ static void apuWrite(uint16_t a, uint8_t v) {
         return;
     }
     if (r < 0 || r >= 0x20) return;
+    uint8_t oldv = g.aregs[r]; /* H1: the NRx2 write glitch needs the previous value */
     g.aregs[r] = v;
     Chan *c;
     switch (a) {
@@ -2706,6 +2783,12 @@ static void apuWrite(uint16_t a, uint8_t v) {
             c->on = 0;
             /* CH4: DAC off stops the counter (SameBoy GB_IO_NR42). */
             if (a == 0xFF21) { g.ch4CntActive = 0; g.ch4BgActive = 0; }
+        } else if (c->on) {
+            /* H1: envelope zombie mode (CGB-E). SameBoy runs the glitch
+               only for an active channel with DAC on; DAC off (above)
+               turns the channel off with no glitch, and an inactive
+               channel ignores the write. */
+            envZombieGlitch(c, v, oldv);
         }
         break;
     case 0xFF13: case 0xFF18:
@@ -2936,6 +3019,21 @@ static void divChange(uint16_t old, uint16_t neu) {
     {
         uint16_t fsb = g.dbl ? 0x2000 : 0x1000;
         if ((old & fsb) && !(neu & fsb)) frameSeq();
+        /* H1: envelope secondary event (SameBoy GB_apu_div_secondary_event).
+           On the rising DIV-APU edge, an active channel whose countdown
+           reached 0 reloads it from the current period and arms the clock
+           (period 0 leaves the clock clear). The volume ticks on the next
+           falling edge (frameSeq step 7). */
+        if (!(old & fsb) && (neu & fsb) && g.power) {
+            static const int envCh[3] = {0, 1, 3};
+            for (int k = 0; k < 3; k++) {
+                Chan *c = &g.ch[envCh[k]];
+                if (c->on && c->envTimer == 0) {
+                    c->envTimer = c->envPer;
+                    envSetClock(c, c->envPer != 0);
+                }
+            }
+        }
     }
 }
 
