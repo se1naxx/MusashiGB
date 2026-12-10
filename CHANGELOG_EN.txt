@@ -1,6 +1,34 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.8.8 (XInput / DS4 button remapping, PPU timing improvements)
+  - XInput and DualShock 4 button assignments can now be changed.
+    Until now only DirectInput devices could be remapped. In the
+    1P / 2P Operation Settings dialog, pick a device, click a
+    button, then press the pad button to assign it. Assignments are
+    saved in config.ini (padmap=) and survive a restart. Devices
+    without an assignment keep the legacy fixed mapping. Left-stick
+    directions and RT/R2 fast-forward always work regardless of the
+    assignment.
+  - PPU (picture) timing is closer to real hardware: LCD-on timing,
+    VBlank STAT interrupts, the serial divider, and STAT visibility
+    were fixed. SGB boot time was found to depend on the cartridge
+    header, and a model based on the header's set-bit count is now
+    used. Mooneye went from 89/105 to 97/105. Own manifest: STD
+    154 PASS / 6 FAIL / 3 no-verdict, CGB 153 PASS / 7 FAIL /
+    3 no-verdict, 0 regressions. Mealybug: DMG 24/24, CGB-C 11/20,
+    CGB-D 17/20 (CGB measured separately).
+    intr_2_mode0_timing_sprites (#38) remains unsolved.
+  - The core's exported functions now reject NULL pointers and
+    negative arguments, so a caller mistake cannot crash the core.
+    Save-state contents are not yet validated.
+  - The SGB system menu (stages 1-2) and the SGB frame rework are
+    not in this version; they will come in a later version.
+  - About save state compatibility
+    In 0.8.8, the save state format has changed due to changes in the
+    PPU internal state. Save states from 0.8.7.5a or earlier cannot be
+    loaded. Please keep any save states you need before updating.
+
 CHANGES IN v0.8.7.5a (sidebar keyboard and focus fix)
   - After clicking the ROM list (sidebar), the Backspace key
     (SELECT), the arrow keys, X and Z stopped reaching the game:

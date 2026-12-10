@@ -736,6 +736,52 @@ func ps4NoAccelDS4() bool {
 // app.fastHold, like the XInput right trigger. There is no PS4 on/off
 // gate here: the unified controller selection (v0.7.0) assigns a DS4
 // to a player, and only assigned players call this.
+// ps4LiveState returns the latest live report for a DS4 slot, or
+// false when the slot is empty, has never reported, or its last
+// report is stale (fix37: the remap capture and the mapped read
+// path need the raw state, not the fixed mapping).
+func ps4LiveState(slot int) (ps4State, bool) {
+	if slot < 0 || slot >= ps4MaxPads {
+		return ps4State{}, false
+	}
+	d := &ps4mgr.devs[slot]
+	if d.hDevice == 0 || !d.hasState {
+		return ps4State{}, false
+	}
+	if time.Since(d.lastSeen) > ps4StaleAfter {
+		return ps4State{}, false
+	}
+	return d.state, true
+}
+
+// ps4PadKeysMapped returns the Game Boy button bits for the DS4 with
+// the given HID path through its stored remap when one exists, else
+// the legacy fixed mapping (ps4PadKeysForPath). A device with no
+// stored mapping behaves exactly as before fix37 (including turbo
+// A/B and R2 fast-forward).
+func ps4PadKeysMapped(path string) uint32 {
+	slot := ps4SlotByPath(path)
+	if slot < 0 {
+		return ps4PadKeysForPath(path)
+	}
+	d := padDevice{kind: padDS4, path: path, id: padIDForDS4(path)}
+	if m, ok := padMapLookupForPad(d); ok {
+		st, ok := ps4LiveState(slot)
+		if !ok {
+			return 0
+		}
+		k, ff := ps4MapApply(m, st)
+		if ff {
+			app.fastHold = true
+		}
+		if k != 0 && !ps4mgr.flowLogged[path] {
+			ps4mgr.flowLogged[path] = true
+			logf("PS4: input flowing from slot %d (path %s, remapped)", slot, path)
+		}
+		return k
+	}
+	return ps4PadKeysForPath(path)
+}
 func ps4PadKeys(slot int) uint32 {
 	if slot < 0 || slot >= ps4MaxPads {
 		return 0

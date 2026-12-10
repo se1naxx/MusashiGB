@@ -27,14 +27,9 @@ import (
 // reconnect even if the XInput index changes. The keyboard is always
 // available and needs no assignment.
 
-type padKind int
-
-const (
-	padXInput padKind = iota
-	padDS4
-	padDirectInput // DirectInput (WinMM) joystick, 0.8.7
-)
-
+// padDevice is one controller currently visible to the host.
+// padKind lives in padmap.go (fix37) so the untagged mapping logic
+// can switch on it.
 type padDevice struct {
 	id        string // config identity (xinput:<path> / xinput#<n> / ds4:<path>)
 	kind      padKind
@@ -540,7 +535,7 @@ func padKeysForPlayer(player int) uint32 {
 	case "xinput":
 		for _, d := range padCache {
 			if d.kind == padXInput && d.path == arg {
-				return readPad(d.index)
+				return readPadMapped(d)
 			}
 		}
 		return 0
@@ -549,9 +544,9 @@ func padKeysForPlayer(player int) uint32 {
 		if err != nil {
 			return 0
 		}
-		return readPad(n)
+		return readPadMappedIndex(n)
 	case "ds4":
-		return ps4PadKeysForPath(arg)
+		return ps4PadKeysMapped(arg)
 	case "dinput":
 		// DirectInput (WinMM): resolve the transient joystick ID
 		// from the product name on every read. The name identity is
@@ -884,7 +879,7 @@ func openPadSettingsWindow(player int) {
 	app.padHint, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
 		uintptr(unsafe.Pointer(u16(L("機器を選ぶとこのプレイヤーに割り当てられます")))), WS_CHILD|WS_VISIBLE, 12, 82, 436, 16, hwnd, 0, hinst, 0)
 	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(L("ボタンの割り当て（DirectInput の機器のみ変更できます）")))), WS_CHILD|WS_VISIBLE, 12, 106, 436, 16, hwnd, 0, hinst, 0)
+		uintptr(unsafe.Pointer(u16(L("ボタンの割り当て")))), WS_CHILD|WS_VISIBLE, 12, 106, 436, 16, hwnd, 0, hinst, 0)
 	for r := 0; r < 8; r++ {
 		bit := bindOrder[r]
 		y := 126 + r*28
@@ -1031,8 +1026,10 @@ func padSelectedDevice() (padDevice, bool) {
 // padUpdateFuncCombos rebuilds the 8 function buttons for the
 // device currently chosen in the device select box: each button
 // shows the source assigned to that function ("POV 上", "ボタン 2",
-// "Y軸 上", "未設定"). They are enabled only for a DirectInput
-// device (XInput/DS4 use a fixed mapping); for keyboard-only they
+// "Y軸 上", "未設定" for DirectInput; "D-pad 上", "A", "LB" for
+// XInput; "○", "×", "D-pad 上" for DS4 — see padSrcLabelKind).
+// The buttons are enabled for any device (fix37: XInput and DS4
+// remap the same way DirectInput does); for keyboard-only they
 // show the default mapping, disabled. The row being captured shows
 // "押下待機中..." instead of its assignment.
 func padUpdateFuncCombos() {
@@ -1040,10 +1037,13 @@ func padUpdateFuncCombos() {
 		return
 	}
 	d, ok := padSelectedDevice()
-	remap := ok && d.kind == padDirectInput
+	kind := padDirectInput
+	if ok {
+		kind = d.kind
+	}
 	var m [8]int
 	if ok {
-		m = padMapForDevice(d.id, d.name)
+		m = padMapForPad(d)
 	} else {
 		m = defaultPadMap()
 	}
@@ -1056,19 +1056,17 @@ func padUpdateFuncCombos() {
 		if app.padBindIdx == bit {
 			setText(btn, L("押下待機中..."))
 		} else {
-			setText(btn, padSrcLabel(m[bit]))
+			setText(btn, padSrcLabelKind(kind, m[bit]))
 		}
-		pEnableWindow.Call(btn, boolToUintptr(remap))
+		pEnableWindow.Call(btn, boolToUintptr(ok))
 	}
 	if app.padBindIdx >= 0 {
 		return // a capture is in progress: keep its status text
 	}
 	if !ok {
 		setText(app.padStatusLabel, L("キーボードのみ：パッドのボタン割り当てはありません"))
-	} else if d.kind == padDirectInput {
-		setText(app.padStatusLabel, L("ボタンをクリックして、割り当てたいパッドのボタンを押してください"))
 	} else {
-		setText(app.padStatusLabel, L("XInput／DS4 は固定の割り当てです（変更できません）"))
+		setText(app.padStatusLabel, L("ボタンをクリックして、割り当てたいパッドのボタンを押してください"))
 	}
 }
 
@@ -1108,74 +1106,115 @@ func padAssignSelectedDevice() {
 }
 
 // padBindStart begins waiting for a pad button press for the function
-// in row r (bit bindOrder[r]) on the currently selected DirectInput
-// device. The function button shows "押下待機中..." and the status
-// shows which function is waiting. It is a no-op when no capture
-// can start (no DirectInput device, device unplugged, or a capture
-// already in progress). Any physical button can be assigned to any
-// function — a Saturn-style pad has no Select button, so Select goes
-// on C or Z, for example.
+// in row r (bit bindOrder[r]) on the currently selected device. The
+// function button shows "押下待機中..." and the status shows which
+// function is waiting. It is a no-op when no capture can start (no
+// device, device unplugged, or a capture already in progress). Any
+// physical button can be assigned to any function — a Saturn-style
+// pad has no Select button, so Select goes on C or Z, for example.
+// DirectInput (0.8.7), XInput and DS4 (fix37) capture the same way;
+// only the raw state read and the edge detector differ per kind
+// (joyDetectNewPress / xinputDetectNewPress / ps4DetectNewPress,
+// driven from pollPad).
 func padBindStart(row int) {
 	if app.padBindIdx >= 0 || row < 0 || row >= 8 {
 		return
 	}
 	d, ok := padSelectedDevice()
-	if !ok || d.kind != padDirectInput {
+	if !ok {
 		return
 	}
-	// Use the WinMM ID captured at enumeration time (d.index): the
-	// device the user sees in the list. Resolving by product name
-	// (joyIDForName) always returns the first device with that name,
-	// so with two same-named devices the second pad could never be
-	// captured — presses on it are never detected, and the dialog
-	// said "機器が見つかりません" even though the device was
-	// connected. Fall back to name lookup only when the stored
-	// index is out of range.
-	joyID := d.index
-	if joyID < 0 || joyID > 15 {
-		if kind, arg, ok := parsePadID(d.id); ok {
-			switch kind {
-			case "dinput":
-				var found bool
-				joyID, found = joyIDForName(arg)
-				if !found {
-					setText(app.padStatusLabel, L("機器が見つかりません（再接続して更新してください）"))
-					return
-				}
-			case "dinput-index":
-				n, err := strconv.Atoi(arg)
-				if err != nil {
-					return
-				}
-				joyID = n
-			default:
-				return
-			}
-		} else {
+	// Verify the device still answers and seed the edge detector
+	// with the current raw state, so a button already held down is
+	// not treated as a new press. The seeding differs per kind.
+	joyID := -1
+	switch d.kind {
+	case padXInput:
+		if !padConnected(d.index) {
+			setText(app.padStatusLabel, L("機器が見つかりません（再接続して更新してください）"))
 			return
 		}
+		st, ok := xinputReadRaw(d.index)
+		if !ok {
+			setText(app.padStatusLabel, L("機器が見つかりません（再接続して更新してください）"))
+			return
+		}
+		app.padBindXInput = d.index
+		app.padBindPrevXInput = st
+	case padDS4:
+		// The DS4 must have been adopted (a report has arrived)
+		// before a press can be captured.
+		slot := ps4SlotByPath(d.path)
+		if slot < 0 {
+			setText(app.padStatusLabel, L("機器が見つかりません（再接続して更新してください）"))
+			return
+		}
+		app.padBindDS4Slot = slot
+		if st, ok := ps4LiveState(slot); ok {
+			app.padBindPrevDS4 = st
+		} else {
+			// No report yet: seed neutral (hat 8, sticks centred)
+			// so the first real report cannot look like a press.
+			// A zero ps4State would read as hat 0 (up) instead.
+			app.padBindPrevDS4 = ps4State{hat: 8, lx: 128, ly: 128, rx: 128, ry: 128}
+		}
+	default: // padDirectInput
+		// Use the WinMM ID captured at enumeration time (d.index):
+		// the device the user sees in the list. Resolving by
+		// product name (joyIDForName) always returns the first
+		// device with that name, so with two same-named devices
+		// the second pad could never be captured — presses on it
+		// are never detected, and the dialog said
+		// "機器が見つかりません" even though the device was
+		// connected. Fall back to name lookup only when the stored
+		// index is out of range.
+		joyID = d.index
+		if joyID < 0 || joyID > 15 {
+			if kind, arg, ok := parsePadID(d.id); ok {
+				switch kind {
+				case "dinput":
+					var found bool
+					joyID, found = joyIDForName(arg)
+					if !found {
+						setText(app.padStatusLabel, L("機器が見つかりません（再接続して更新してください）"))
+						return
+					}
+				case "dinput-index":
+					n, err := strconv.Atoi(arg)
+					if err != nil {
+						return
+					}
+					joyID = n
+				default:
+					return
+				}
+			} else {
+				return
+			}
+		}
+		// Verify the device still answers before starting the capture.
+		buttons, pov, x, y, ok := joyReadRaw(joyID)
+		if !ok {
+			setText(app.padStatusLabel, L("機器が見つかりません（再接続して更新してください）"))
+			return
+		}
+		app.padBindJoyID = joyID
+		app.padBindPrevButtons = buttons
+		app.padBindPrevPOV = pov
+		app.padBindPrevX = x
+		app.padBindPrevY = y
 	}
-	// Verify the device still answers before starting the capture.
-	buttons, pov, x, y, ok := joyReadRaw(joyID)
-	if !ok {
-		setText(app.padStatusLabel, L("機器が見つかりません（再接続して更新してください）"))
-		return
-	}
+	// Rows 0-7 are the Game Boy functions (bit bindOrder[row]).
 	bit := bindOrder[row]
+	bitName := bindNames[bit]
 	app.padBindIdx = bit
 	app.padBindRow = row
+	app.padBindKind = d.kind
 	app.padBindDevice = d.id
 	app.padBindDeviceName = d.name
-	app.padBindJoyID = joyID
-	app.padBindBackup = padMapForDevice(d.id, d.name)
-	// Seed the edge detector with the current raw state so a button
-	// already held down is not treated as a new press.
-	app.padBindPrevButtons = buttons
-	app.padBindPrevPOV = pov
-	app.padBindPrevX = x
-	app.padBindPrevY = y
+	app.padBindBackup = padMapForPad(d)
 	setText(app.padFuncButtons[row], L("押下待機中..."))
-	setText(app.padStatusLabel, fmt.Sprintf(L("「%s」のボタン押下待機中...（Escで中止）"), L(bindNames[bit])))
+	setText(app.padStatusLabel, fmt.Sprintf(L("「%s」のボタン押下待機中...（Escで中止）"), L(bitName)))
 }
 
 // padBindCancel ends a button capture without changing the mapping
@@ -1192,14 +1231,17 @@ func padBindCancel() {
 // captured, saves the config, and ends the capture. It is called from
 // the main loop (pollPad) when a new button press is detected on the
 // device being remapped. The same source is cleared from any other
-// function first, so one button never drives two functions.
+// function first, so one button never drives two functions. The base
+// is the mapping captured at padBindStart (app.padBindBackup), so a
+// second remap in the same dialog session starts from the first
+// one's result.
 func padBindAssign(src int) {
 	if app.padBindIdx < 0 {
 		return
 	}
 	bit := app.padBindIdx
 	id := app.padBindDevice
-	m := padMapForDevice(id, app.padBindDeviceName)
+	m := app.padBindBackup
 	for i := range m {
 		if m[i] == src {
 			m[i] = -1
@@ -1207,21 +1249,31 @@ func padBindAssign(src int) {
 	}
 	m[bit] = src
 	padMapSet(id, m)
-	// Also store under the product-name identity (fix5): the WinMM
-	// joystick ID in a dinput#<n> identity can change next session,
-	// but the name does not, so the mapping is found by name when
-	// the exact key misses. For a name identity this is the same key.
-	if name := app.padBindDeviceName; name != "" {
-		padMapSet(padIDForDirectInput(padMapName(name)), m)
+	// Also store under the kind-specific fallback key (fix5 for
+	// DirectInput: the product-name identity; fix37 for XInput: the
+	// user-index identity; for DS4: the slot identity), so the
+	// mapping survives when the stable part of the identity
+	// changes next session. For a name identity this is the same key.
+	switch app.padBindKind {
+	case padDirectInput:
+		if name := app.padBindDeviceName; name != "" {
+			padMapSet(padIDForDirectInput(padMapName(name)), m)
+		}
+	case padXInput:
+		padMapSet(padIDForXInputIndex(app.padBindXInput), m)
+	case padDS4:
+		if app.padBindDS4Slot >= 0 {
+			padMapSet(padIDForDS4Slot(app.padBindDS4Slot), m)
+		}
 	}
 	saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
 	logf("controller: remap %s bit %d -> source %d", id, bit, src)
 	app.padBindIdx = -1
 	if app.padWin != 0 {
 		padUpdateFuncCombos()
-		setText(app.padStatusLabel, fmt.Sprintf(L("「%s」を %s に割り当てました"), L(bindNames[bit]), padSrcLabel(src)))
+		setText(app.padStatusLabel, fmt.Sprintf(L("「%s」を %s に割り当てました"), L(bindNames[bit]), padSrcLabelKind(app.padBindKind, src)))
 	}
-	showOSD(fmt.Sprintf(L("「%s」を %s に割り当てました"), L(bindNames[bit]), padSrcLabel(src)))
+	showOSD(fmt.Sprintf(L("「%s」を %s に割り当てました"), L(bindNames[bit]), padSrcLabelKind(app.padBindKind, src)))
 }
 
 func padWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {

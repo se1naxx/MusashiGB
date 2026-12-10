@@ -227,22 +227,12 @@ func joyAxisBits(x, y int) (up, right, down, left bool) {
 // config.ini (padmap= lines, see config.go), because DirectInput
 // layouts differ per model: the same button index is a different
 // physical button on a BGCFC801 and on a Saturn-style pad.
-
-const (
-	padSrcUnassigned = -1
-	padSrcPOVUp      = 100
-	padSrcPOVRight   = 101
-	padSrcPOVDown    = 102
-	padSrcPOVLeft    = 103
-	// Axis directions (200-203): X/Y axes reported as a D-pad
-	// (Saturn-style pads report the D-pad as axes, not POV).
-	padSrcAxisLeft  = 200
-	padSrcAxisRight = 201
-	padSrcAxisUp    = 202
-	padSrcAxisDown  = 203
-)
+//
+// The source codes and the per-kind default mappings live in
+// padmap.go (fix37: XInput and DS4 share the same store).
 
 // padSrcLabel renders a source for the UI (function button text).
+// DirectInput only; use padSrcLabelKind for other kinds.
 func padSrcLabel(src int) string {
 	switch {
 	case src < 0:
@@ -278,31 +268,149 @@ func padSrcLabel(src int) string {
 	}
 }
 
-// defaultPadMap is the mapping used when a DirectInput device has no
-// stored remap: POV for the D-pad, button 0 = B, button 1 = A,
-// button 2 = Select, button 3 = Start. It is a guess (layouts differ
-// per model); the remap UI exists to fix it per device.
-func defaultPadMap() [8]int {
-	return [8]int{
-		padSrcPOVRight, // Right
-		padSrcPOVLeft,  // Left
-		padSrcPOVUp,    // Up
-		padSrcPOVDown,  // Down
-		1,              // A
-		0,              // B
-		2,              // Select
-		3,              // Start
+// padSrcLabelKind renders a source for the UI (function button
+// text) for a device of the given kind (fix37). DirectInput keeps
+// the labels above; XInput and DS4 get their own names, and the
+// shared D-pad (100..103) and left-stick (200..203) ranges are
+// labelled per kind ("POV 上" vs "D-pad 上", "X軸 左" vs
+// "左スティック 左"). An unknown source renders as 未設定.
+func padSrcLabelKind(kind padKind, src int) string {
+	if kind == padDirectInput {
+		return padSrcLabel(src)
 	}
+	if src == padSrcUnassigned {
+		return L("未設定")
+	}
+	switch kind {
+	case padXInput:
+		switch {
+		case src >= padSrcXInputBase && src <= padSrcXInputBase+15:
+			switch src - padSrcXInputBase {
+			case 0:
+				return "D-pad " + L("上")
+			case 1:
+				return "D-pad " + L("下")
+			case 2:
+				return "D-pad " + L("左")
+			case 3:
+				return "D-pad " + L("右")
+			case 4:
+				return "START"
+			case 5:
+				return "BACK"
+			case 6:
+				return L("左スティック押し込み")
+			case 7:
+				return L("右スティック押し込み")
+			case 8:
+				return "LB"
+			case 9:
+				return "RB"
+			case 12:
+				return "A"
+			case 13:
+				return "B"
+			case 14:
+				return "X"
+			case 15:
+				return "Y"
+			}
+			return L("未設定")
+		case src >= padSrcXStickLLeft && src <= padSrcXStickLDown:
+			switch src {
+			case padSrcXStickLLeft:
+				return L("左スティック") + " " + L("左")
+			case padSrcXStickLRight:
+				return L("左スティック") + " " + L("右")
+			case padSrcXStickLUp:
+				return L("左スティック") + " " + L("上")
+			case padSrcXStickLDown:
+				return L("左スティック") + " " + L("下")
+			}
+		case src >= padSrcXStickRLeft && src <= padSrcXStickRDown:
+			switch src {
+			case padSrcXStickRLeft:
+				return L("右スティック") + " " + L("左")
+			case padSrcXStickRRight:
+				return L("右スティック") + " " + L("右")
+			case padSrcXStickRUp:
+				return L("右スティック") + " " + L("上")
+			case padSrcXStickRDown:
+				return L("右スティック") + " " + L("下")
+			}
+		case src == padSrcXLT:
+			return "LT"
+		case src == padSrcXRT:
+			return "RT"
+		}
+	case padDS4:
+		switch {
+		case src >= padSrcPOVUp && src <= padSrcPOVLeft:
+			switch src {
+			case padSrcPOVUp:
+				return "D-pad " + L("上")
+			case padSrcPOVRight:
+				return "D-pad " + L("右")
+			case padSrcPOVDown:
+				return "D-pad " + L("下")
+			case padSrcPOVLeft:
+				return "D-pad " + L("左")
+			}
+		case src >= padSrcAxisLeft && src <= padSrcAxisDown:
+			switch src {
+			case padSrcAxisLeft:
+				return L("左スティック") + " " + L("左")
+			case padSrcAxisRight:
+				return L("左スティック") + " " + L("右")
+			case padSrcAxisUp:
+				return L("左スティック") + " " + L("上")
+			case padSrcAxisDown:
+				return L("左スティック") + " " + L("下")
+			}
+		case src >= padSrcDS4Square && src <= padSrcDS4Touch:
+			switch src {
+			case padSrcDS4Square:
+				return "□"
+			case padSrcDS4Cross:
+				return "×"
+			case padSrcDS4Circle:
+				return "○"
+			case padSrcDS4Triangle:
+				return "△"
+			case padSrcDS4L1:
+				return "L1"
+			case padSrcDS4R1:
+				return "R1"
+			case padSrcDS4L2:
+				return "L2"
+			case padSrcDS4R2:
+				return "R2"
+			case padSrcDS4Share:
+				return "Share"
+			case padSrcDS4Options:
+				return "Options"
+			case padSrcDS4L3:
+				return "L3"
+			case padSrcDS4R3:
+				return "R3"
+			case padSrcDS4PS:
+				return "PS"
+			case padSrcDS4Touch:
+				return L("タッチパッド")
+			}
+		}
+	}
+	return L("未設定")
 }
 
-// padMapFor returns the stored mapping for a device identity, or the
-// default when the device has never been remapped. Exact identity
-// only; see padMapForDevice for the name fallback.
+// padMapFor returns the stored mapping for a device identity, or
+// the per-kind default when the device has never been remapped.
+// Exact identity only; see padMapForDevice for the name fallback.
 func padMapFor(id string) [8]int {
 	if m, ok := app.cfg.PadMaps[id]; ok {
 		return m
 	}
-	return defaultPadMap()
+	return padMapDefaultForID(id)
 }
 
 // padMapForDevice returns the stored mapping for a DirectInput
@@ -311,19 +419,74 @@ func padMapFor(id string) [8]int {
 // transient (connection order), so a device that enumerates under a
 // different ID next session still finds its mapping through its
 // name — the name is the stable part. A device remapped under
-// neither key uses the default. When two devices share one product
-// name, the name key holds the last one remapped; the exact key
-// still wins for each device while its ID is stable.
+// neither key uses the per-kind default (padMapDefaultForID). The
+// name fallback applies to DirectInput identities only: an XInput
+// or DS4 identity must never pick up a DirectInput device's map
+// through a shared display name (fix37).
 func padMapForDevice(id, name string) [8]int {
 	if m, ok := app.cfg.PadMaps[id]; ok {
 		return m
 	}
-	if name != "" {
+	kind, _, _ := parsePadID(id)
+	if (kind == "dinput" || kind == "dinput-index") && name != "" {
 		if m, ok := app.cfg.PadMaps[padIDForDirectInput(padMapName(name))]; ok {
 			return m
 		}
 	}
-	return defaultPadMap()
+	return padMapDefaultForID(id)
+}
+
+// padMapLookupForPad returns the stored mapping for a device, or
+// false when the device has never been remapped. The lookup tries
+// the exact identity first, then a kind-specific fallback key (fix5
+// for DirectInput: the product-name identity; fix37 for XInput: the
+// user-index identity xinput#<n>; for DS4: the slot identity
+// ds4#<slot>). The fallback matters when the stable part changed
+// since the mapping was saved — an XInput device whose SetupDi path
+// changed, a DS4 that moved to another USB port. The caller decides
+// what "no stored mapping" means: the dialog shows the per-kind
+// default, while the read path keeps the legacy fixed mapping (see
+// padKeysForPlayer).
+func padMapLookupForPad(d padDevice) ([8]int, bool) {
+	if m, ok := app.cfg.PadMaps[d.id]; ok {
+		return m, true
+	}
+	switch d.kind {
+	case padXInput:
+		if m, ok := app.cfg.PadMaps[padIDForXInputIndex(d.index)]; ok {
+			return m, true
+		}
+	case padDS4:
+		if slot := ps4SlotByPath(d.path); slot >= 0 {
+			if m, ok := app.cfg.PadMaps[padIDForDS4Slot(slot)]; ok {
+				return m, true
+			}
+		}
+	case padDirectInput:
+		if d.name != "" {
+			if m, ok := app.cfg.PadMaps[padIDForDirectInput(padMapName(d.name))]; ok {
+				return m, true
+			}
+		}
+	}
+	return [8]int{}, false
+}
+
+// padMapForPad returns the stored mapping for a device, or the
+// per-kind default when the device has never been remapped. This is
+// what the settings dialog shows and what a remap starts from.
+func padMapForPad(d padDevice) [8]int {
+	if m, ok := padMapLookupForPad(d); ok {
+		return m
+	}
+	switch d.kind {
+	case padXInput:
+		return defaultXInputMap()
+	case padDS4:
+		return defaultDS4Map()
+	default:
+		return defaultPadMap()
+	}
 }
 
 // padMapSet stores a mapping for a device identity. The caller saves

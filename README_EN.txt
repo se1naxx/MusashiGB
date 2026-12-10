@@ -1,10 +1,15 @@
 [Language / 言語] Help (ヘルプ) > Language / 言語 switches between English and 日本語. 日本語の説明: README.txt
 
-MusashiGB v0.8.7.5a - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
+MusashiGB v0.8.8 - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
 Author: KuroiLoliko (MusashiGBProject) - otayori@kuroiloliko.com
 =======================================================================================
 
 Honest to the hardware's quirks.
+
+About save state compatibility
+  In 0.8.8, the save state format has changed due to changes in the
+  PPU internal state. Save states from 0.8.7.5a or earlier cannot be
+  loaded. Please keep any save states you need before updating.
 
 FOLDERS
   MusashiGB.exe        the program
@@ -109,13 +114,16 @@ CHANGE HISTORY
 
 ACCURACY
   Own manifest (Mooneye, Mealybug, Blargg, dmg-acid2 and more, 163 tests):
-  STD 147 pass, CGB 146 pass.
-  Mooneye test suite: 89/105 (with the hardware selected explicitly).
-  Measurement conditions: measured without a boot ROM. 147 pass means
-  STD 147 PASS / 13 FAIL / 3 no-verdict (CGB 146 PASS / 14 FAIL /
+  STD 154 pass, CGB 153 pass.
+  Mooneye test suite: 97/105 (counted by intended hardware).
+  Measurement conditions: measured without a boot ROM. 154 pass means
+  STD 154 PASS / 6 FAIL / 3 no-verdict (CGB 153 PASS / 7 FAIL /
   3 no-verdict), with 0 regressions against the baseline (GATE PASS);
   it does not mean all 163 tests pass. The Mealybug 24 in the CGB
   manifest repeat the DMG measurement and were not run in CGB mode.
+  Mealybug in CGB mode was measured separately: CGB-C 11/20, CGB-D 17/20.
+  Of the 5 remaining Mooneye FAILs, intr_2_mode0_timing_sprites (#38)
+  is still unsolved.
   Passes Blargg's cpu_instrs, instr_timing, mem_timing, mem_timing-2, halt_bug,
   dmg_sound (DMG), cgb_sound and interrupt_time (CGB), and matches dmg-acid2 pixel for pixel.
   The PPU draws dot by dot (pixel FIFO) so mid-scanline palette/scroll/window changes appear
