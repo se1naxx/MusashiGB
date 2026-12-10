@@ -340,6 +340,60 @@ func TestGBDumpHeaderDiag(t *testing.T) {
 	}
 }
 
+// TestGBFindMMM01Header checks the MMM01 header scan finds the
+// menu header at the real position (size - 32 KB, Riko's _bad.gb
+// analysis) and also at (size - 32 KB) + 0x100, and reports none
+// when there is no MMM01 header.
+func TestGBFindMMM01Header(t *testing.T) {
+	const size = 1024 * 1024
+	// Real layout: menu header at (size - 32 KB).
+	rom := make([]byte, size)
+	copy(rom[0x104:], gbNintendoLogo[:])
+	rom[0x147] = 0x01
+	rom[0x148] = 0x04
+	hdr := size - 32*1024
+	copy(rom[hdr+0x104:], gbNintendoLogo[:])
+	rom[hdr+0x147] = 0x0D
+	rom[hdr+0x148] = 0x05
+	rom[hdr+0x149] = 0x02
+	if got, ok := gbFindMMM01Header(rom); !ok || got != hdr {
+		t.Fatalf("find real layout = 0x%X,%v want 0x%X,true", got, ok, hdr)
+	}
+	if got, ok := gbROMSizeForDump(rom); !ok || got != size {
+		t.Fatalf("ROM size real layout = %d,%v want %d,true", got, ok, size)
+	}
+	if got, ok := gbSRAMSizeForDump(rom); !ok || got != 8*1024 {
+		t.Fatalf("SRAM size real layout = %d,%v want %d,true", got, ok, 8*1024)
+	}
+	// Header at (size - 32 KB) + 0x100: the scan finds it too.
+	rom2 := make([]byte, size)
+	copy(rom2, rom)
+	// Clear the real-position header, place one at +0x100.
+	for i := range gbNintendoLogo {
+		rom2[hdr+0x104+i] = 0
+	}
+	hdr2 := size - 32*1024 + 0x100
+	copy(rom2[hdr2+0x104:], gbNintendoLogo[:])
+	rom2[hdr2+0x147] = 0x0D
+	rom2[hdr2+0x148] = 0x05
+	if got, ok := gbFindMMM01Header(rom2); !ok || got != hdr2 {
+		t.Fatalf("find +0x100 layout = 0x%X,%v want 0x%X,true", got, ok, hdr2)
+	}
+	if got, ok := gbROMSizeForDump(rom2); !ok || got != size {
+		t.Fatalf("ROM size +0x100 layout = %d,%v want %d,true", got, ok, size)
+	}
+	// No MMM01 header: not found, start size wins.
+	rom3 := make([]byte, size)
+	copy(rom3, rom)
+	rom3[hdr+0x147] = 0x01
+	if _, ok := gbFindMMM01Header(rom3); ok {
+		t.Fatalf("find non-MMM01 = found, want not found")
+	}
+	if got, ok := gbROMSizeForDump(rom3); !ok || got != 512*1024 {
+		t.Fatalf("ROM size non-MMM01 = %d,%v want %d,true", got, ok, 512*1024)
+	}
+}
+
 // TestGBScanMMM01Headers checks the MMM01 header scan finds an
 // MMM01 header wherever it is in the dump, and reports none when
 // there is no MMM01 header.

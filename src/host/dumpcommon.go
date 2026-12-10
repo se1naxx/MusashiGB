@@ -248,35 +248,59 @@ func gbROMSize(data []byte) (int, bool) {
 	return 32 * 1024 << code, true
 }
 
+// gbFindMMM01Header scans a dumped ROM for the first Nintendo-logo
+// header whose cartridge type is MMM01 (0x0B-0x0D) and returns its
+// header offset. The menu header is not at a fixed offset: in the
+// real Momotaro Collection 2 dump it is at (size - 32 KB), not at
+// (size - 32 KB) + 0x100 as Pan Docs' CPU-visible address suggests,
+// so the code finds it by scanning instead of assuming a position.
+func gbFindMMM01Header(data []byte) (int, bool) {
+	for off := 0; off+len(gbNintendoLogo) <= len(data); off++ {
+		if data[off] != gbNintendoLogo[0] {
+			continue
+		}
+		match := true
+		for i, b := range gbNintendoLogo {
+			if data[off+i] != b {
+				match = false
+				break
+			}
+		}
+		if !match {
+			continue
+		}
+		hdr := off - 0x104
+		if hdr < 0 || hdr+0x149 >= len(data) {
+			continue
+		}
+		typ := data[hdr+0x147]
+		if typ >= 0x0B && typ <= 0x0D {
+			return hdr, true
+		}
+	}
+	return 0, false
+}
+
 // gbSRAMSizeForDump returns the expected save (SRAM) size for a
 // dumped ROM. For MMM01 cartridges (types 0x0B-0x0D), the header at
 // the start of the ROM belongs to the first game (e.g. Dengeki 2,
-// no RAM), while the real header is in the last 32 KB at (ROM size -
-// 32 KB) + 0x100 (Pan Docs). When the header in the last 32 KB has
-// cartridge type 0x0B-0x0D, that header's RAM size ($0149) is used
-// instead. The MMM01 header is only trusted when its Nintendo logo
-// matches; the header checksum is NOT required, because the boot ROM
-// does not verify it and the menu header's checksum may not be
-// valid. Otherwise the start header's size is used. Same rule as
+// no RAM), while the real header is the MMM01 menu header found by
+// scanning (gbFindMMM01Header). In the real Momotaro Collection 2
+// dump the menu header is at (size - 32 KB). When an MMM01 header
+// is found, that header's RAM size ($0149) is used instead. The
+// MMM01 header is only trusted when its Nintendo logo matches; the
+// header checksum is NOT required, because the boot ROM does not
+// verify it and the menu header's checksum may not be valid.
+// Otherwise the start header's size is used. Same rule as
 // gbROMSizeForDump.
 func gbSRAMSizeForDump(data []byte) (int, bool) {
 	sz, ok := gbSRAMSize(data)
 	if !ok {
 		return 0, false
 	}
-	const menuSize = 32 * 1024
-	if len(data) < menuSize+0x150 {
+	hdr, found := gbFindMMM01Header(data)
+	if !found {
 		return sz, true
-	}
-	hdr := len(data) - menuSize + 0x100
-	typ := data[hdr+0x147]
-	if typ < 0x0B || typ > 0x0D {
-		return sz, true
-	}
-	for i, b := range gbNintendoLogo {
-		if data[hdr+0x104+i] != b {
-			return sz, true
-		}
 	}
 	return gbSRAMSize(data[hdr:])
 }
@@ -284,31 +308,22 @@ func gbSRAMSizeForDump(data []byte) (int, bool) {
 // gbROMSizeForDump returns the expected ROM size for a dumped ROM.
 // For MMM01 cartridges (types 0x0B-0x0D), the header at the start of
 // the ROM belongs to the first game (e.g. Dengeki 2, 512 KB), while
-// the real header is in the last 32 KB at (ROM size - 32 KB) + 0x100
-// (Pan Docs). When the header in the last 32 KB has cartridge type
-// 0x0B-0x0D, that header's ROM size is used instead. The MMM01
-// header is only trusted when its Nintendo logo matches; the header
-// checksum is NOT required, because the boot ROM does not verify it
-// and the menu header's checksum may not be valid. Otherwise the
-// start header's size is used.
+// the real header is the MMM01 menu header found by scanning
+// (gbFindMMM01Header). In the real Momotaro Collection 2 dump the
+// menu header is at (size - 32 KB). When an MMM01 header is found,
+// that header's ROM size is used instead. The MMM01 header is only
+// trusted when its Nintendo logo matches; the header checksum is
+// NOT required, because the boot ROM does not verify it and the
+// menu header's checksum may not be valid. Otherwise the start
+// header's size is used.
 func gbROMSizeForDump(data []byte) (int, bool) {
 	sz, ok := gbROMSize(data)
 	if !ok {
 		return 0, false
 	}
-	const menuSize = 32 * 1024
-	if len(data) < menuSize+0x150 {
+	hdr, found := gbFindMMM01Header(data)
+	if !found {
 		return sz, true
-	}
-	hdr := len(data) - menuSize + 0x100
-	typ := data[hdr+0x147]
-	if typ < 0x0B || typ > 0x0D {
-		return sz, true
-	}
-	for i, b := range gbNintendoLogo {
-		if data[hdr+0x104+i] != b {
-			return sz, true
-		}
 	}
 	code := data[hdr+0x148]
 	if code > 0x08 {
