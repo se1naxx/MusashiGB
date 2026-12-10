@@ -78,6 +78,8 @@ FEATURES
     the keyboard controls one console (F2 switches), and the first detected controller
     drives player 1 by default (see Controller settings...).
     With the same ROM on both sides, player 2 saves to <ROM>.2p.sav.
+    Note: only Tetris has been confirmed working in link play; other games' link
+    features (trading, battling, etc.) are unconfirmed.
     Note: link play is not available in original SGB mode (the original SGB has no
     link port); the menu is greyed out in SGB mode. SGB2 works as before.
   - Filters: none / smooth / scanlines / LCD grid / Scale2x, five monochrome palettes,
