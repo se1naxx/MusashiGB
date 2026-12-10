@@ -339,6 +339,45 @@ func gbDumpHeaderDiag(data []byte) string {
 	return fmt.Sprintf("last32K hdr=0x%X type=0x%02X sizecode=0x%02X logo=%d/48", hdr, typ, code, logoMatch)
 }
 
+// gbScanMMM01Headers scans a dumped ROM for Nintendo-logo headers
+// whose cartridge type is MMM01 (0x0B-0x0D) and reports each one's
+// header offset and type. It also reports how many Nintendo logos
+// were found in total. This is a diagnostic for when the MMM01
+// header is not at the expected last-32KB offset: it shows whether
+// a menu header exists anywhere in the dump and where.
+func gbScanMMM01Headers(data []byte) string {
+	logoCount := 0
+	var found []string
+	for off := 0; off+len(gbNintendoLogo) <= len(data); off++ {
+		if data[off] != gbNintendoLogo[0] {
+			continue
+		}
+		match := true
+		for i, b := range gbNintendoLogo {
+			if data[off+i] != b {
+				match = false
+				break
+			}
+		}
+		if !match {
+			continue
+		}
+		logoCount++
+		hdr := off - 0x104
+		if hdr < 0 || hdr+0x148 >= len(data) {
+			continue
+		}
+		typ := data[hdr+0x147]
+		if typ >= 0x0B && typ <= 0x0D {
+			found = append(found, fmt.Sprintf("hdr=0x%X type=0x%02X", hdr, typ))
+		}
+	}
+	if len(found) == 0 {
+		return fmt.Sprintf("MMM01 headers: none (logos=%d)", logoCount)
+	}
+	return fmt.Sprintf("MMM01 headers: %s (logos=%d)", strings.Join(found, ", "), logoCount)
+}
+
 // sanitizeROMName turns a header title into a safe Windows file name
 // (without extension). Mirrors the firmware's romName logic
 // (DEVICE/src/oscr/GB.hpp getCartInfo_GB): printable characters are

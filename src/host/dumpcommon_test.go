@@ -340,6 +340,37 @@ func TestGBDumpHeaderDiag(t *testing.T) {
 	}
 }
 
+// TestGBScanMMM01Headers checks the MMM01 header scan finds an
+// MMM01 header wherever it is in the dump, and reports none when
+// there is no MMM01 header.
+func TestGBScanMMM01Headers(t *testing.T) {
+	const size = 1024 * 1024
+	rom := make([]byte, size)
+	// Start header: Dengeki 2 (MBC1), logo present.
+	copy(rom[0x104:], gbNintendoLogo[:])
+	rom[0x147] = 0x01
+	// MMM01 menu header placed in the middle (not at the end).
+	mid := 512 * 1024
+	copy(rom[mid+0x104:], gbNintendoLogo[:])
+	rom[mid+0x147] = 0x0D
+	got := gbScanMMM01Headers(rom)
+	want := "MMM01 headers: hdr=0x80000 type=0x0D (logos=2)"
+	if got != want {
+		t.Fatalf("scan = %q want %q", got, want)
+	}
+	// No MMM01 header: only the Dengeki 2 logo.
+	rom[mid+0x147] = 0x01
+	got = gbScanMMM01Headers(rom)
+	want = "MMM01 headers: none (logos=2)"
+	if got != want {
+		t.Fatalf("scan none = %q want %q", got, want)
+	}
+	// No logo at all.
+	if got := gbScanMMM01Headers(make([]byte, 1024)); got != "MMM01 headers: none (logos=0)" {
+		t.Fatalf("scan empty = %q want %q", got, "MMM01 headers: none (logos=0)")
+	}
+}
+
 // fakeDumper is a minimal CheapDumperJP device for the session test:
 // it speaks the packet protocol over one side of a net.Pipe.
 // makeSaveHeader builds a 0x150-byte header for a save-dump test:
