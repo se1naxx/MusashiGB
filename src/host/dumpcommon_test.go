@@ -243,12 +243,14 @@ func TestGBROMSizeForDumpMMM01(t *testing.T) {
 	if got, ok := gbROMSizeForDump(rom3); !ok || got != 512*1024 {
 		t.Fatalf("bad MMM01 logo size = %d,%v want %d,true", got, ok, 512*1024)
 	}
-	// MMM01 header with a bad checksum falls back to the start size.
+	// MMM01 header with a bad checksum still counts: the header
+	// checksum is not verified by the boot ROM, so it is not
+	// required here (only the logo and the type are).
 	rom4 := make([]byte, size)
 	copy(rom4, rom)
 	rom4[hdr+0x134] ^= 0x01
-	if got, ok := gbROMSizeForDump(rom4); !ok || got != 512*1024 {
-		t.Fatalf("bad MMM01 checksum size = %d,%v want %d,true", got, ok, 512*1024)
+	if got, ok := gbROMSizeForDump(rom4); !ok || got != size {
+		t.Fatalf("bad MMM01 checksum size = %d,%v want %d,true", got, ok, size)
 	}
 	// Short ROM: no last-32KB header to read, start size wins.
 	rom5 := makeTestROM("X", false)

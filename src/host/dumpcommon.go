@@ -255,8 +255,10 @@ func gbROMSize(data []byte) (int, bool) {
 // 32 KB) + 0x100 (Pan Docs). When the header in the last 32 KB has
 // cartridge type 0x0B-0x0D, that header's RAM size ($0149) is used
 // instead. The MMM01 header is only trusted when its Nintendo logo
-// and header checksum match; otherwise the start header's size is
-// used. Same rule as gbROMSizeForDump.
+// matches; the header checksum is NOT required, because the boot ROM
+// does not verify it and the menu header's checksum may not be
+// valid. Otherwise the start header's size is used. Same rule as
+// gbROMSizeForDump.
 func gbSRAMSizeForDump(data []byte) (int, bool) {
 	sz, ok := gbSRAMSize(data)
 	if !ok {
@@ -276,9 +278,6 @@ func gbSRAMSizeForDump(data []byte) (int, bool) {
 			return sz, true
 		}
 	}
-	if gbHeaderChecksum(data[hdr:]) != data[hdr+0x14D] {
-		return sz, true
-	}
 	return gbSRAMSize(data[hdr:])
 }
 
@@ -288,9 +287,10 @@ func gbSRAMSizeForDump(data []byte) (int, bool) {
 // the real header is in the last 32 KB at (ROM size - 32 KB) + 0x100
 // (Pan Docs). When the header in the last 32 KB has cartridge type
 // 0x0B-0x0D, that header's ROM size is used instead. The MMM01
-// header is only trusted when its Nintendo logo and header checksum
-// match, so a corrupt dump cannot smuggle in a wrong size; otherwise
-// the start header's size is used.
+// header is only trusted when its Nintendo logo matches; the header
+// checksum is NOT required, because the boot ROM does not verify it
+// and the menu header's checksum may not be valid. Otherwise the
+// start header's size is used.
 func gbROMSizeForDump(data []byte) (int, bool) {
 	sz, ok := gbROMSize(data)
 	if !ok {
@@ -309,9 +309,6 @@ func gbROMSizeForDump(data []byte) (int, bool) {
 		if data[hdr+0x104+i] != b {
 			return sz, true
 		}
-	}
-	if gbHeaderChecksum(data[hdr:]) != data[hdr+0x14D] {
-		return sz, true
 	}
 	code := data[hdr+0x148]
 	if code > 0x08 {
