@@ -248,6 +248,78 @@ func gbROMSize(data []byte) (int, bool) {
 	return 32 * 1024 << code, true
 }
 
+// gbSRAMSizeForDump returns the expected save (SRAM) size for a
+// dumped ROM. For MMM01 cartridges (types 0x0B-0x0D), the header at
+// the start of the ROM belongs to the first game (e.g. Dengeki 2,
+// no RAM), while the real header is in the last 32 KB at (ROM size -
+// 32 KB) + 0x100 (Pan Docs). When the header in the last 32 KB has
+// cartridge type 0x0B-0x0D, that header's RAM size ($0149) is used
+// instead. The MMM01 header is only trusted when its Nintendo logo
+// and header checksum match; otherwise the start header's size is
+// used. Same rule as gbROMSizeForDump.
+func gbSRAMSizeForDump(data []byte) (int, bool) {
+	sz, ok := gbSRAMSize(data)
+	if !ok {
+		return 0, false
+	}
+	const menuSize = 32 * 1024
+	if len(data) < menuSize+0x150 {
+		return sz, true
+	}
+	hdr := len(data) - menuSize + 0x100
+	typ := data[hdr+0x147]
+	if typ < 0x0B || typ > 0x0D {
+		return sz, true
+	}
+	for i, b := range gbNintendoLogo {
+		if data[hdr+0x104+i] != b {
+			return sz, true
+		}
+	}
+	if gbHeaderChecksum(data[hdr:]) != data[hdr+0x14D] {
+		return sz, true
+	}
+	return gbSRAMSize(data[hdr:])
+}
+
+// gbROMSizeForDump returns the expected ROM size for a dumped ROM.
+// For MMM01 cartridges (types 0x0B-0x0D), the header at the start of
+// the ROM belongs to the first game (e.g. Dengeki 2, 512 KB), while
+// the real header is in the last 32 KB at (ROM size - 32 KB) + 0x100
+// (Pan Docs). When the header in the last 32 KB has cartridge type
+// 0x0B-0x0D, that header's ROM size is used instead. The MMM01
+// header is only trusted when its Nintendo logo and header checksum
+// match, so a corrupt dump cannot smuggle in a wrong size; otherwise
+// the start header's size is used.
+func gbROMSizeForDump(data []byte) (int, bool) {
+	sz, ok := gbROMSize(data)
+	if !ok {
+		return 0, false
+	}
+	const menuSize = 32 * 1024
+	if len(data) < menuSize+0x150 {
+		return sz, true
+	}
+	hdr := len(data) - menuSize + 0x100
+	typ := data[hdr+0x147]
+	if typ < 0x0B || typ > 0x0D {
+		return sz, true
+	}
+	for i, b := range gbNintendoLogo {
+		if data[hdr+0x104+i] != b {
+			return sz, true
+		}
+	}
+	if gbHeaderChecksum(data[hdr:]) != data[hdr+0x14D] {
+		return sz, true
+	}
+	code := data[hdr+0x148]
+	if code > 0x08 {
+		return sz, true
+	}
+	return 32 * 1024 << code, true
+}
+
 // sanitizeROMName turns a header title into a safe Windows file name
 // (without extension). Mirrors the firmware's romName logic
 // (DEVICE/src/oscr/GB.hpp getCartInfo_GB): printable characters are
