@@ -24,6 +24,10 @@ CHANGES IN v0.8.8 (XInput / DS4 button remapping, PPU timing improvements)
     Save-state contents are not yet validated.
   - The SGB system menu (stages 1-2) and the SGB frame rework are
     not in this version; they will come in a later version.
+  - About save state compatibility
+    In 0.8.8, the save state format has changed due to changes in the
+    PPU internal state. Save states from 0.8.7.5a or earlier cannot be
+    loaded. Please keep any save states you need before updating.
 
 CHANGES IN v0.8.7.5a (sidebar keyboard and focus fix)
   - After clicking the ROM list (sidebar), the Backspace key

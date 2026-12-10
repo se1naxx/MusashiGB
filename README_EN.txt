@@ -6,6 +6,11 @@ Author: KuroiLoliko (MusashiGBProject) - otayori@kuroiloliko.com
 
 Honest to the hardware's quirks.
 
+About save state compatibility
+  In 0.8.8, the save state format has changed due to changes in the
+  PPU internal state. Save states from 0.8.7.5a or earlier cannot be
+  loaded. Please keep any save states you need before updating.
+
 FOLDERS
   MusashiGB.exe        the program
   plugins\gb.dll   Game Boy / Game Boy Color emulation core (plugin)
