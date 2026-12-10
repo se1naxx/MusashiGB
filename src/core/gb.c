@@ -416,7 +416,7 @@ static int hwSelect = 0; /* HW_AUTO by default; set via emu_set_option("hardware
    cartridge (play it as SGB with its frame when wanted).
    The packet receiver and the last-command records live in static
    globals outside g (SGB state is SNES-side, not GB state; sizeof(GB)
-   stays 274808). emu_reset clears them via sgbReset(). */
+   stays 274888). emu_reset clears them via sgbReset(). */
 static int sgbActive(void) {
     if (hwSelect == HW_SGB || hwSelect == HW_SGB2) return 1;
     if (hwSelect == HW_AUTO && rom[0x146] == 0x03 && !g.cgb) return 1;
@@ -1076,7 +1076,7 @@ static int serialLen;
 /* UI Phase 8 (core breakpoints + watchpoints). The tables live in
    static globals outside g: emu_reset does memset(&g, 0, sizeof g),
    which would wipe tables stored in g, and keeping them out of g
-   leaves sizeof(GB) = 274808 unchanged (state compatibility).
+   leaves sizeof(GB) = 274888 unchanged (state compatibility).
    Static globals also survive reset and ROM reload, matching
    gb-from-scratch (BPs/WPs preserved across reload) and Phase 4
    (host BPs survive ROM reload).
@@ -1326,7 +1326,7 @@ static void tama5_rtc_catchup(void) {
 /* ------------------------------------------------------------------ HuC3 (Hudson, header $0147 = 0xFE; Robot Ponkotts) */
 /* Pan Docs "HuC-3". g.mbc = 10. State lives in g.ram beyond the 32 KiB
    cartridge RAM (g.ram is 128 KiB), TAMA5-style, so reserved[] is untouched
-   and sizeof(GB) stays 274808:
+   and sizeof(GB) stays 274888:
      g.ram[0x8000..0x80FF]  RTC nibble memory, 256 nibbles one byte each:
                             $00-05 working copy of the time (cmd 6/0, 6/1),
                             $10-12 minutes of day (0-1439), $13-15 day counter
@@ -1437,7 +1437,7 @@ static void rtcRun(int t) {
  * so an etc_ver state loads unchanged: its MBC7 20 bytes are the last
  * 20 bytes of reserved[]) and ctx->ram (the core's cartridge RAM).
  * cartExt/cartExtHas/cartLoading live outside g so emu_reset's
- * memset(&g, 0) cannot clear them; sizeof(GB) stays 274808.
+ * memset(&g, 0) cannot clear them; sizeof(GB) stays 274888.
  * Optional entries are checked once, at attach (EMU_CART_HAS), and the
  * result is cached in cartExtHas; callers only read the cached bits. */
 #define MBC_EXT 7 /* the value etc_ver used: old etc_ver states keep g.mbc = 7 */
