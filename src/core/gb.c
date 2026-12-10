@@ -341,7 +341,13 @@ typedef struct {
        leaves 0 or the LCD is turned off. Unlike lcdOnFirst (cleared
        at the dot-80 mode-3 start), this lasts the whole line. */
     uint8_t lcdOnLine;
-    uint8_t reserved[1024 - 16 * sizeof(int) - 71 - sizeof(uint16_t)];
+    /* H3 (0.8.9): g.cycles at the most recent NR52 ON (APU enable).
+       The trigger-delay phase (lf) is referenced to this, not to
+       power-on; SameSuite align_cpu proves the alignment is to the
+       APU's enable time. Carved from reserved[] (8 bytes) so
+       sizeof(GB) is unchanged (274888); no save-state size change. */
+    uint64_t apuOnCyc;
+    uint8_t reserved[1024 - 16 * sizeof(int) - 71 - sizeof(uint16_t) - 8];
 } GB;
 
 /* The host reads g.mbc out of save states at a fixed offset (cart.go
@@ -2749,6 +2755,9 @@ static void apuWrite(uint16_t a, uint8_t v) {
             g.ch4Counter = 0; g.ch4CountDown = 0; g.ch4Align = 0;
             g.ch4DmgDelay = 0; g.ch4BgActive = 0; g.ch4CntActive = 0;
             g.ch4DidStep = 0; g.ch4StartedDacDis = 0;
+            /* H3 (0.8.9): record APU enable time for the trigger-delay
+               phase (see apuOnCyc). */
+            g.apuOnCyc = g.cycles;
         }
         g.power = p;
         return;
@@ -2814,7 +2823,17 @@ static void apuWrite(uint16_t a, uint8_t v) {
                immediately after the trigger instead of ~12 NOPs later. The delay is
                sub-microsecond and inaudible; it only matters to cycle-exact PCM
                sampling. */
-            int lf = (int)((g.cycles >> 1) & 1);
+            /* H3 (0.8.9): lf referenced to APU enable time (NR52 ON)
+               instead of power-on (g.cycles). SameSuite align_cpu says
+               "Channel 1 is aligned to the APU's enable time, not the
+               CPU's start time": in align the trigger is 38/40/44 cycles
+               after NR52 ON for \2=0/1/3, so lf=1 for \2=0 (dly 14) and
+               lf=0 for \2=1,3 (dly 12) - the later \2=0 transition
+               (\1=13 vs 12) follows. In align_cpu the trigger is a
+               constant 38 cycles after NR52 ON, so lf=1 for all \2 and
+               the transition is \1=13 for all. Fixes ch1/ch2 align_cpu
+               (2/48 -> PASS) and improves ch1/ch2 duty (4 -> 2/128). */
+            int lf = (int)(((g.cycles - g.apuOnCyc) >> 1) & 1);
             int dly = g.dbl ? (wasOff ? 12 + 2 * lf : 8 - 2 * lf)
                             : (wasOff ? 6 + lf : 4 - lf);
             c->timer = (2048 - c->freq) * 4 + dly;
