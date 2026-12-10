@@ -876,12 +876,24 @@ func dumpPluginRun(ctx context.Context, call dumperCaller, p *dumperPlugin, port
 		// — a short dump must never be saved. For MMM01 the header
 		// at the start belongs to the first game, so the size comes
 		// from the real header in the last 32 KB (gbROMSizeForDump).
+		// Test-build diagnostic (Riko's request): when the size
+		// check stops a dump, save the received data as a "_bad"
+		// file in roms/ (distinct from a normal save, so it cannot
+		// be mistaken for a good dump) and report where it went,
+		// so the cause can be investigated from the actual bytes.
+		title := gbTitle(rom)
 		if sz, ok := gbROMSizeForDump(rom); ok && len(rom) != sz {
 			rc.log("dump plugin: ROM length mismatch %d != %d", len(rom), sz)
-			sink.setDone("", "", fmt.Errorf("受信サイズがヘッダの ROM サイズと合いません（受信 %d バイト、想定 %d バイト）。吸い出しが途中で止まっている可能性があります。[%s] [%s]", len(rom), sz, gbDumpHeaderDiag(rom), gbScanMMM01Headers(rom)))
+			badMsg := ""
+			if badPath, badErr := rc.saveROM(rom, title+"_bad"); badErr != nil {
+				rc.log("dump plugin: _bad save failed: %v", badErr)
+			} else {
+				rc.log("dump plugin: saved mismatch dump as %s", badPath)
+				badMsg = fmt.Sprintf(" 受け取ったデータを %s に保存しました。", filepath.Base(badPath))
+			}
+			sink.setDone("", "", fmt.Errorf("受信サイズがヘッダの ROM サイズと合いません（受信 %d バイト、想定 %d バイト）。吸い出しが途中で止まっている可能性があります。[%s] [%s]%s", len(rom), sz, gbDumpHeaderDiag(rom), gbScanMMM01Headers(rom), badMsg))
 			return
 		}
-		title := gbTitle(rom)
 		path, err := rc.saveROM(rom, title)
 		if err != nil {
 			rc.log("dump plugin: save failed: %v", err)
