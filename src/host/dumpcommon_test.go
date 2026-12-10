@@ -309,6 +309,37 @@ func TestGBSRAMSizeForDumpMMM01(t *testing.T) {
 	}
 }
 
+// TestGBDumpHeaderDiag checks the size-mismatch diagnostic string
+// reports the last-32KB header offset, type, size code, and logo
+// match count.
+func TestGBDumpHeaderDiag(t *testing.T) {
+	const size = 1024 * 1024
+	rom := make([]byte, size)
+	copy(rom[0x104:], gbNintendoLogo[:])
+	rom[0x147] = 0x01
+	rom[0x148] = 0x04
+	hdr := size - 32*1024 + 0x100
+	copy(rom[hdr+0x104:], gbNintendoLogo[:])
+	rom[hdr+0x147] = 0x0D
+	rom[hdr+0x148] = 0x05
+	got := gbDumpHeaderDiag(rom)
+	want := "last32K hdr=0xF8100 type=0x0D sizecode=0x05 logo=48/48"
+	if got != want {
+		t.Fatalf("diag = %q want %q", got, want)
+	}
+	// Bad logo: type and size code still reported, logo count drops.
+	rom[hdr+0x104] ^= 0xFF
+	got = gbDumpHeaderDiag(rom)
+	want = "last32K hdr=0xF8100 type=0x0D sizecode=0x05 logo=47/48"
+	if got != want {
+		t.Fatalf("diag bad logo = %q want %q", got, want)
+	}
+	// Short ROM: too-short message.
+	if got := gbDumpHeaderDiag(make([]byte, 1024)); got != "last32K: too short" {
+		t.Fatalf("diag short = %q want %q", got, "last32K: too short")
+	}
+}
+
 // fakeDumper is a minimal CheapDumperJP device for the session test:
 // it speaks the packet protocol over one side of a net.Pipe.
 // makeSaveHeader builds a 0x150-byte header for a save-dump test:

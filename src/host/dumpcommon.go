@@ -317,6 +317,28 @@ func gbROMSizeForDump(data []byte) (int, bool) {
 	return 32 * 1024 << code, true
 }
 
+// gbDumpHeaderDiag describes what the size check sees in the last
+// 32 KB of a dumped ROM, for diagnosis when the size check fails.
+// It reports the header offset, the cartridge type byte and ROM
+// size code there, and how many of the 48 Nintendo logo bytes match.
+// This is a diagnostic only; it does not change the size decision.
+func gbDumpHeaderDiag(data []byte) string {
+	const menuSize = 32 * 1024
+	if len(data) < menuSize+0x150 {
+		return "last32K: too short"
+	}
+	hdr := len(data) - menuSize + 0x100
+	typ := data[hdr+0x147]
+	code := data[hdr+0x148]
+	logoMatch := 0
+	for i, b := range gbNintendoLogo {
+		if data[hdr+0x104+i] == b {
+			logoMatch++
+		}
+	}
+	return fmt.Sprintf("last32K hdr=0x%X type=0x%02X sizecode=0x%02X logo=%d/48", hdr, typ, code, logoMatch)
+}
+
 // sanitizeROMName turns a header title into a safe Windows file name
 // (without extension). Mirrors the firmware's romName logic
 // (DEVICE/src/oscr/GB.hpp getCartInfo_GB): printable characters are

@@ -878,7 +878,7 @@ func dumpPluginRun(ctx context.Context, call dumperCaller, p *dumperPlugin, port
 		// from the real header in the last 32 KB (gbROMSizeForDump).
 		if sz, ok := gbROMSizeForDump(rom); ok && len(rom) != sz {
 			rc.log("dump plugin: ROM length mismatch %d != %d", len(rom), sz)
-			sink.setDone("", "", fmt.Errorf("受信サイズがヘッダの ROM サイズと合いません（受信 %d バイト、想定 %d バイト）。吸い出しが途中で止まっている可能性があります", len(rom), sz))
+			sink.setDone("", "", fmt.Errorf("受信サイズがヘッダの ROM サイズと合いません（受信 %d バイト、想定 %d バイト）。吸い出しが途中で止まっている可能性があります。[%s]", len(rom), sz, gbDumpHeaderDiag(rom)))
 			return
 		}
 		title := gbTitle(rom)
