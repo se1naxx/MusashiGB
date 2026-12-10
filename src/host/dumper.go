@@ -337,7 +337,7 @@ func dumpValidateSave() (dumpSaveParams, bool) {
 		msgBox(app.hwnd, L("読み込んでいるROMを読み直せませんでした。\n")+err.Error(), L("セーブデータの吸い出し"), MB_ICONERROR)
 		return out, false
 	}
-	size, ok := gbSRAMSize(data)
+	size, ok := gbSRAMSizeForDump(data)
 	if !ok {
 		msgBox(app.hwnd, L("ROMヘッダのRAMサイズコードが不正です。セーブデータのサイズが分かりません。"), L("セーブデータの吸い出し"), MB_ICONERROR)
 		return out, false
@@ -402,7 +402,7 @@ func dumpValidateRestore() (dumpRestoreParams, bool) {
 		msgBox(app.hwnd, L("TAMA5・HuC3 カートのセーブ書き戻しは未対応です。\nファームウェアが書き込みにまだ対応していないため、書き戻しはできません（吸い出しはできます）。"), L("セーブデータの書き戻し"), MB_ICONERROR)
 		return out, false
 	}
-	size, ok := gbSRAMSize(data)
+	size, ok := gbSRAMSizeForDump(data)
 	if !ok {
 		msgBox(app.hwnd, L("ROMヘッダのRAMサイズコードが不正です。セーブデータのサイズが分かりません。"), L("セーブデータの書き戻し"), MB_ICONERROR)
 		return out, false

@@ -202,6 +202,111 @@ func TestGBROMSize(t *testing.T) {
 	}
 }
 
+func TestGBROMSizeForDumpMMM01(t *testing.T) {
+	// Build a 1 MiB MMM01 ROM: the start header belongs to the first
+	// game (MBC1, 512 KB) and the real header (MMM01+RAM+BATTERY,
+	// 1 MiB) sits in the last 32 KB at (size - 32 KB) + 0x100.
+	const size = 1024 * 1024
+	rom := make([]byte, size)
+	// Start header: first game (Dengeki 2, MBC1, 512 KB).
+	copy(rom[0x104:], gbNintendoLogo[:])
+	copy(rom[0x134:], []byte("DENGEKI2"))
+	rom[0x147] = 0x01 // MBC1
+	rom[0x148] = 0x04 // 512 KB
+	rom[0x14D] = gbHeaderChecksum(rom)
+	// Real header in the last 32 KB.
+	hdr := size - 32*1024 + 0x100
+	copy(rom[hdr+0x104:], gbNintendoLogo[:])
+	copy(rom[hdr+0x134:], []byte("MOMOTARO2"))
+	rom[hdr+0x147] = 0x0D // MMM01+RAM+BATTERY
+	rom[hdr+0x148] = 0x05 // 1 MiB
+	rom[hdr+0x14D] = gbHeaderChecksum(rom[hdr:])
+	if got, ok := gbROMSizeForDump(rom); !ok || got != size {
+		t.Fatalf("MMM01 size = %d,%v want %d,true", got, ok, size)
+	}
+	// The start header alone still says 512 KB.
+	if got, ok := gbROMSize(rom); !ok || got != 512*1024 {
+		t.Fatalf("start header size = %d,%v want %d,true", got, ok, 512*1024)
+	}
+	// Non-MMM01: last 32 KB header is not MMM01, start size wins.
+	rom2 := make([]byte, size)
+	copy(rom2, rom)
+	rom2[hdr+0x147] = 0x01 // MBC1, not MMM01
+	rom2[hdr+0x14D] = gbHeaderChecksum(rom2[hdr:])
+	if got, ok := gbROMSizeForDump(rom2); !ok || got != 512*1024 {
+		t.Fatalf("non-MMM01 size = %d,%v want %d,true", got, ok, 512*1024)
+	}
+	// MMM01 header with a bad logo falls back to the start size.
+	rom3 := make([]byte, size)
+	copy(rom3, rom)
+	rom3[hdr+0x104] ^= 0xFF
+	if got, ok := gbROMSizeForDump(rom3); !ok || got != 512*1024 {
+		t.Fatalf("bad MMM01 logo size = %d,%v want %d,true", got, ok, 512*1024)
+	}
+	// MMM01 header with a bad checksum falls back to the start size.
+	rom4 := make([]byte, size)
+	copy(rom4, rom)
+	rom4[hdr+0x134] ^= 0x01
+	if got, ok := gbROMSizeForDump(rom4); !ok || got != 512*1024 {
+		t.Fatalf("bad MMM01 checksum size = %d,%v want %d,true", got, ok, 512*1024)
+	}
+	// Short ROM: no last-32KB header to read, start size wins.
+	rom5 := makeTestROM("X", false)
+	if got, ok := gbROMSizeForDump(rom5); !ok || got != 32*1024 {
+		t.Fatalf("short ROM size = %d,%v want %d,true", got, ok, 32*1024)
+	}
+}
+
+func TestGBSRAMSizeForDumpMMM01(t *testing.T) {
+	// Same 1 MiB MMM01 ROM as TestGBROMSizeForDumpMMM01, but the
+	// start header (first game, Dengeki 2) has no RAM while the real
+	// header in the last 32 KB (MMM01+RAM+BATTERY) has 32 KiB RAM.
+	const size = 1024 * 1024
+	rom := make([]byte, size)
+	// Start header: first game (Dengeki 2, MBC1, no RAM).
+	copy(rom[0x104:], gbNintendoLogo[:])
+	copy(rom[0x134:], []byte("DENGEKI2"))
+	rom[0x147] = 0x01 // MBC1
+	rom[0x148] = 0x04 // 512 KB
+	rom[0x149] = 0x00 // no RAM
+	rom[0x14D] = gbHeaderChecksum(rom)
+	// Real header in the last 32 KB.
+	hdr := size - 32*1024 + 0x100
+	copy(rom[hdr+0x104:], gbNintendoLogo[:])
+	copy(rom[hdr+0x134:], []byte("MOMOTARO2"))
+	rom[hdr+0x147] = 0x0D // MMM01+RAM+BATTERY
+	rom[hdr+0x148] = 0x05 // 1 MiB
+	rom[hdr+0x149] = 0x03 // 32 KiB RAM
+	rom[hdr+0x14D] = gbHeaderChecksum(rom[hdr:])
+	if got, ok := gbSRAMSizeForDump(rom); !ok || got != 32*1024 {
+		t.Fatalf("MMM01 save size = %d,%v want %d,true", got, ok, 32*1024)
+	}
+	// The start header alone says no save.
+	if got, ok := gbSRAMSize(rom); !ok || got != 0 {
+		t.Fatalf("start header save size = %d,%v want %d,true", got, ok, 0)
+	}
+	// Non-MMM01: last 32 KB header is not MMM01, start size wins.
+	rom2 := make([]byte, size)
+	copy(rom2, rom)
+	rom2[hdr+0x147] = 0x01 // MBC1, not MMM01
+	rom2[hdr+0x14D] = gbHeaderChecksum(rom2[hdr:])
+	if got, ok := gbSRAMSizeForDump(rom2); !ok || got != 0 {
+		t.Fatalf("non-MMM01 save size = %d,%v want %d,true", got, ok, 0)
+	}
+	// MMM01 header with a bad logo falls back to the start size.
+	rom3 := make([]byte, size)
+	copy(rom3, rom)
+	rom3[hdr+0x104] ^= 0xFF
+	if got, ok := gbSRAMSizeForDump(rom3); !ok || got != 0 {
+		t.Fatalf("bad MMM01 logo save size = %d,%v want %d,true", got, ok, 0)
+	}
+	// Short ROM: no last-32KB header to read, start size wins.
+	rom4 := makeTestROM("X", false)
+	if got, ok := gbSRAMSizeForDump(rom4); !ok || got != 0 {
+		t.Fatalf("short ROM save size = %d,%v want %d,true", got, ok, 0)
+	}
+}
+
 // fakeDumper is a minimal CheapDumperJP device for the session test:
 // it speaks the packet protocol over one side of a net.Pipe.
 // makeSaveHeader builds a 0x150-byte header for a save-dump test:
