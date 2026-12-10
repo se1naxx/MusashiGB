@@ -1774,8 +1774,46 @@ static void cartRamWrite(uint16_t a, uint8_t v) {
     sramDirty = 1;
 }
 
+/* MMM01 menu header type: for an MMM01 cartridge the start header
+   belongs to the first game (e.g. Dengeki 2, type 0x01), while the
+   real type is in the menu header. The menu header is found by
+   checking the two candidate positions (romSize - 0x8000 and
+   romSize - 0x8000 + 0x100) for a header whose Nintendo logo (taken
+   from the start header itself, so no logo bytes are embedded in
+   gb.c), header checksum and cartridge type (0x0B-0x0D) all match.
+   This is the same identification as the host's gbROMSizeForDump
+   (PR #34), except the core also requires the header checksum, as
+   the host's cartTypeOf does. The header read is not shifted by
+   0x100 beyond the candidate itself: in the real Momotaro
+   Collection 2 dump the menu header is at romSize - 0x8000.
+   Returns the menu header's type, or 0 when there is none. */
+static uint8_t cartMMM01Type(void) {
+    if (romSize < 0x8000 + 0x150) return 0;
+    uint32_t cand[2] = { romSize - 0x8000, romSize - 0x8000 + 0x100 };
+    for (int c = 0; c < 2; c++) {
+        uint32_t hdr = cand[c];
+        if (hdr + 0x150 > romSize) continue;
+        uint8_t t = rom[hdr + 0x147];
+        if (t < 0x0B || t > 0x0D) continue;
+        int logoOk = 1;
+        for (int i = 0; i < 48; i++) {
+            if (rom[hdr + 0x104 + i] != rom[0x104 + i]) { logoOk = 0; break; }
+        }
+        if (!logoOk) continue;
+        int chk = 0;
+        for (int i = 0x134; i <= 0x14C; i++) chk = chk - rom[hdr + i] - 1;
+        if ((chk & 0xFF) != rom[hdr + 0x14D]) continue;
+        return t;
+    }
+    return 0;
+}
+
 static void cartInit(void) {
     uint8_t t = rom[0x147];
+    /* MMM01: use the menu header's type when one is found, so
+       emu_cart_builtin(0x0D) is 0 and the MMM01 extension
+       (cart_mmm01.dll) attaches instead of the built-in MBC1. */
+    { uint8_t mt = cartMMM01Type(); if (mt) t = mt; }
     int ram = 0;
     switch (rom[0x149]) {
     case 1: ram = 0x800; break;

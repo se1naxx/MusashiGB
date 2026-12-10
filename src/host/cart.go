@@ -54,9 +54,23 @@ func cartExtFor(exts []*cartExt, cartType byte) *cartExt {
 }
 
 // cartTypeOf reads the cartridge type (header $0147) from ROM data.
+// For MMM01 cartridges the start header belongs to the first game
+// (e.g. Dengeki 2, type 0x01), while the real type is in the menu
+// header: an MMM01 header (logo and header checksum matching, type
+// 0x0B-0x0D) found by scanning, the same identification as
+// gbROMSizeForDump (PR #34). The header read is not shifted by
+// 0x100: the scan finds the menu header wherever it is (in the real
+// Momotaro Collection 2 dump it is at size - 32 KB). When an MMM01
+// header is found its type is returned, so emu_cart_builtin(0x0D)
+// is 0 and the MMM01 extension (cart_mmm01.dll) attaches.
 func cartTypeOf(data []byte) (byte, bool) {
 	if len(data) <= 0x147 {
 		return 0, false
+	}
+	if hdr, ok := gbFindMMM01Header(data); ok {
+		if gbHeaderChecksum(data[hdr:]) == data[hdr+0x14D] {
+			return data[hdr+0x147], true
+		}
 	}
 	return data[0x147], true
 }

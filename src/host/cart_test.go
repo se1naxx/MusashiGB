@@ -96,6 +96,38 @@ func TestCartTypeOf(t *testing.T) {
 	if _, ok := cartTypeOf(nil); ok {
 		t.Fatalf("nil ROM: want ok=false")
 	}
+	// MMM01: the start header says MBC1 (0x01, first game) but the
+	// menu header at (size - 32 KB) says MMM01 (0x0D). cartTypeOf
+	// returns the menu header's type so the MMM01 extension
+	// attaches. Logo and header checksum must both match.
+	const size = 1024 * 1024
+	rom := make([]byte, size)
+	copy(rom[0x104:], gbNintendoLogo[:])
+	rom[0x147] = 0x01 // MBC1, first game (Dengeki 2)
+	rom[0x14D] = gbHeaderChecksum(rom)
+	hdr := size - 32*1024
+	copy(rom[hdr+0x104:], gbNintendoLogo[:])
+	rom[hdr+0x147] = 0x0D // MMM01+RAM+BATTERY
+	rom[hdr+0x148] = 0x05 // 1 MiB
+	rom[hdr+0x149] = 0x02 // 8 KiB RAM
+	rom[hdr+0x14D] = gbHeaderChecksum(rom[hdr:])
+	if ty, ok := cartTypeOf(rom); !ok || ty != 0x0D {
+		t.Fatalf("MMM01: got (%02X, %v), want (0D, true)", ty, ok)
+	}
+	// MMM01 header with a bad checksum: fall back to the start type.
+	rom2 := make([]byte, size)
+	copy(rom2, rom)
+	rom2[hdr+0x134] ^= 0x01
+	if ty, ok := cartTypeOf(rom2); !ok || ty != 0x01 {
+		t.Fatalf("MMM01 bad checksum: got (%02X, %v), want (01, true)", ty, ok)
+	}
+	// MMM01 header with a bad logo: fall back to the start type.
+	rom3 := make([]byte, size)
+	copy(rom3, rom)
+	rom3[hdr+0x104] ^= 0xFF
+	if ty, ok := cartTypeOf(rom3); !ok || ty != 0x01 {
+		t.Fatalf("MMM01 bad logo: got (%02X, %v), want (01, true)", ty, ok)
+	}
 }
 
 func TestCartAttach(t *testing.T) {
