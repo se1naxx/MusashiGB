@@ -7,7 +7,7 @@
 
 カートリッジの吸い出し（ROM・セーブ）から、そのまま起動して遊ぶこと、ライブデバッガで動作を調べることまでを1本のソフトで行えます。日本語 / 英語のUIに対応しています。
 
-**最新版：v0.8.7.5** — [リリースノート](https://github.com/se1naxx/MusashiGB/releases/tag/v0.8.7.5) / [変更履歴](CHANGELOG.txt)
+**最新版：v0.8.8** — [リリースノート](https://github.com/se1naxx/MusashiGB/releases) / [変更履歴](CHANGELOG.txt)
 
 <p align="center"><img src="docs/musashi-icon.jpg" alt="MusashiGB のマスコット、愛犬ムサシ" width="240"></p>
 
@@ -37,26 +37,27 @@ MusashiGB という名前は、作者の愛犬ムサシからとりました。
 - 吸い出し機プラグイン：`dumper_*.dll` でカートリッジのROM・セーブを吸い出せます
 - 画面フィルター：内蔵5種＋プラグイン（`filter_*.dll`）
 
-## 更新履歴（最新版 v0.8.7.5）
+## 更新履歴（最新版 v0.8.8）
 
-- ROM リスト（サイドバー）にページ送りが付きました。下段の ← → ボタンでページをめくれます。ページ番号も表示されます。PageUp／PageDown キーでもめくれます。ROM は数字・アルファベット・日本語の順に並びます。
-- 「ファイル」→「ROMを開く...」／Ctrl+O は、ファイルダイアログを開かなくなりました。サイドバーを表示するだけです。もう一度押すとサイドバーが閉じます。
-- 「ファイル」メニューの「roms フォルダから選ぶ...」をなくしました。サイドバーがあるため不要です。「roms フォルダを開く」でエクスプローラーが開きます。
-- サイドバー下段のページ送りの矢印ボタンの背景が、ROM リストと同じ色になりました。前に選んでいた ROM の色が残って見えることがありました。
+- XInput・DualShock 4 のボタン割り当てを変えられるようになりました。これまでは DirectInput の機器だけが変えられました。1P操作設定・2P操作設定のダイアログで、機器を選んでボタンをクリックし、割り当てたいパッドのボタンを押してください。割り当ては `config.ini` の `padmap=` に保存され、再起動後も残ります。割り当てていない機器は今まで通りの固定の割り当てで動きます。左スティックの方向と RT/R2 の早送りは、割り当てに関係なくいつも使えます。
+- PPU（画面描画）のタイミングを実機に近づけました。LCD をオンにした直後のタイミング、VBlank の STAT 割り込み、シリアルの分周器、STAT の見え方などを直しています。SGB のブート時間はカートリッジのヘッダの内容で変わることも分かり、ヘッダのセットビット数から求めるモデルを入れました。Mooneye は 89/105 から 97/105 になりました。
+- コアの公開関数に、NULL や負の数の引数を弾くチェックを入れました。呼び出し側の誤りでクラッシュしないようにするためです。セーブデータの中身の検証はまだ入っていません。
+- SGB システムメニュー（第 1〜2 段）と SGB フレームの見直しは、このバージョンには入れていません。次のバージョンで改めて出します。
 
 詳しい変更履歴は [CHANGELOG.txt](CHANGELOG.txt) を参照してください。
 
 ## 精度・互換性テスト
 
-MusashiGB v0.8.7.5 では、自前のテストマニフェスト163本を使用して検証しています。
+MusashiGB v0.8.8 では、自前のテストマニフェスト163本を使用して検証しています。
 
 以下は、各テストスイートの個別結果と、自前マニフェスト全体の測定結果です。テストごとに判定方法や測定条件は異なります。
 
 | テスト | 結果 |
 |---|---:|
-| 自前マニフェスト | STD 147 PASS / 13 FAIL / 3 no-verdict、CGB 146 PASS / 14 FAIL / 3 no-verdict |
-| Mooneye | 89/105 |
+| 自前マニフェスト | STD 154 PASS / 6 FAIL / 3 no-verdict、CGB 153 PASS / 7 FAIL / 3 no-verdict |
+| Mooneye | 97/105（意図したハードウェア別。STD マニフェスト 96/105、CGB マニフェスト 95/105） |
 | Mealybug-tearoom-tests（DMG） | 24/24 |
+| Mealybug-tearoom-tests（CGB、別途測定） | CGB-C 11/20、CGB-D 17/20 |
 | Blargg CPU tests | 6/6 |
 | Blargg DMG sound tests | 13/13 |
 | Blargg CGB sound tests | 12/12 |
@@ -71,17 +72,20 @@ MusashiGB v0.8.7.5 では、自前のテストマニフェスト163本を使用�
 - テストランナーは現行の `gb.c` から再ビルドして実行しています。
 - マニフェストはMooneye 105本、Blargg CPU 6本、Blargg DMG音シングル13本、Blargg CGB音シングル12本、dmg_sound 1本、cgb_sound 1本、Mealybug 24本、dmg-acid2 1本の合計163本です。
 - 今回の測定では、ベースラインとの比較で退行が0本となり、GATE PASSを確認しています。全163本が合格したという意味ではありません。
-- STD マニフェストで 147 PASS / 13 FAIL / 3 no-verdict、CGB マニフェストで 146 PASS / 14 FAIL / 3 no-verdict を確認しています。ただし、CGBマニフェスト内のMealybug 24本はDMG測定の繰り返しであり、CGBモードでの測定ではありません。
+- STD マニフェストで 154 PASS / 6 FAIL / 3 no-verdict、CGB マニフェストで 153 PASS / 7 FAIL / 3 no-verdict を確認しています。ただし、CGBマニフェスト内のMealybug 24本はDMG測定の繰り返しであり、CGBモードでの測定ではありません。CGBモードでの Mealybug は別途測定しており、CGB-C 11/20、CGB-D 17/20 です（期待画像のない4本を除く20本中）。
+- Mooneye 97/105 は、テストの意図したハードウェア別に数えた結果です。STD マニフェストでは 96/105、CGB マニフェストでは 95/105 です。`vblank_stat_intr-C` は CGB 用カートリッジのため CGB マニフェストの結果（PASS）を使い、`boot_hwio-C`・`unused_hwio-C` は DMG カートリッジを CGB ハードウェアで動かすテストのため STD マニフェストの結果（PASS）を使っています。
 
 ### 個別テストの内容
 
 **Mooneye**
 
-現行の測定結果は89/105です。ブート関連のテストを含むため、ブートROMを使用しない測定条件での結果です。
+現行の測定結果は97/105（意図したハードウェア別）です。ブート関連のテストを含むため、ブートROMを使用しない測定条件での結果です。残る5本は `boot_div-A`、`boot_div-cgb0`、`boot_div-cgbABCDE`、`boot_regs-A`、`intr_2_mode0_timing_sprites`（#38）です。`boot_div-A` と `boot_regs-A` は AGB のモデルが必要なため対象外としており、`boot_div-cgb0` と `boot_div-cgbABCDE` は CGB のモデル分離をしない方針のため対象外です。#38 はモード 3 の長さが1ドット不足する未解決の FAIL で、原因は画素の出力遅れと終了条件の組み合わせだと分かっていますが、小さい修正では直らないため、無理な補正は入れていません。
 
 **Mealybug-tearoom-tests**
 
 DMGの期待画像24枚と、600フレーム実行後の画像をピクセル単位で比較しています。結果は24/24、差分0/23040です。
+
+CGBモードでは、CGB-C の期待画像と比べると 11/20、CGB-D の期待画像と比べると 17/20 です（期待画像のない4本を除く）。残る3本（`tile_sel_change`、`tile_sel_win_change`、`obj_size_change`）は理由の分かる FAIL のままです。実機の CGB-C と CGB-D でも結果が違うため、CGB として1つの数字にはなりません。
 
 **Blargg**
 
@@ -114,22 +118,30 @@ HuC1については、合成ROMと専用テストプログラムによる17項�
 
 ### 既知の制限・未合格項目
 
-自前マニフェストの FAIL は、STD 13 本（ブート関連 7 本と非ブート関連 6 本）、CGB 14 本（ブート関連 8 本と非ブート関連 6 本）です。
+自前マニフェストの FAIL は、STD 6 本、CGB 7 本で、すべて Mooneye です。
 
-非ブート関連の6本は以下です。
+STD の6本は以下です。
 
-- vblank_stat_intr-C
-- hblank_ly_scx_timing-GS
-- intr_2_mode0_timing_sprites
-- lcdon_timing-GS
-- lcdon_write_timing-GS
-- unused_hwio-C
+- boot_div-A
+- boot_div-cgb0
+- boot_div-cgbABCDE
+- boot_regs-A
+- intr_2_mode0_timing_sprites（#38、モード 3 の長さが1ドット不足）
+- vblank_stat_intr-C（CGB マニフェストでは PASS。CGB 用カートリッジのため）
 
-`unused_hwio-C` はテスト側の誤りとして記録されています。
+CGB の7本は以下です。
+
+- boot_div-A
+- boot_div-cgb0
+- boot_div-cgbABCDE
+- boot_hwio-C（STD マニフェストでは PASS。DMG カートリッジを CGB ハードウェアで動かすテストのため）
+- boot_regs-A
+- intr_2_mode0_timing_sprites（#38）
+- unused_hwio-C（STD マニフェストでは PASS。同上）
 
 なお、別途v0.8.4のgb.cで実ブートROMを使用した測定も行っています。この条件では、マニフェスト全体が133 PASS / 26 FAIL / 4 no-verdictとなりました。ブート関連11本が合格する結果にはなっていません。
 
-そのため、本READMEに記載する147/163（STD）・146/163（CGB）は、ブートROMを使用しない測定条件での結果です。
+そのため、本READMEに記載する154/163（STD）・153/163（CGB）は、ブートROMを使用しない測定条件での結果です。
 
 ## テストの再現方法
 
@@ -168,13 +180,13 @@ Mealybugとdmg-acid2の画像判定では、期待画像を `.shade` ファイ�
 
 1. テストランナーは、測定対象の現行 `gb.c` から毎回ビルドしてください。古いバイナリを使用すると、現在のソースと異なる結果になる可能性があります。
 2. テスト ROM が見つからないと「ROM not found」と出て、GATE は FAIL（終了コード 1）になります。
-3. 公開されている147/163（STD）・146/163（CGB）の結果は、ブートROMを使用しない条件での測定です。
+3. 公開されている154/163（STD）・153/163（CGB）の結果は、ブートROMを使用しない条件での測定です。
 
 HuC1専用テストは外部ROMを必要とせず、`src/test/huc1_test.c` と `src/test/probe_huc1.c` を使用します。
 
 ## ダウンロード
 
-- 本体： [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新のzipをダウンロードして展開してください。最新版は [v0.8.7.5](https://github.com/se1naxx/MusashiGB/releases/tag/v0.8.7.5) です。
+- 本体： [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新のzipをダウンロードして展開してください。最新版は v0.8.8 です。
 - プラグイン： [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases) からzipをダウンロードし、`plugins` フォルダをMusashiGBのフォルダに上書きしてください。
 
 ROMは同梱されていません。自分で吸い出したROMを `roms` フォルダに入れて遊んでください。

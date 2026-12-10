@@ -45,7 +45,7 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #define STATE_MAGIC 0x53424754u /* "TGBS" */
 #define STATE_VERSION 5u      /* v5 = state format (inherited from GBEmu 1.0) */
 #define STATE_MIN_VERSION 5u  /* oldest state version this core can still load */
-#define CORE_VERSION "0.8.7.5"
+#define CORE_VERSION "0.8.8"
 /* PPU-register write landing dots (within the write M-cycle). Phase 1
    retune: the M-cycle split strobe (T1) shifts the dot/cycle phase by 2,
    so PPU-register writes land 2 dots later unless these are reduced by 2
@@ -57,11 +57,35 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #ifndef T_LCDC
 #define T_LCDC 1
 #endif
+/* CGB hardware: LCDC writes appear to land later than the DMG timing
+   (Mealybug m3_lcdc_obj_en_change: the OBJ-off write's effect falls
+   between output pixels x=4 and x=5, ~7 dots after the DMG landing).
+   Probe constant: added to the final LCDC write's landing dot on CGB
+   hardware only, via the pending-write mechanism. */
+#ifndef LCDC_CGB_DELAY
+#define LCDC_CGB_DELAY 1
+#endif
 #ifndef T_SCY
 #define T_SCY 2
 #endif
+/* CGB hardware: SCY writes take effect later than the DMG timing
+   (the comprehensive PPU doc: 2 T-cycles later on CGB/AGB). Probe
+   constant, added to the SCY landing dot on CGB hardware only.
+   Calibrated 2026-12-09: with the C/D B-stage latch, delay 2 makes
+   m3_scy_change match its own revision exactly (0 px vs CGB-C on
+   HW_CGB_C, 0 px vs CGB-D on HW_CGB_D). Delay 4 was the pre-latch
+   compromise (4852/2914). */
+#ifndef SCY_CGB_DELAY
+#define SCY_CGB_DELAY 2
+#endif
 #ifndef T_SCX
 #define T_SCX 2
+#endif
+/* CGB hardware: SCX writes take effect later than the DMG timing
+   (Mealybug m3_scx_high_5_bits). Probe constant, added to the SCX
+   landing dot on CGB hardware only. */
+#ifndef SCX_CGB_DELAY
+#define SCX_CGB_DELAY 2
 #endif
 #ifndef WIN_T0
 #define WIN_T0 -1
@@ -146,6 +170,29 @@ typedef struct {
     /* cartridge */
     int mbc1m; /* MBC1 multi-game cartridge: BANK2 shifted by 4 instead of 5 */
     int mbc, romBanks, battery, hasRtc, ramSize, ramEn, bank1, bank2, mode1, romBank, ramBank, latchPrev;
+    /* STAT-visible mode lags the internal mode by 4 dots (1 M-cycle):
+       the STAT interrupt line reflects the mode as of 4 dots ago
+       (SameBoy model). This is what hblank_ly_scx_timing-GS measures
+       (mode-0 IRQ at dot 256, not 252). The STAT register's mode bits
+       lag by only 1 dot (regMode): lcdon_timing-GS pass 2 reads mode 3
+       just 2 dots after the 2->3 transition, so a 4-dot register lag
+       is too long. The LYC coincidence flag also lags by 4 dots after
+       an LY increment (lcdon_timing-GS STAT LYC=0 pass 2 read 4: the
+       flag is still 0 at dot 0 of the LYC line, 1 by dot 80).
+       statModeDelay/regModeDelay/lycCoincDelay count down in ppuDot.
+       (Placed after mbc: offsetof(GB, mbc) must stay 141920, cart API.) */
+    int statMode, statModeDelay, regMode, regModeDelay;
+    int lycCoincNext, lycCoincDelay;
+    /* Serial clock divider (boot_sclk_align-dmgABCmgb): the DMG serial
+       clock ticks every 128 M-cycles, aligned to a divider running
+       since reset (not to the SC write). serialDiv counts M-cycles
+       since the last tick (0-127); a transfer completes on the 8th
+       tick after SC is written. serialTimer = (128-serialDiv)+909:
+       896 = 7*128 (seven further bit periods after the first tick)
+       plus 13, the DMG divider reset-phase constant calibrated against
+       the test (a flat 1024 is ~13 M-cycles late; 896 alone is ~13
+       M-cycles early). (After mbc: offsetof(GB, mbc) == 141920.) */
+    int serialDiv;
     uint32_t lo, hi, ramOff;
     uint8_t rtc[5], rtcL[5];
     int64_t rtcTime;
@@ -159,7 +206,7 @@ typedef struct {
     int waveFetchOff;
     /* pixel FIFO PPU (mode 3, dot by dot) */
     int lx, fx, fstep, ftimer, fdelay, discard, winMode;
-    uint8_t ftile, fattr, frow, flo, fhi;
+    uint8_t ftile, fattr, frow, flo, fhi; /* frow: SCY latched at the B stage of the current BG fetch (CGB-D) */
     uint8_t bgC[8], bgA[8];
     int bgN, bgH;
     uint8_t obC[8], obA[8], obI[8];
@@ -269,7 +316,24 @@ typedef struct {
        port. */
     uint8_t ir_rp;  /* CGB IR: last value written to $FF56 (bits 0,6,7 echo on read) */
     uint8_t ir_on;  /* CGB IR: remote key held (1) / released (0), set by emu_set_ir */
-    uint8_t reserved[1024 - 16 * sizeof(int) - 69 - sizeof(uint16_t)];
+    /* CGB fetcher LCDC shadow (Mealybug m3_lcdc_*_change, 2026-12-09):
+       on CGB hardware the fetcher does not see an LCDC write at the same
+       dot the CPU writes it. lcdcPrev is the LCDC value as of the end of
+       the previous PPU dot (snapshot at the end of ppuDot). The B-stage
+       map select (bits 3/6) and the sprite size (bit 2, objRowAddr) see
+       the write 1 dot later (lcdcPrev); the data-stage tile select
+       (bit 4, fetchDataAddr) sees a rising edge 1 dot later but a
+       falling edge immediately (g.lcdc & lcdcPrev). See lcdcFetchB/D.
+       DMG uses the live register (DMG 24/24, mid-write bit 2). */
+    uint8_t lcdcPrev;
+    /* First line after LCD-on (lcdon_timing-GS): the PPU is late by 2
+       T-cycles on this line, so the mode-3 access block starts 2 dots
+       later than on a normal line (reads at dot 80 succeed here but
+       are blocked on normal lines). Set at LCD-on, cleared when LY
+       leaves 0 or the LCD is turned off. Unlike lcdOnFirst (cleared
+       at the dot-80 mode-3 start), this lasts the whole line. */
+    uint8_t lcdOnLine;
+    uint8_t reserved[1024 - 16 * sizeof(int) - 71 - sizeof(uint16_t)];
 } GB;
 
 /* The host reads g.mbc out of save states at a fixed offset (cart.go
@@ -325,22 +389,55 @@ typedef enum {
     HW_MGB,
     HW_SGB,
     HW_SGB2,
-    HW_CGB
+    HW_CGB,
+    HW_CGB_C, /* 7: CGB hardware, CPU CGB C revision or earlier */
+    HW_CGB_D  /* 8: CGB hardware, CPU CGB D revision or later */
 } GBHardware;
 static int hwSelect = 0; /* HW_AUTO by default; set via emu_set_option("hardware", N) */
 
 /* Core Phase 8 (SGB mode). SGB is active when the hardware is explicitly
    SGB/SGB2, or when HW_AUTO and the cartridge is SGB-flagged ($0146 ==
-   0x03). This mirrors the CGB precedent: in HW_AUTO, g.cgb is derived
-   from the $0143 header flag. Explicit HW_SGB/HW_SGB2 forces SGB mode
-   even for a non-flagged cartridge (useful for testing).
+   0x03) and NOT a CGB cartridge. In HW_AUTO, g.cgb is derived from the
+   $0143 header flag (as before). A CGB cartridge in HW_AUTO runs as pure
+   CGB with the receiver off: real CGB hardware has no SGB receiver, and
+   a CGB game that probes for SGB (MLT_REQ + JOYP player ID) would
+   otherwise detect SGB and take its SGB path (DQM Terry, 2026-12-09:
+   MLT_REQ made sgbMltCount=2, JOYP read $FE instead of $FF, WRAM
+   [$C81C]=1 for the whole session, orange SGB palette after the cave).
+   Explicit HW_SGB/HW_SGB2 still forces SGB mode even for a CGB
+   cartridge (play it as SGB with its frame when wanted).
    The packet receiver and the last-command records live in static
    globals outside g (SGB state is SNES-side, not GB state; sizeof(GB)
    stays 274808). emu_reset clears them via sgbReset(). */
 static int sgbActive(void) {
     if (hwSelect == HW_SGB || hwSelect == HW_SGB2) return 1;
-    if (hwSelect == HW_AUTO && rom[0x146] == 0x03) return 1;
+    if (hwSelect == HW_AUTO && rom[0x146] == 0x03 && !g.cgb) return 1;
     return 0;
+}
+
+/* CGB hardware (as opposed to CGB cartridge mode, g.cgb): several PPU
+   timing behaviours depend on the hardware model, not on the cartridge's
+   CGB flag, so they apply in DMG compatibility mode too (Mealybug CGB
+   expected images are taken on CGB hardware running DMG cartridges).
+   HW_CGB selects CGB hardware; HW_AUTO follows the cartridge. */
+static int cgbHw(void) {
+    if (hwSelect == HW_CGB || hwSelect == HW_CGB_C || hwSelect == HW_CGB_D) return 1;
+    if (hwSelect == HW_AUTO) return g.cgb;
+    return 0;
+}
+
+/* Explicit CGB hardware selection (HW_CGB/C/D), as opposed to cgbHw()
+   which also covers HW_AUTO with a CGB cartridge. Used where the code
+   must distinguish "the hardware is a CGB" from "the cartridge is CGB". */
+static int cgbHwSel(void) {
+    return hwSelect == HW_CGB || hwSelect == HW_CGB_C || hwSelect == HW_CGB_D;
+}
+
+/* CGB revision D or later (comprehensive PPU doc: SCY is read only
+   during the B stage of the background tile fetch, so no tile bitplane
+   data mixing can occur; C and earlier read SCY during B, 0 and 1). */
+static int cgbRevD(void) {
+    return hwSelect == HW_CGB_D;
 }
 
 /* Post-boot-ROM CPU register state for SGB/SGB2 (Mooneye
@@ -370,7 +467,7 @@ static void hwBootRegs(void) {
 static void hwPostBootRegs(void) {
     if (g.cgb) {
         g.a = 0x11; g.f = 0x80; g.b = 0x00; g.c = 0x00; g.d = 0xFF; g.e = 0x56; g.h = 0x00; g.l = 0x0D;
-    } else if (hwSelect == HW_CGB) {
+    } else if (cgbHwSel()) {
         g.a = 0x11; g.f = 0x80; g.b = 0x00; g.c = 0x00; g.d = 0x00; g.e = 0x08; g.h = 0x00; g.l = 0x7C;
         /* The CGB boot ROM's colorization leaves BCPS=$C8 / OCPS=$D0
            (Mooneye misc/boot_hwio-C). bgpi/obpi hold bit 7 (auto-inc)
@@ -1763,6 +1860,39 @@ static void cartInit(void) {
 }
 
 /* ------------------------------------------------------------------ PPU */
+/* Set the internal PPU mode; the STAT-visible modes lag behind.
+   The STAT interrupt line (statMode) follows the internal mode
+   immediately: delaying the mode-0 IRQ breaks intr_2_0_timing, and
+   delay 2/3 fixed neither hblank nor intr_2_0_timing. The hblank
+   fix is the LY register updating 2 dots early instead (see ioRead
+   0xFF44). The STAT register's mode bits (regMode) lag by 1 dot on
+   every transition (lcdon_timing-GS). statModeDelay is retained (0)
+   so a future interrupt lag can be reintroduced without restructuring;
+   do NOT set it without re-checking intr_2_0_timing. */
+static void ppuSetMode(int m) {
+    if (m == g.mode) return;
+    /* The STAT interrupt line follows the internal mode immediately
+       (delaying the mode-0 IRQ breaks intr_2_0_timing). The hblank
+       fix is the LY register updating 4 dots early (see ioRead
+       0xFF44). The STAT register's mode bits (regMode) lag by 1 dot
+       on every transition (lcdon_timing-GS). */
+    if (m == 0 && g.mode == 3) {
+        /* (was: delay the mode-0 IRQ by 4 dots for hblank; that broke
+           intr_2_0_timing, and delay 2/3 fixed neither test. The
+           hblank fix is the LY register updating 4 dots early instead,
+           see ioRead 0xFF44. Do NOT reintroduce a statMode delay here
+           without also re-checking intr_2_0_timing.) */
+        g.statMode = m;
+        g.statModeDelay = 0;
+    } else {
+        g.statMode = m;
+        g.statModeDelay = 0;
+    }
+    g.regMode = g.mode;
+    g.regModeDelay = 1;
+    g.mode = m;
+}
+
 static void updateStat(void) {
     int line = 0;
     /* LYC coincidence is a latch (lycCoinc), tracked even when the LCD is
@@ -1770,14 +1900,29 @@ static void updateStat(void) {
        a 0->1 change on LCD-on IS (stat_lyc_onoff rounds 2/4). */
     if (g.lycCoinc && (g.stat & 0x40)) line = 1;
     if (g.lcdc & 0x80) {
-        if (g.mode == 0 && (g.stat & 0x08) && !g.lcdOnFirst) line = 1;
-        if (g.mode == 2 && (g.stat & 0x20)) line = 1;
-        if (g.mode == 1 && (g.stat & 0x10)) line = 1;
+        if (g.statMode == 0 && (g.stat & 0x08) && !g.lcdOnFirst) line = 1;
+        if (g.statMode == 2 && (g.stat & 0x20)) line = 1;
+        if (g.statMode == 1 && (g.stat & 0x10)) line = 1;
         /* DMG quirk: the mode 2 (OAM) STAT source also fires when line 144 (VBlank) begins */
-        if (g.mode == 1 && g.ly == 144 && (g.stat & 0x20) && VBL_OAM_IRQ) line = 1;
+        if (g.statMode == 1 && g.ly == 144 && (g.stat & 0x20) && VBL_OAM_IRQ) line = 1;
+        /* CGB: the mode 2 (OAM) STAT source at LY=144 is already true
+           4 dots before the VBlank entry (dot 452 of line 143, mode 0);
+           on CGB the STAT IRQ fires ~1 M-cycle before the VBlank IF
+           (vblank_stat_intr-C). On DMG both fire together, so this is
+           CGB-only (vblank_stat_intr-GS keeps passing). The statLine
+           latch prevents a double fire at the dot-456 entry. */
+        if (g.statMode == 0 && g.ly == 143 && g.dot == 452 && (g.stat & 0x20) && VBL_OAM_IRQ && cgbHw()) line = 1;
     }
-    if (line && !g.statLine) g.IF |= 2;
+    if (line && !g.statLine) {
+        g.IF |= 2;
+#ifdef PPU_PROBE
+        ppuProbeStatIrq();
+#endif
+    }
     g.statLine = line;
+#ifdef PPU_PROBE
+    if (g.ly >= 143) ppuProbeStatLine(line);
+#endif
 }
 
 static uint8_t busRead(uint16_t a);
@@ -1895,7 +2040,7 @@ static void renderLine(void) {
 
 static void lineStart(void) {
     if (g.ly == g.wy) g.wyTrig = 1;
-    g.mode = 2;
+    ppuSetMode(2);
 }
 
 /* ---- pixel FIFO renderer -------------------------------------------------
@@ -1927,13 +2072,41 @@ static void mode3Start(void) {
 }
 
 /* BG/window fetcher. Each of its three reads takes two dots: the address is formed in the first
-   (from the registers at that moment), the VRAM byte is read in the second. */
-static int fetchY(void) { return g.winMode ? (g.winLine & 255) : ((g.ly + g.scy) & 255); }
+   (from the registers at that moment), the VRAM byte is read in the second.
+   SCY is read during the B (tile map), 0 (bitplane 0) and 1 (bitplane 1) stages on DMG and
+   CGB up to CPU CGB C, so the live value is used at each stage. On CPU CGB D and later it
+   is read only during the B stage: the value is latched into frow at the map fetch and the
+   data fetches use the latched value, so a mid-fetch SCY write cannot mix bitplane rows. */
+static int fetchY(void) { return g.winMode ? (g.winLine & 255) : ((g.ly + (cgbRevD() ? g.frow : g.scy)) & 255); }
+
+/* CGB fetcher-visible LCDC (Mealybug m3_lcdc_*_change, 2026-12-09).
+   Probe evidence (frame 5, log-dot = g.dot after the write lands):
+   the handler's set lands at 109 and its restore at 117. The B stage
+   (map select) sees NEW only for FORM dots 111..118 and the data
+   stages (tile select) only for FORM dots 111..117, while the enable
+   bits (0/1/5) see the write at the emulator's delay-1 timing and
+   must keep the live register (bg_en/obj_en/win_en pass).
+   - lcdcFetchB: 1-dot delayed value (lcdcPrev). B-stage window
+     [111,118] and the sprite-size window (obj_size_scx fixed by
+     LCDC_CGB_DELAY=2) both match this.
+   - lcdcFetchD: rising edge delayed 1 dot, falling edge immediate
+     (g.lcdc & lcdcPrev). Data-stage window [111,117]: a FORM 1 dot
+     after the set still sees the old value, a FORM 1 dot after the
+     restore already sees the restored value. The same 1-dot
+     narrowing appears in the window fetches (tile_sel_win: L/H FORM
+     at 110 see old, at 118 see restored). No uniform (sample offset,
+     write delay) pair explains a 7-dot window from an 8-dot pulse,
+     so the two views are kept separate; the physical mechanism
+     (same-T-cycle collision vs. rise/fall sampling) is not yet
+     pinned down on hardware. DMG: live register, unchanged. */
+static int lcdcFetchB(void) { return cgbHw() ? g.lcdcPrev : g.lcdc; }
+static int lcdcFetchD(void) { return cgbHw() ? (g.lcdc & g.lcdcPrev) : g.lcdc; }
+
 
 static int fetchDataAddr(int hi) {
     int t = g.ftile, row = fetchY() & 7;
     if (g.fattr & 0x40) row = 7 - row;
-    int base = (g.lcdc & 0x10) ? t * 16 : 0x1000 + (int8_t)t * 16;
+    int base = (lcdcFetchD() & 0x10) ? t * 16 : 0x1000 + (int8_t)t * 16;
     return base + ((g.fattr & 8) ? 0x2000 : 0) + row * 2 + hi;
 }
 
@@ -1945,11 +2118,14 @@ static void fetchStep(int pos) {
         if (g.fstep == 0) {
             /* window display switched off: the fetcher falls back to the background */
             if (!(g.lcdc & 0x20)) g.winMode = 0;
+            /* B stage: latch SCY here; on CPU CGB D the data fetches (stages 0/1) read
+               the latched value, on C and earlier they read the live register. */
+            g.frow = g.scy;
             int x;
             if (g.winMode) x = g.fx & 31;
             else if (pos < -8) x = g.scx >> 3;
             else x = ((g.scx + pos + 8) >> 3) & 31;
-            int map = g.winMode ? ((g.lcdc & 0x40) ? 0x1C00 : 0x1800) : ((g.lcdc & 8) ? 0x1C00 : 0x1800);
+            int map = g.winMode ? ((lcdcFetchB() & 0x40) ? 0x1C00 : 0x1800) : ((lcdcFetchB() & 8) ? 0x1C00 : 0x1800);
             g.faddr = map + (fetchY() >> 3) * 32 + x;
         } else {
             g.faddr = fetchDataAddr(g.fstep == 2);
@@ -1969,10 +2145,11 @@ static void fetchStep(int pos) {
     g.fstep++;
 }
 
-/* object tile row address; the height (LCDC.2) is read at the moment of each VRAM read */
+/* object tile row address; the height (LCDC.2) is read at the moment of each VRAM read
+   (on CGB hardware through the 1-dot delayed fetcher view, lcdcFetchB) */
 static int objRowAddr(int i) {
     const uint8_t *o = g.oam + i * 4;
-    const int h16 = (g.lcdc & 4) != 0;
+    const int h16 = (lcdcFetchB() & 4) != 0;
     int tile = o[2], attr = o[3];
     int r = (g.ly - (o[0] - 16)) & (h16 ? 15 : 7);
     if (attr & 0x40) r ^= h16 ? 15 : 7;
@@ -2034,12 +2211,19 @@ static void outputPixel(void) {
 static void mode3Dot(void) {
     int glitch = g.palGlitch;
     g.palGlitch = 0;
-    if (g.fdelay) { g.fdelay--; return; }
+    if (g.fdelay) { g.fdelay--;
+        return; }
     /* sprite fetch in progress: BG fetcher and pixel output are stalled */
-    if (g.sprWait) { g.sprWait--; fetchStep(g.scrollPhase ? -16 + g.dcount : g.drop8 ? -g.drop8 : g.lx); return; }
+    if (g.sprWait) {
+        g.sprWait--;
+        fetchStep(g.scrollPhase ? -16 + g.dcount : g.drop8 ? -g.drop8 : g.lx);
+        return;
+    }
     if (g.sprFetch) {
-        if (g.sprFetch == SPR_LO) g.sprLo = g.vram[objRowAddr(g.sprCur)];
-        if (g.sprFetch == SPR_HI) g.sprHi = g.vram[objRowAddr(g.sprCur) + 1];
+        if (g.sprFetch == SPR_LO) { g.sprLo = g.vram[objRowAddr(g.sprCur)];
+        }
+        if (g.sprFetch == SPR_HI) { g.sprHi = g.vram[objRowAddr(g.sprCur) + 1];
+        }
         if (--g.sprFetch == 0) {
             mergeSprite(g.sprCur);
         }
@@ -2095,7 +2279,7 @@ static void mode3Dot(void) {
            match value is 0, so X=0 objects are fetched too (they cost time but show nothing).
            An object whose X has been passed (e.g. OBJ display was off on DMG) is skipped. */
         int m = pos + 8 < 0 ? 0 : pos + 8;
-        int en = (g.lcdc & 2) || g.cgb;
+        int en = (g.lcdc & 2) || cgbHw();
         for (int k = 0; k < g.sprN; k++) {
             if (g.sprDone & (1 << k)) continue;
             int x = g.oam[g.spr[k] * 4 + 1];
@@ -2117,15 +2301,48 @@ static void mode3Dot(void) {
 
 static void ioWrite(uint16_t a, uint8_t v);
 static int curPos(void) { return g.scrollPhase ? -16 + g.dcount : g.drop8 ? -g.drop8 : g.lx; }
-static int objFetching(void) { return g.mode == 3 && (g.sprWait > 0 || g.sprFetch >= 2); }
+static int objFetching(void) { return g.mode == 3 && (g.sprWait > 0 || g.sprFetch >= 4); }
+/* True while a scanned sprite has not been fetched yet and will trigger
+   before the fetcher finishes the line (trigger pos x-8 in [pos, 159],
+   i.e. OAM X in [pos+8, 167]). Sprites at screen x>=155 trigger after
+   the mode-0 point (lx=154), so without this the mode-3->0 transition
+   fires before they are fetched and their 6-dot penalty is lost
+   (intr_2_mode0_timing_sprites: 10 sprites at X=167 measure 172 dots
+   instead of 232). Sprites already fetched, passed (x<pos+8) or
+   off-screen (x>=168) are not pending; with sprites disabled the
+   trigger never fires, so there is nothing to wait for. */
+static int spritePending(void) {
+    int en = (g.lcdc & 2) || cgbHw();
+    if (!en) return 0;
+    int m = curPos() + 8;
+    if (m < 0) m = 0;
+    for (int k = 0; k < g.sprN; k++) {
+        if (g.sprDone & (1 << k)) continue;
+        int x = g.oam[g.spr[k] * 4 + 1];
+        if (x >= m && x < 168) return 1;
+    }
+    return 0;
+}
 static void ppuDot(void) {
     if (g.pendDots && --g.pendDots == 0) {
         ioWrite((uint16_t)g.pendAddr, (uint8_t)g.pendVal);
         if (g.pendAddr == 0xFF4B) g.wxJust = 1; /* the WX+6 window match is ignored on the dot WX changes */
     }
     g.dot++;
+    /* STAT-visible state lags: 4 dots after a mode change the interrupt
+       line catches up (updateStat), 1 dot after the register does, and
+       4 dots after an LY increment the LYC coincidence flag does. */
+    if (g.statModeDelay > 0 && --g.statModeDelay == 0) {
+        g.statMode = g.mode;
+        updateStat();
+    }
+    if (g.regModeDelay > 0 && --g.regModeDelay == 0) g.regMode = g.mode;
+    if (g.lycCoincDelay > 0 && --g.lycCoincDelay == 0) {
+        g.lycCoinc = g.lycCoincNext;
+        updateStat();
+    }
     int wxJustPrev = g.wxJust;
-    if (g.ly < 144 && g.dot <= 80 && !g.cgb) {
+    if (g.ly < 144 && g.dot <= 80 && !cgbHw()) {
         if (g.dot == 1) { g.sprN = 0; g.scanIdx = 0; g.scanLine = g.ly + 1; }
         if (g.scanLine == g.ly + 1 && !(g.dot & 1) && g.dot >= SCAN_D0 && g.scanIdx < 40) scanObj();
     }
@@ -2149,9 +2366,19 @@ static void ppuDot(void) {
                (lcdOnFirst) or on CGB (DMG-only evidence). The OAM scan is
                finished by mode3Start() if mode 2 was cut short. */
             int m3dot = (g.ly == 0 && !g.cgb && !g.lcdOnFirst) ? 76 : 80;
+            /* Phase 1 (lcdon, hypothesis (c)) was REVERTED: the LCD-on
+               line does NOT start mode 3 2 dots late. The STAT register
+               read 2 (mode 0 at dot 80) is explained by the 1-dot regMode
+               lag alone, and pushing the internal mode 3 start to dot 82
+               breaks the VRAM/OAM access part of lcdon_timing-GS
+               (blocked() uses the internal mode: VRAM must already be
+               blocked at dot 80). */
             if (g.dot >= m3dot) {
                 g.line0Wait = 0; g.lcdOnFirst = 0;
-                g.mode = 3;
+                ppuSetMode(3);
+#ifdef PPU_PROBE
+                ppuProbeMode(3);
+#endif
 #ifdef GB_SCANLINE
                 renderLine();
 #else
@@ -2165,9 +2392,17 @@ static void ppuDot(void) {
                 if ((g.lcdc & 0x20) && g.wyTrig && g.wx <= 166) {}
 #else
             mode3Dot();
-            if (g.lx >= 160 - MODE0_EARLY) {
+            /* The mode-3->0 transition waits while a sprite fetch is
+               still ahead (spritePending) or in progress (objFetching):
+               a sprite at screen x>=155 triggers after lx=154, and
+               ending mode 3 first would drop its fetch penalty from
+               the measured mode-3 length. */
+            if (g.lx >= 160 - MODE0_EARLY && !spritePending() && !objFetching()) {
 #endif
-                g.mode = 0;
+                ppuSetMode(0);
+#ifdef PPU_PROBE
+                ppuProbeMode(0);
+#endif
                 updateStat();
                 if (g.hdmaActive) hdmaBlock();
             }
@@ -2181,12 +2416,19 @@ static void ppuDot(void) {
         }
 #endif
     }
+    /* CGB only: evaluate the LY=144 mode-2 STAT source 4 dots before
+       the VBlank entry (vblank_stat_intr-C). updateStat() fires the
+       IRQ only if the line is currently low; the latch keeps it high
+       through the dot-456 entry, so there is no double fire. */
+    if (g.ly == 143 && g.dot == 452 && cgbHw()) updateStat();
     if (g.dot >= 456) {
         g.dot -= 456;
-        g.ly++;
-        if (g.ly == 144) {
-            g.mode = 1;
+        g.ly++;        if (g.ly == 144) {
+            ppuSetMode(1);
             g.IF |= 1;
+#ifdef PPU_PROBE
+            ppuProbeVblank();
+#endif
             if (g.skipFrame) g.skipFrame = 0;
             else memcpy(g.disp, g.fb, sizeof g.fb);
             /* Core Phase 8 Stage 3: keep the SGB freeze buffer current
@@ -2195,17 +2437,32 @@ static void ppuDot(void) {
             if (sgbActive() && !g.cgb && sgbMask == 0) sgbRenderGb();
         } else if (g.ly > 153) {
             g.ly = 0; g.winLine = -1; g.wyTrig = 0;
-            if (LINE0_DELAY) { g.line0Wait = 1; g.mode = 0; } else lineStart();
+            if (LINE0_DELAY) { g.line0Wait = 1; ppuSetMode(0); } else lineStart();
         } else if (g.ly < 144) {
             lineStart();
         }
         /* LYC coincidence is re-evaluated when LY changes (LCD is on here);
-           the flag is a latch, not a live LY==LYC comparison. */
-        g.lycCoinc = (g.ly == g.lyc) ? 4 : 0;
+           the flag is a latch, not a live LY==LYC comparison. The update
+           is asymmetric (lcdon_timing-GS): clearing the flag when LY
+           moves away from LYC is immediate (LY group, LYC=0: the flag
+           is already 0 at dot 0 of the new line), but setting it when LY
+           reaches LYC lags by 4 dots (STAT LYC=0 group, LYC=1: still 0
+           at dot 0 of the LYC line, 1 by dot 80). */
+        if (g.ly == g.lyc) {
+            g.lycCoincNext = 4;
+            g.lycCoincDelay = 4;
+        } else {
+            g.lycCoinc = 0;
+            g.lycCoincDelay = 0;
+        }
         if (g.ly != 0) g.lcdOnFirst = 0;
+        if (g.ly != 0) g.lcdOnLine = 0;
         updateStat();
     }
     if (wxJustPrev) g.wxJust = 0;
+    /* CGB fetcher LCDC shadow: snapshot at the end of the dot, before the
+       CPU's next write lands between dots (see lcdcFetchB/D). */
+    g.lcdcPrev = g.lcdc;
 }
 
 static void ppuTickN(int n) {
@@ -2742,10 +2999,23 @@ static uint8_t ioRead(uint16_t a) {
     case 0xFF07: return g.tac | 0xF8;
     case 0xFF0F: return g.IF | 0xE0;
     case 0xFF40: return g.lcdc;
-    case 0xFF41: return 0x80 | (g.stat & 0x78) | g.lycCoinc | ((g.lcdc & 0x80) ? g.mode : 0);
+    case 0xFF41: {
+        uint8_t v = 0x80 | (g.stat & 0x78) | g.lycCoinc | ((g.lcdc & 0x80) ? g.regMode : 0);
+        return v;
+    }
     case 0xFF42: return g.scy;
     case 0xFF43: return g.scx;
-    case 0xFF44: return g.ly;
+    case 0xFF44: {
+        /* The LY register as seen by the CPU updates 2 dots before the
+           line ends (hblank_ly_scx_timing-GS: a read at dot 454 already
+           sees the next line, a read at dot 450 still sees the current
+           one). The threshold is 454, not 452: at 452 the lcdon
+           LY-group read (cycle $6E) still expects the current line.
+           The internal LY, mode transitions and VBlank still change at
+           dot 456; only the CPU-visible LY register is early. */
+        if ((g.lcdc & 0x80) && g.dot >= 454) return (g.ly == 153) ? 0 : (uint8_t)(g.ly + 1);
+        return g.ly;
+    }
     case 0xFF45: return g.lyc;
     case 0xFF46: return g.dmaReg;
     case 0xFF47: return g.bgp;
@@ -2787,7 +3057,7 @@ static uint8_t ioRead(uint16_t a) {
        $FF72/$FF73/$FF75 + PCM readable, while KEY1, SVBK, HDMA, RP and
        BCPD/OCPD read $FF (SameBoy memory.c; Mooneye misc/boot_hwio-C).
        Only reached when g.cgb==0. */
-    if (hwSelect == HW_CGB) {
+    if (cgbHwSel()) {
         switch (a) {
         case 0xFF4F: return (uint8_t)(0xFE | g.vbk);
         case 0xFF68: return (uint8_t)(0x40 | g.bgpi);
@@ -2837,12 +3107,20 @@ static void ioWrite(uint16_t a, uint8_t v) {
     case 0xFF02:
         g.sc = v;
         if ((v & 0x81) == 0x81) {
-            g.serialTimer = (g.cgb && (v & 2)) ? 32 : 1024; /* CGB fast serial: 262,144 Hz normal CPU (128 T-cycles/byte), 524,288 Hz double-speed CPU; 32 M-cycles in both modes */
+            if (g.cgb && (v & 2)) g.serialTimer = 32; /* CGB fast serial: 262,144 Hz normal CPU (128 T-cycles/byte), 524,288 Hz double-speed CPU; 32 M-cycles in both modes */
+            else g.serialTimer = (128 - g.serialDiv) + 909; /* DMG: transfer completes on the 8th serial-clock tick after the SC write; the clock ticks every 128 M-cycles on a divider running since reset (boot_sclk_align-dmgABCmgb). */
             if (linkAllowed()) { linkStarted = 1; linkOut = g.sb; linkIn = 0xFF; }
+#ifdef PPU_PROBE
+            ppuProbeSerial(g.sb);
+#endif
             if (serialLen < (int)sizeof serialLog - 1) { serialLog[serialLen++] = (char)g.sb; serialLog[serialLen] = 0; }
         }
         return;
-    case 0xFF04: { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); return; }
+    case 0xFF04: { uint16_t old = g.divc; g.divc = 0; divChange(old, 0);
+#ifdef PPU_PROBE
+        if (ppuProbeDivOn()) ppuProbeDivWrite();
+#endif
+        return; }
     case 0xFF05:
         if (g.timaReloaded) return;
         g.timaOverflow = 0; g.tima = v; return;
@@ -2858,14 +3136,14 @@ static void ioWrite(uint16_t a, uint8_t v) {
     case 0xFF40: {
         int was = g.lcdc & 0x80;
         if ((g.lcdc & 0x20) && !(v & 0x20) && g.winFetching) g.noWinGlitch = 1;
-        if (!g.cgb && (g.lcdc & 2) && !(v & 2) && objFetching()) {
+        if (!cgbHw() && (g.lcdc & 2) && !(v & 2) && objFetching()) {
             /* DMG: switching objects off mid-fetch abandons the object; the PPU resumes at once */
             for (int k = 0; k < g.sprN; k++) if (g.spr[k] == g.sprCur) g.sprDone &= ~(1 << k);
             g.sprWait = 0; g.sprFetch = 0;
         }
         g.lcdc = v;
         if (was && !(v & 0x80)) {
-            g.ly = 0; g.dot = 0; g.mode = 0;
+            g.ly = 0; g.dot = 0; g.mode = 0; g.statMode = 0; g.statModeDelay = 0; g.regMode = 0; g.regModeDelay = 0; g.lycCoincDelay = 0; g.lcdOnLine = 0;
             for (int i = 0; i < 160 * 144; i++) g.disp[i] = g.cgb ? 0x7FFF : 0;
             updateStat();
         } else if (!was && (v & 0x80)) {
@@ -2878,8 +3156,11 @@ static void ioWrite(uint16_t a, uint8_t v) {
             /* First line after LCD-on skips mode 2: STAT reads mode 0
                (stat_lyc_onoff, lcdon_timing), but mode 3 still starts
                at dot 80 via lcdOnFirst. */
-            g.mode = 0;
-            g.lcdOnFirst = 1;
+            g.mode = 0; g.statMode = 0; g.statModeDelay = 0; g.regMode = 0; g.regModeDelay = 0; g.lycCoincDelay = 0;
+            g.lcdOnFirst = 1; g.lcdOnLine = 1;
+#ifdef PPU_PROBE
+            ppuProbeLcdOn();
+#endif
             updateStat();
         }
         return;
@@ -2989,6 +3270,19 @@ static void ioWrite(uint16_t a, uint8_t v) {
             if (g.obpi & 0x80) g.obpi = (uint8_t)(0x80 | ((g.obpi + 1) & 0x3F));
             return;
         case 0xFF70: g.svbk = v & 7; return;
+        }
+    }
+    /* DMG cartridge on CGB hardware (DMG-compatibility mode): the
+       undocumented $FF72/$FF73/$FF75 are writable, mirroring the
+       ioRead compat path (Mooneye misc/unused_hwio-C: write $FF to
+       $FF72 must read back $FF). Before this, the read side had the
+       compat path but the write side dropped the value, so the test
+       failed at $FF72. Only reached when g.cgb==0. */
+    if (cgbHwSel()) {
+        switch (a) {
+        case 0xFF72: g.cgb72 = v; return;
+        case 0xFF73: g.cgb73 = v; return;
+        case 0xFF75: g.cgb75 = v; return;
         }
     }
     if (a >= 0xFF10 && a < 0xFF40) apuWrite(a, v);
@@ -3103,6 +3397,9 @@ static void tickCorePre(void) {
     if (g.mbc == MBC_EXT && cartExt && (cartExtHas & CART_HAS_TICK)) { EmuCartCtx c = extCtx(); cartExt->tick(&c, rt / 2); }
     /* serial (internal clock, no partner -> receives 0xFF) */
     if (g.serialTimer > 0 && --g.serialTimer == 0) { g.sb = linkAllowed() ? linkIn : 0xFF; g.sc &= 0x7F; g.IF |= 8; if (linkAllowed()) linkDone = 1; }
+    /* Serial clock divider: ticks every 128 M-cycles, running since
+       reset (boot_sclk_align-dmgABCmgb). */
+    if (++g.serialDiv >= 128) g.serialDiv = 0;
     /* OAM DMA */
     if (g.dmaPend) {
         if (--g.dmaPend == 0) {
@@ -3141,13 +3438,58 @@ static void tickPre(void) { tickCorePre(); ppuTickN(rt / 2); apuTick(); }
 static void tickPost(void) { tickCorePost(); ppuTickN(rt / 2); }
 
 /* CPU access restrictions: OAM during DMA and PPU modes 2/3, VRAM during mode 3 */
-static int blocked(uint16_t a) {
+/* VRAM/OAM access blocking follows the fetcher activity, not the raw
+   internal mode (lcdon_timing-GS / lcdon_write_timing-GS, probe
+   2026-12-09; the STAT register already uses the same visible-mode
+   view, regMode, 1 dot behind the internal mode). Reads and writes
+   have genuinely different windows (the read/write lock asymmetry
+   noted in the additional material, 3.1):
+   - READS: OAM is blocked for the whole of mode 2 (from dot 0: pass
+     2/3 read dot 0 and dot 4 of a mode-2 line as $FF) and while the
+     visible mode is 3 (regMode). The read block lifts with the
+     visible mode: reads at dot 256 are already accessible, so the
+     fetcher-finish tail does NOT apply to reads. In mode 3 reads are
+     blocked from the mode-3 start -- except on the first line after
+     LCD-on, where the PPU is 2 T-cycles late (lcdOnLine): reads at
+     dot 80 succeed there but are blocked on normal lines.
+   - WRITES: OAM is blocked in mode 2 only from dot 4 (writes at dot
+     0 succeed, at dot 4 they are blocked). In mode 3 writes follow
+     the visible mode (regMode): they are still open at dot 80 on
+     every line and blocked by dot 84, and the block lifts with the
+     visible mode at dot 253 -- writes at dot 256 already succeed, so
+     there is NO fetcher-finish tail for writes either (an earlier
+     draft kept the block until lx=160, ~dot 258; the read-back
+     values, nop 61/175 = $81, refute it).
+   (Rejected 2026-12-09: moving the read strobe 2 dots earlier fixed
+   the OAM reads but broke STAT LYC=0 pass 2 read 4 -- at dot 454 the
+   LY register already shows the next line while the coincidence flag
+   only clears at the dot-456 wrap. The strobe stays at +6T. Also
+   rejected: the previous "first 8 dots of mode 2 are unblocked"
+   grace -- it was a misreading; the lcdon read passes expect dots
+   0/4 of mode 2 blocked.) */
+static int blocked(uint16_t a, int isWrite) {
     if (a >= 0xFE00 && a < 0xFEA0) {
         if (g.dmaActive && (g.dmaIdx != 0 || g.dmaRestart)) return 1;
-        return (g.lcdc & 0x80) && (g.mode == 2 || g.mode == 3) && g.ly < 144;
+        if (!(g.lcdc & 0x80) || g.ly >= 144) return 0;
+        /* OAM scan (mode 2): reads are blocked from dot 0, writes
+           only from dot 4. The scan ends with mode 2 at dot 80. */
+        if (g.mode == 2) return isWrite ? (g.dot >= 4) : 1;
+        if (g.regMode == 3) return 1;
+        /* Mode 3, reads only: blocked from the mode-3 start, except
+           the first line after LCD-on, whose block starts 2 dots
+           late (dot 82; dot 80 reads succeed there). Writes at dot 80
+           are open on every line and are already covered by regMode
+           from dot 81, so they need no clause here. */
+        if (!isWrite && g.mode == 3 && (!g.lcdOnLine || g.dot >= 82)) return 1;
+        return 0;
     }
 #ifndef GB_SCANLINE
-    if (a >= 0x8000 && a < 0xA000) return (g.lcdc & 0x80) && g.mode == 3;
+    if (a >= 0x8000 && a < 0xA000) {
+        if (!(g.lcdc & 0x80)) return 0;
+        if (g.regMode == 3) return 1;
+        if (!isWrite && g.mode == 3 && (!g.lcdOnLine || g.dot >= 82)) return 1;
+        return 0;
+    }
 #endif
     return 0;
 }
@@ -3175,7 +3517,7 @@ static uint16_t dmaConflictAddr(uint16_t a) {
 static uint8_t rd(uint16_t a) {
     tickPre();
     uint8_t v;
-    if (blocked(a)) v = 0xFF;
+    if (blocked(a, 0)) v = 0xFF;
     else if (dmaConflict(a)) {
         /* OMEGA BUS: on DMG, a CPU read on the DMA's bus (different address)
            returns $FF (open bus), not the byte the DMA just read. The DMA-byte
@@ -3193,6 +3535,12 @@ static uint8_t rd(uint16_t a) {
        Instruction fetches (dbgFetch) do not fire a read watchpoint:
        only data reads do. */
     if (dbgWpCount && !dbgFetch) dbgWpCheck(a, 1);
+#ifdef PPU_PROBE
+    if (a == 0xFF41 || a == 0xFF44 || (a >= 0x8000 && a < 0xA000) || (a >= 0xFE00 && a < 0xFEA0)) ppuProbeRead(a, v);
+#ifdef PPU_PROBE
+    if (a == 0xFF04 && ppuProbeDivOn()) ppuProbeDiv(v);
+#endif
+#endif
     tickPost();
     return v;
 }
@@ -3218,6 +3566,11 @@ static void wr(uint16_t a, uint8_t v) {
         switch (a) {
         case 0xFF47: case 0xFF48: case 0xFF49: {
             uint8_t old = ioRead(a);
+            /* CGB hardware: no intermediate (old|v) palette-glitch value;
+               the palette takes the new value in a single write (the DMG
+               glitch does not apply on CGB; Mealybug m3_bgp_change and
+               m3_bgp_change_sprites pass against CGB-D with this). */
+            if (cgbHw()) { ppuDots(&done, T_PAL); ioWrite(a, v); break; }
             ppuDots(&done, T_PAL); ioWrite(a, (uint8_t)(old | v));
             ppuDots(&done, T_PAL + 1); ioWrite(a, v);
             break;
@@ -3229,14 +3582,26 @@ static void wr(uint16_t a, uint8_t v) {
                 /* the intermediate value: object size already new, the rest still old -- except
                    that OBJ/BG disable take effect at once at pixel 0 or while an object is fetched */
                 uint8_t mid = (uint8_t)((old & ~4) | (v & 4));
-                if (g.mode == 3 && (curPos() == 0 || objFetching())) mid &= (uint8_t)(v | ~3);
+                /* CGB hardware: the object-size bit does NOT take effect
+                   early in the intermediate write either (Mealybug
+                   m3_lcdc_obj_size_change); on CGB the whole LCDC value
+                   lands at the final write. */
+                if (cgbHw()) mid = old;
+                /* CGB hardware: the disable does NOT take effect at once at pixel 0
+                   (Mealybug m3_lcdc_obj_en_change: sprite pixels already fetched
+                   keep displaying when LCDC.1 is turned off mid-scanline). The
+                   disable lands at the final write instead (delayed on CGB hw). */
+                if (!cgbHw() && g.mode == 3 && (curPos() == 0 || objFetching())) mid &= (uint8_t)(v | ~3);
                 ioWrite(a, mid); ppuDots(&done, T_LCDC + 1);
             }
-            ioWrite(a, v);
+            /* CGB hardware: the final LCDC value lands LCDC_CGB_DELAY
+               dots later than on DMG (pending-write mechanism). */
+            if (cgbHw() && LCDC_CGB_DELAY) wrAt(&done, a, v, T_LCDC + 1 + LCDC_CGB_DELAY);
+            else ioWrite(a, v);
             break;
         }
-        case 0xFF42: wrAt(&done, a, v, T_SCY); break;
-        case 0xFF43: wrAt(&done, a, v, T_SCX); break;
+        case 0xFF42: if (cgbHw() && SCY_CGB_DELAY) wrAt(&done, a, v, T_SCY + SCY_CGB_DELAY); else wrAt(&done, a, v, T_SCY); break;
+        case 0xFF43: if (cgbHw() && SCX_CGB_DELAY) wrAt(&done, a, v, T_SCX + SCX_CGB_DELAY); else wrAt(&done, a, v, T_SCX); break;
         case 0xFF4B: wrAt(&done, a, v, T_WX); break;
         default: ppuDots(&done, 4); ioWrite(a, v); break;
         }
@@ -3245,6 +3610,9 @@ static void wr(uint16_t a, uint8_t v) {
         return;
     }
     tickPre();
+#ifdef PPU_PROBE
+    if ((a >= 0xFE00 && a < 0xFEA0) || (a >= 0x8000 && a < 0xA000)) ppuProbeWrite(a, v, blocked(a, 1));
+#endif
     if (dmaConflict(a)) {
         if (g.cgb && busOf(a) == 0 && g.dmaSrc >= 0xE000) {
             /* drop the write */
@@ -3259,7 +3627,7 @@ static void wr(uint16_t a, uint8_t v) {
                 busWrite(r, v); /* DMG: the write lands on the address the DMA is reading */
             }
         }
-    } else if (!blocked(a)) busWrite(a, v);
+    } else if (!blocked(a, 1)) busWrite(a, v);
     tickPost();
 }
 
@@ -3510,6 +3878,9 @@ static void dispatch(void) {
     while (!(pend & (1 << n))) n++;
     g.IF &= (uint8_t)~(1 << n);
     g.pc = (uint16_t)(0x40 + n * 8);
+#ifdef PPU_PROBE
+    ppuProbeDispatch(0x40 + n * 8);
+#endif
     tick();
 }
 
@@ -3526,7 +3897,9 @@ static void step(void) {
     dbgStepPast = 0;
     if (g.locked) { tick(); return; }
     if (g.halted) {
-        if (g.IE & g.IF & 0x1F) g.halted = 0;
+        if (g.IE & g.IF & 0x1F) {
+            g.halted = 0;
+        }
         else { tick(); return; }
     }
     if (g.ime && (g.IE & g.IF & 0x1F)) { dispatch(); return; }
@@ -4005,12 +4378,62 @@ static uint8_t hwJoypSel(void) {
     }
 }
 
+/* SGB boot DIV: the SGB/SGB2 boot ROM sends the header to the SNES BIOS
+   in 6 packets ($F1..$FB, 14 data bytes each starting at $0104; byte 1 of
+   each packet is the 1-byte sum of its 14 data bytes; bytes past $014F
+   read as 0, so the last packet is padded with zeros). Transferring a
+   set bit is 1 M-cycle (4 T-cycles) faster than a reset bit (Pan Docs
+   Power-Up Sequence), so the boot duration — and hence DIV at $0100 —
+   depends on the popcount of all transmitted bits.
+   Measured 2026-12-09 with probe_divc (1-T-cycle sweep, HW_SGB):
+   boot_div-S passes for divc0 in [0xD85E,0xD861], boot_div2-S for
+   [0xD84E,0xD851]; the 16-T-cycle offset equals 4x the transmitted
+   popcount difference (329-325). Both fits give K = 56691.5; K=56692
+   lands dead-centre of both windows. boot_hwio-S skips DIV and
+   boot_regs-sgb/sgb2 check CPU registers only, so no other SGB test is
+   affected by this. HW_AUTO keeps the old 0xABCC (AUTO+SGB is a separate
+   decision).
+   Caveat: validated only for differences in the last ($FB) packet; Pan
+   Docs notes the 4-VBlank waits after each packet "mostly but not
+   entirely" group the timings, so for headers differing in earlier
+   packets the linear model is an extrapolation (see
+   ppu_odd_behavior_2026-12-09.md). */
+static int popcount8(uint8_t b) {
+    int n = 0;
+    while (b) { n += b & 1; b >>= 1; }
+    return n;
+}
+
+static uint16_t sgbDivc0(void) {
+    int pop = 0;
+    for (int p = 0; p < 6; p++) {
+        pop += popcount8((uint8_t)(0xF1 + 2 * p));
+        int sum = 0;
+        uint8_t data[14];
+        for (int i = 0; i < 14; i++) {
+            int addr = 0x104 + 14 * p + i;
+            uint8_t b = addr < 0x150 ? rom[addr] : 0;
+            data[i] = b;
+            sum += b;
+        }
+        pop += popcount8((uint8_t)(sum & 0xFF));
+        for (int i = 0; i < 14; i++) pop += popcount8(data[i]);
+    }
+    int v = 56692 - 4 * pop;
+    if (v < 0) v = 0;
+    if (v > 0xFFFF) v = 0xFFFF;
+    return (uint16_t)v;
+}
+
 /* Core Phase 7: per-hardware DIV power-on value. DMG0 boots with DIV=$19
    (divc0=0x1830, centre of the boot_div-dmg0 window [0x182E, 0x1831],
-   PASS confirmed by measurement in Phase 6); all others keep the current
+   PASS confirmed by measurement in Phase 6); SGB/SGB2 use the
+   header-dependent value above (boot_div-S and boot_div2-S PASS);
+   all others keep the current
    0xABCC (DMG ABC value, boot_div-dmgABCmgb PASS). */
 static uint16_t hwDivc0(void) {
     if (hwSelect == HW_DMG0) return 0x1830;
+    if (hwSelect == HW_SGB || hwSelect == HW_SGB2) return sgbDivc0();
     return 0xABCC;
 }
 
@@ -4027,6 +4450,8 @@ static int hwPlaysBootSound(void) {
     case HW_DMG:
     case HW_MGB:
     case HW_CGB:
+    case HW_CGB_C:
+    case HW_CGB_D:
         return 1;
     default: /* HW_AUTO */
         return g.cgb;
@@ -4054,7 +4479,7 @@ static void hwPpuPhase(uint8_t *ly, int *dot, int *mode) {
     case HW_MGB:
         *ly = 153; *dot = 398; *mode = 1;
         return;
-    default: /* HW_AUTO, HW_SGB, HW_SGB2, HW_CGB */
+    default: /* HW_AUTO, HW_SGB, HW_SGB2, HW_CGB, HW_CGB_C, HW_CGB_D */
         *ly = 0; *dot = 0; *mode = 2;
         return;
     }
@@ -4082,7 +4507,7 @@ EXPORT void emu_reset(void) {
        it leaves the CGB palettes unwritten and the screen blank/black).
        The forceDmg rule still applies. An explicit DMG-family/SGB
        selection forces DMG mode. */
-    if (hwSelect == HW_CGB) g.cgb = (rom[0x143] & 0x80) != 0 && !(forceDmg && rom[0x143] != 0xC0);
+    if (cgbHwSel()) g.cgb = (rom[0x143] & 0x80) != 0 && !(forceDmg && rom[0x143] != 0xC0);
     else if (hwSelect != HW_AUTO) g.cgb = 0;
     else g.cgb = (rom[0x143] & 0x80) != 0 && !(forceDmg && rom[0x143] != 0xC0);
     g.svbk = 1; rt = 4;
@@ -4100,8 +4525,8 @@ EXPORT void emu_reset(void) {
     g.divc = hwDivc0(); g.IF = 0x01;
     g.joypSel = hwJoypSel();
     sgbReset(); /* Core Phase 8: clear the packet receiver and last-command records */
-    g.lcdc = 0x91; g.stat = 0x00; g.bgp = 0xFC; g.obp0 = 0xFF; g.obp1 = 0xFF;
-    g.ly = 0; g.dot = 0; g.mode = 2; g.statLine = 1; g.m3len = 172;
+    g.lcdc = 0x91; g.lcdcPrev = 0x91; g.stat = 0x00; g.bgp = 0xFC; g.obp0 = 0xFF; g.obp1 = 0xFF;
+    g.ly = 0; g.dot = 0; g.mode = 2; g.statMode = 2; g.statModeDelay = 0; g.regMode = 2; g.regModeDelay = 0; g.statLine = 1; g.m3len = 172;
     g.lycCoinc = 4; /* LY=0 == LYC=0 at reset */
     g.dmaReg = 0xFF;
     g.power = 1;
@@ -4139,7 +4564,7 @@ EXPORT void emu_reset(void) {
            of the intersection. Only CGB hardware: on DMG hardware
            $FF76 is open bus ($FF), so the phase is unobservable
            there and DMG is left alone. */
-        if (hwSelect == HW_CGB) g.ch[0].dutyPos = 3;
+        if (cgbHwSel()) g.ch[0].dutyPos = 3;
     }
     g.frameTarget = 0;
     apos = 0;
@@ -4151,7 +4576,7 @@ EXPORT void emu_reset(void) {
         g.bootMode = real ? 1 : 2;
         g.a = g.f = g.b = g.c = g.d = g.e = g.h = g.l = 0;
         g.sp = 0; g.pc = 0;
-        g.lcdc = 0; g.mode = 0; g.scy = 0; g.bgp = 0; g.statLine = 0; g.IF = 0; g.divc = 0;
+        g.lcdc = 0; g.lcdcPrev = 0; g.mode = 0; g.statMode = 0; g.statModeDelay = 0; g.regMode = 0; g.regModeDelay = 0; g.scy = 0; g.bgp = 0; g.statLine = 0; g.IF = 0; g.divc = 0;
         if (real) memset(g.vram, 0, sizeof g.vram);
         else {
             /* Built-in sequence (bootMode 2): show the MusashiGB logo
@@ -4200,6 +4625,7 @@ EXPORT void emu_reset(void) {
 }
 
 EXPORT int emu_load_bootrom(const uint8_t *data, uint32_t size) {
+    if (!data) return 0;
     if (size == 0x100) { memcpy(dmgBoot, data, 0x100); haveDmgBoot = 1; return 1; }
     if (size == 0x900) { memcpy(cgbBoot, data, 0x900); haveCgbBoot = 1; return 1; }
     return 0;
@@ -4267,7 +4693,7 @@ EXPORT void emu_link_enable(int on) { linkEnabled = on != 0; linkStarted = linkD
 
 /* run about tcycles T-cycles; returns bit0 = transfer started (byte in bits 8-15), bit1 = transfer done */
 EXPORT int emu_run_slice(int tcycles) {
-    if (!romLoaded) return 0;
+    if (!romLoaded || tcycles <= 0) return 0;
     if (sliceTarget < g.cycles) sliceTarget = g.cycles;
     sliceTarget += (uint64_t)tcycles;
     dbgStop = 0; /* a stop latched by a previous call must not end this one */
@@ -4293,7 +4719,7 @@ EXPORT void emu_run_frame(void) {
     while (g.cycles < g.frameTarget && !dbgStop) step();
 }
 
-EXPORT void emu_set_palette(const uint32_t *p) { for (int i = 0; i < 4; i++) pal[i] = p[i] & 0xFFFFFF; }
+EXPORT void emu_set_palette(const uint32_t *p) { if (!p) return; for (int i = 0; i < 4; i++) pal[i] = p[i] & 0xFFFFFF; }
 
 /* RGB32 (0xRRGGBB) -> RGB555, the SGB palette format. Inverse of
    sgbRgb32 (same 5-bit expansion, so a round trip is exact for the
@@ -4316,7 +4742,7 @@ static uint16_t rgb555(uint32_t rgb) {
    (the game wins); re-picking from the menu re-applies the menu
    palette. The border palettes are untouched. */
 EXPORT void emu_set_sgb_palette(const uint32_t *p) {
-    if (!sgbActive() || g.cgb) return;
+    if (!p || !sgbActive() || g.cgb) return;
     for (int pl = 0; pl < 4; pl++)
         for (int i = 0; i < 4; i++)
             sgbPal[pl][i] = rgb555(p[i] & 0xFFFFFF);
@@ -4397,8 +4823,8 @@ EXPORT const uint32_t *emu_framebuffer(void) {
 }
 
 /* generic options: "color_correction", "pop_reduction", "force_dmg" (0/1),
-   "boot_anim" (0/1), "hardware" (0..6, GBHardware: 0=auto, 1=DMG0, 2=DMG,
-   3=MGB, 4=SGB, 5=SGB2, 6=CGB; takes effect on the next load/reset) */
+   "boot_anim" (0/1), "hardware" (0..8, GBHardware: 0=auto, 1=DMG0, 2=DMG,
+   3=MGB, 4=SGB, 5=SGB2, 6=CGB, 7=CGB-C, 8=CGB-D; takes effect on the next load/reset) */
 EXPORT int emu_set_option(const char *key, int value) {
     static const char *keys[5] = {"color_correction", "pop_reduction", "force_dmg", "boot_anim", "hardware"};
     for (int n = 0; n < 5; n++) {
@@ -4410,7 +4836,7 @@ EXPORT int emu_set_option(const char *key, int value) {
             else if (n == 1) popReduction = value != 0;
             else if (n == 2) forceDmg = value != 0; /* takes effect on the next load/reset */
             else if (n == 3) bootAnim = value != 0;
-            else hwSelect = (value >= 0 && value <= 6) ? value : 0; /* out of range -> HW_AUTO */
+            else hwSelect = (value >= 0 && value <= 8) ? value : 0; /* out of range -> HW_AUTO */
             return 1;
         }
     }
@@ -4424,6 +4850,7 @@ EXPORT void emu_set_audio_rate(int rate) {
 }
 
 EXPORT int emu_audio_read(int16_t *out, int maxFrames) {
+    if (!out || maxFrames <= 0) return 0;
     int n = apos < maxFrames ? apos : maxFrames;
     for (int i = 0; i < n * 2; i++) out[i] = abuf[i];
     int rest = apos - n;
@@ -4452,7 +4879,7 @@ static uint64_t get64(const uint8_t *p) { return (uint64_t)get32(p) | ((uint64_t
 EXPORT uint32_t emu_sram_save(uint8_t *buf, uint32_t max) {
     if (g.mbc == MBC_EXT && cartExt) { EmuCartCtx c = extCtx(); return cartExt->sramSave(&c, buf, max); }
     uint32_t n = emu_sram_size();
-    if (!n || max < n) return 0;
+    if (!buf || !n || max < n) return 0;
     memcpy(buf, g.ram, (size_t)g.ramSize);
     if (g.mbc == MBC_TAMA5) {
         if (nowSec > 0) g.rtcTime = nowSec; /* the moment this RTC state is captured */
@@ -4545,13 +4972,13 @@ EXPORT int emu_sram_dirty(void) { int d = sramDirty; sramDirty = 0; return d; }
 EXPORT uint32_t emu_state_size(void) { return (uint32_t)sizeof(GB); }
 
 EXPORT int emu_state_save(uint8_t *buf, uint32_t max) {
-    if (!romLoaded || max < sizeof(GB)) return 0;
+    if (!buf || !romLoaded || max < sizeof(GB)) return 0;
     memcpy(buf, &g, sizeof(GB));
     return 1;
 }
 
 EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
-    if (!romLoaded || size != sizeof(GB)) return 0;
+    if (!buf || !romLoaded || size != sizeof(GB)) return 0;
     const GB *s = (const GB *)buf;
     if (s->magic != STATE_MAGIC || s->size != sizeof(GB)) return 0;
     if (s->version < STATE_MIN_VERSION || s->version > STATE_VERSION) return 0;

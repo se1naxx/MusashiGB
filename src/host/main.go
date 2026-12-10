@@ -239,16 +239,23 @@ type App struct {
 	padDlgPlayer   int // player the dialog is configuring (1 or 2)
 	// DirectInput pad button capture (padselect.go, 0.8.7):
 	// padBindIdx is the bit being remapped (-1 when idle).
+	// padBindKind is which input API the capture reads from
+	// (fix37: XInput and DS4 capture too, not just DirectInput).
 	padBindIdx         int
 	padBindRow         int
+	padBindKind        padKind
 	padBindDevice      string
 	padBindDeviceName  string // product name of the device being remapped (fix5: name fallback)
 	padBindJoyID       int
+	padBindXInput      int // XInput user index being remapped (fix37)
+	padBindDS4Slot     int // DS4 slot being remapped (fix37)
 	padBindBackup      [8]int
 	padBindPrevButtons uint32
 	padBindPrevPOV     int
 	padBindPrevX       int
 	padBindPrevY       int
+	padBindPrevXInput  xinputState // previous XInput raw state (fix37)
+	padBindPrevDS4     ps4State    // previous DS4 raw state (fix37)
 }
 
 var app App
@@ -273,6 +280,8 @@ func main() {
 	app.cfg = loadConfig(filepath.Join(app.exeDir, "config.ini"))
 	app.bindIdx = -1
 	app.padBindIdx = -1
+	app.padBindXInput = -1
+	app.padBindDS4Slot = -1
 	// Real Battery: the battery level starts full (see the App
 	// field comment — the zero value would silence the game).
 	app.batteryLevel = batteryLevelFull
@@ -1026,6 +1035,12 @@ func loadROM(path string) {
 	dbgInvalidateMem()   // new ROM: re-seed the debugger's memory snapshot
 	audioLogInvalidate() // new ROM: re-seed the audio log's NR snapshot
 	layoutRomSidebar()   // 0.8.7 fix15: hide the » expand button now that a ROM is loaded
+	// fix40: a ROM started from the sidebar list left the focus on
+	// the listbox, so the game keys kept driving the list instead
+	// of the game. Move the focus to the main window now that the
+	// game is running (a no-op when the focus was never on the
+	// sidebar, e.g. loading from the file dialog or drag-and-drop).
+	romSidebarFocusToMain()
 }
 
 func addRecent(path string) {
@@ -1385,17 +1400,37 @@ func pollPad() {
 		app.p2.padKeys = padKeysForPlayer(2)
 	}
 	ps4Tick()
-	// DirectInput pad button capture (0.8.7): while the unified
-	// input settings dialog waits for a button press, watch the
-	// device being remapped for a new press and assign it.
+	// Pad button capture (0.8.7 DirectInput, fix37 XInput/DS4):
+	// while the unified input settings dialog waits for a button
+	// press, watch the device being remapped for a new press and
+	// assign it. The capture reads from whichever input API the
+	// selected device belongs to; each kind keeps its own previous
+	// raw state for edge detection.
 	if app.padBindIdx >= 0 {
-		src, buttons, pov, x, y, found := joyDetectNewPress(app.padBindJoyID, app.padBindPrevButtons, app.padBindPrevPOV, app.padBindPrevX, app.padBindPrevY)
-		app.padBindPrevButtons = buttons
-		app.padBindPrevPOV = pov
-		app.padBindPrevX = x
-		app.padBindPrevY = y
-		if found {
-			padBindAssign(src)
+		switch app.padBindKind {
+		case padXInput:
+			if cur, ok := xinputReadRaw(app.padBindXInput); ok {
+				if src, found := xinputDetectNewPress(cur, app.padBindPrevXInput); found {
+					padBindAssign(src)
+				}
+				app.padBindPrevXInput = cur
+			}
+		case padDS4:
+			if st, ok := ps4LiveState(app.padBindDS4Slot); ok {
+				if src, found := ps4DetectNewPress(st, app.padBindPrevDS4); found {
+					padBindAssign(src)
+				}
+				app.padBindPrevDS4 = st
+			}
+		default: // padDirectInput
+			src, buttons, pov, x, y, found := joyDetectNewPress(app.padBindJoyID, app.padBindPrevButtons, app.padBindPrevPOV, app.padBindPrevX, app.padBindPrevY)
+			app.padBindPrevButtons = buttons
+			app.padBindPrevPOV = pov
+			app.padBindPrevX = x
+			app.padBindPrevY = y
+			if found {
+				padBindAssign(src)
+			}
 		}
 	}
 }
@@ -1411,47 +1446,16 @@ func padConnected(index int) bool {
 }
 
 func readPad(index int) uint32 {
-	if app.xinput == nil || index < 0 || index > 3 {
+	st, ok := xinputReadRaw(index)
+	if !ok {
 		return 0
 	}
-	var st struct {
-		Packet  uint32
-		Buttons uint16
-		LT, RT  uint8
-		LX, LY  int16
-		RX, RY  int16
+	// The fixed mapping lives in xinputmap.go (xinputLegacyKeys)
+	// so the Linux test run can exercise it.
+	k, ff := xinputLegacyKeys(st)
+	if ff {
+		app.fastHold = true
 	}
-	r, _, _ := app.xinput.Call(uintptr(index), uintptr(unsafe.Pointer(&st)))
-	if r != 0 {
-		return 0
-	}
-	b := st.Buttons
-	var k uint32
-	if b&0x1 != 0 || st.LY > 16000 {
-		k |= btnUp
-	}
-	if b&0x2 != 0 || st.LY < -16000 {
-		k |= btnDown
-	}
-	if b&0x4 != 0 || st.LX < -16000 {
-		k |= btnLeft
-	}
-	if b&0x8 != 0 || st.LX > 16000 {
-		k |= btnRight
-	}
-	if b&0x2000 != 0 || b&0x8000 != 0 { // B / Y
-		k |= btnA
-	}
-	if b&0x1000 != 0 || b&0x4000 != 0 { // A / X
-		k |= btnB
-	}
-	if b&0x10 != 0 {
-		k |= btnStart
-	}
-	if b&0x20 != 0 {
-		k |= btnSelect
-	}
-	app.fastHold = app.fastHold || st.RT > 128
 	return k
 }
 
@@ -1968,6 +1972,20 @@ func wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		app.keys = 0
 		app.tabDown = false
 		setIR(false) // release the IR remote key if it was held
+	case WM_LBUTTONDOWN:
+		// fix40: clicking the game area must take the keyboard
+		// focus back from the sidebar. A click on the parent
+		// window's own client area does not move the focus off a
+		// child control by itself, so after starting a game from
+		// the list the arrows kept moving the ROM selection even
+		// after clicking the game screen (リコ 2026-12-08). Only
+		// while a game is loaded; with no game the list keeps the
+		// keys. Clicks on the sidebar controls themselves never
+		// reach this window procedure, so picking ROMs is
+		// unaffected. Falls through to DefWindowProc afterwards.
+		if app.core != nil {
+			romSidebarFocusToMain()
+		}
 	case WM_INPUT:
 		ps4HandleInput(lp)
 		return 0
@@ -2114,6 +2132,29 @@ func run() {
 					} else {
 						romSidebarPageNext()
 					}
+					continue
+				}
+			}
+			// ROM sidebar game keys (0.8.7.5a fix40): while a game is
+			// running, the keyboard game keys must reach the game
+			// even when the focus is on a sidebar control — the
+			// listbox and pager buttons are child windows, so their
+			// keys never reach the main wndProc. Enter got this
+			// treatment in fix30 and Ctrl+O in fix36, but
+			// Backspace-as-SELECT (and the arrows, X, Z) were still
+			// swallowed: おそがみ's report (2026-12-08) was
+			// Backspace doing nothing after clicking the ROM list,
+			// although config.ini keys= was correct. The matching
+			// keyup is forwarded too, or a held key would stick.
+			// With no game loaded the keys stay with the list
+			// (arrow selection etc.), as before. The condition is
+			// romSideGameKeyForward (romsidekeys.go), pure and
+			// unit-tested; Enter is excluded here because fix30
+			// owns it above.
+			if msg.Message == WM_KEYDOWN || msg.Message == WM_KEYUP {
+				if focus, _, _ := pGetFocus.Call(); romSideFocus(focus) &&
+					romSideGameKeyForward(int(msg.WParam), app.cfg.Keys, app.core != nil, true, ctrlDown(), app.padBindIdx >= 0 || app.bindIdx >= 0) {
+					onKey(int(msg.WParam), msg.Message == WM_KEYDOWN, msg.LParam&(1<<30) != 0)
 					continue
 				}
 			}

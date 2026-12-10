@@ -174,3 +174,210 @@ func ps4Bits(s ps4State, turboTick uint32) (uint32, bool) {
 	ff := s.r2 || s.r2an > ps4R2FF
 	return k, ff
 }
+
+// --- per-device button remapping (fix37) ----------------------------
+//
+// A DualShock 4 with a stored mapping reads through ps4MapApply
+// instead of ps4Bits. Sources are the fix37 codes in padmap.go:
+// 100..103 = hat direction, 200..203 = left stick, 400..413 = face
+// / shoulder / system buttons. The accelerometer (tilt) is NOT a
+// source: MBC7 + DS4 gyro is blocked in Muse's mainline, and tilt
+// is not a button. The left stick also drives the four direction
+// bits on top of the mapping (the same idea as the DirectInput axis
+// fallback in padMapApply, and as ps4Bits where the stick always
+// drives directions). R2 fast-forward stays live regardless of the
+// mapping (as in ps4Bits).
+
+// ps4HatBits converts a D-pad hat value to the four direction bits.
+// Diagonals set both directions (hat 1 = NE sets up and right);
+// 8 (neutral) sets none.
+func ps4HatBits(hat int) (up, right, down, left bool) {
+	switch hat {
+	case 0:
+		return true, false, false, false
+	case 1:
+		return true, true, false, false
+	case 2:
+		return false, true, false, false
+	case 3:
+		return false, true, true, false
+	case 4:
+		return false, false, true, false
+	case 5:
+		return false, false, true, true
+	case 6:
+		return false, false, false, true
+	case 7:
+		return true, false, false, true
+	}
+	return false, false, false, false
+}
+
+// ps4StickBits converts left-stick positions to the four D-pad
+// direction bits (dead zone ps4DeadZone around centre 128).
+func ps4StickBits(lx, ly int) (up, right, down, left bool) {
+	left = lx < 128-ps4DeadZone
+	right = lx > 128+ps4DeadZone
+	up = ly < 128-ps4DeadZone
+	down = ly > 128+ps4DeadZone
+	return up, right, down, left
+}
+
+// ps4MapSourceActive reports whether one mapping source is active in
+// the current DS4 state.
+func ps4MapSourceActive(src int, s ps4State) bool {
+	switch {
+	case src >= padSrcPOVUp && src <= padSrcPOVLeft:
+		up, right, down, left := ps4HatBits(s.hat)
+		switch src {
+		case padSrcPOVUp:
+			return up
+		case padSrcPOVRight:
+			return right
+		case padSrcPOVDown:
+			return down
+		case padSrcPOVLeft:
+			return left
+		}
+	case src >= padSrcAxisLeft && src <= padSrcAxisDown:
+		up, right, down, left := ps4StickBits(s.lx, s.ly)
+		switch src {
+		case padSrcAxisLeft:
+			return left
+		case padSrcAxisRight:
+			return right
+		case padSrcAxisUp:
+			return up
+		case padSrcAxisDown:
+			return down
+		}
+	case src >= padSrcDS4Square && src <= padSrcDS4Touch:
+		switch src {
+		case padSrcDS4Square:
+			return s.square
+		case padSrcDS4Cross:
+			return s.cross
+		case padSrcDS4Circle:
+			return s.circle
+		case padSrcDS4Triangle:
+			return s.triangle
+		case padSrcDS4L1:
+			return s.l1
+		case padSrcDS4R1:
+			return s.r1
+		case padSrcDS4L2:
+			return s.l2
+		case padSrcDS4R2:
+			return s.r2
+		case padSrcDS4Share:
+			return s.share
+		case padSrcDS4Options:
+			return s.options
+		case padSrcDS4L3:
+			return s.l3
+		case padSrcDS4R3:
+			return s.r3
+		case padSrcDS4PS:
+			return s.ps
+		case padSrcDS4Touch:
+			return s.touch
+		}
+	}
+	return false
+}
+
+// ps4MapApply converts a parsed DS4 state to Game Boy button bits
+// using the given mapping. The second return reports R2
+// fast-forward (as in ps4Bits).
+func ps4MapApply(m [8]int, s ps4State) (uint32, bool) {
+	var k uint32
+	for i, src := range m {
+		if ps4MapSourceActive(src, s) {
+			k |= 1 << uint(i)
+		}
+	}
+	if up, right, down, left := ps4StickBits(s.lx, s.ly); up || right || down || left {
+		if up {
+			k |= ps4BitUp
+		}
+		if right {
+			k |= ps4BitRight
+		}
+		if down {
+			k |= ps4BitDown
+		}
+		if left {
+			k |= ps4BitLeft
+		}
+	}
+	return k, s.r2 || s.r2an > ps4R2FF
+}
+
+// ps4DetectNewPress finds a source that became active since the
+// previous state, for the remap wizard's "press a button to assign
+// it" step. Hat directions are checked first (in up/right/down/left
+// order), then buttons (in the 400..413 canonical order), then the
+// left stick. found is false when nothing new was pressed. The
+// accelerometer is ignored: tilt is not a button source.
+func ps4DetectNewPress(cur, prev ps4State) (src int, found bool) {
+	up, right, down, left := ps4HatBits(cur.hat)
+	pUp, pRight, pDown, pLeft := ps4HatBits(prev.hat)
+	dirs := []struct {
+		src    int
+		active bool
+		was    bool
+	}{
+		{padSrcPOVUp, up, pUp},
+		{padSrcPOVRight, right, pRight},
+		{padSrcPOVDown, down, pDown},
+		{padSrcPOVLeft, left, pLeft},
+	}
+	for _, d := range dirs {
+		if d.active && !d.was {
+			return d.src, true
+		}
+	}
+	buttons := []struct {
+		src    int
+		active bool
+		was    bool
+	}{
+		{padSrcDS4Square, cur.square, prev.square},
+		{padSrcDS4Cross, cur.cross, prev.cross},
+		{padSrcDS4Circle, cur.circle, prev.circle},
+		{padSrcDS4Triangle, cur.triangle, prev.triangle},
+		{padSrcDS4L1, cur.l1, prev.l1},
+		{padSrcDS4R1, cur.r1, prev.r1},
+		{padSrcDS4L2, cur.l2, prev.l2},
+		{padSrcDS4R2, cur.r2, prev.r2},
+		{padSrcDS4Share, cur.share, prev.share},
+		{padSrcDS4Options, cur.options, prev.options},
+		{padSrcDS4L3, cur.l3, prev.l3},
+		{padSrcDS4R3, cur.r3, prev.r3},
+		{padSrcDS4PS, cur.ps, prev.ps},
+		{padSrcDS4Touch, cur.touch, prev.touch},
+	}
+	for _, b := range buttons {
+		if b.active && !b.was {
+			return b.src, true
+		}
+	}
+	aUp, aRight, aDown, aLeft := ps4StickBits(cur.lx, cur.ly)
+	pAUp, pARight, pADown, pALeft := ps4StickBits(prev.lx, prev.ly)
+	axisDirs := []struct {
+		src    int
+		active bool
+		was    bool
+	}{
+		{padSrcAxisUp, aUp, pAUp},
+		{padSrcAxisRight, aRight, pARight},
+		{padSrcAxisDown, aDown, pADown},
+		{padSrcAxisLeft, aLeft, pALeft},
+	}
+	for _, d := range axisDirs {
+		if d.active && !d.was {
+			return d.src, true
+		}
+	}
+	return 0, false
+}

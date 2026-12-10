@@ -1,0 +1,179 @@
+// Per-device pad button mappings (fix37: XInput and DS4 too).
+//
+// This file has no build tag: the source-code constants and the
+// per-kind default mappings are pure data, so the Linux test run
+// exercises them too (the Windows-only parts — labels, device
+// lookup, capture — live in dinput.go / padselect.go).
+//
+// A pad mapping assigns each of the 8 Game Boy functions (bit index
+// 0 = Right, 1 = Left, 2 = Up, 3 = Down, 4 = A, 5 = B, 6 = Select,
+// 7 = Start — the same order as Config.Keys) a source code. The
+// meaning of a code depends on the device kind (the mapping is
+// stored per device identity, and the read path dispatches on the
+// kind, so codes never collide across kinds in practice):
+//
+//	-1        unassigned (the function has no input)
+//	0..31     DirectInput button index (bit in dwButtons)
+//	100..103  D-pad direction, all kinds (100 = up, 101 = right,
+//	          102 = down, 103 = left): DirectInput POV, DS4 hat.
+//	          XInput's D-pad is part of wButtons, so it uses
+//	          300..303 instead.
+//	200..203  left-stick direction (200 = X- left, 201 = X+ right,
+//	          202 = Y- up, 203 = Y+ down): DirectInput X/Y axes,
+//	          XInput / DS4 left stick. The label differs per kind
+//	          ("X軸 左" vs "左スティック 左", see padSrcLabelKind).
+//	300..315  XInput wButtons bit index (300 = DPadUp, 301 = DPadDown,
+//	          302 = DPadLeft, 303 = DPadRight, 304 = Start,
+//	          305 = Back, 306 = LeftThumb, 307 = RightThumb,
+//	          308 = LB, 309 = RB, 312 = A, 313 = B, 314 = X,
+//	          315 = Y; bits 10-11 are unused by XInput)
+//	320..323  XInput left stick (same order as 200..203)
+//	324..327  XInput right stick (same order as 200..203)
+//	330       XInput LT (analogue > 128)
+//	331       XInput RT (analogue > 128)
+//	400..413  DS4 button (400 = Square, 401 = Cross, 402 = Circle,
+//	          403 = Triangle, 404 = L1, 405 = R1, 406 = L2, 407 = R2,
+//	          408 = Share, 409 = Options, 410 = L3, 411 = R3,
+//	          412 = PS, 413 = touchpad click). The DS4 hat uses
+//	          100..103 and the left stick 200..203 (above).
+//
+// The mapping is stored per device identity (xinput:<path> /
+// xinput#<n> / ds4:<path> / dinput:<name> / dinput#<n>) in config.ini
+// (padmap= lines, see config.go). A device with no stored mapping
+// reads through its legacy fixed mapping (readPad / ps4Bits), so a
+// user who never opens the remap UI sees no behaviour change at
+// all; the per-kind defaults below are only the base the dialog
+// shows (and saves from) once the user remaps anything.
+
+package main
+
+// padKind is which input API a device belongs to. Moved here from
+// padselect.go (fix37) so the untagged mapping logic can switch on
+// it; padselect.go still owns padDevice and the dialog.
+type padKind int
+
+const (
+	padXInput padKind = iota
+	padDS4
+	padDirectInput // DirectInput (WinMM) joystick, 0.8.7
+)
+
+const (
+	padSrcUnassigned = -1
+	padSrcPOVUp      = 100
+	padSrcPOVRight   = 101
+	padSrcPOVDown    = 102
+	padSrcPOVLeft    = 103
+	// Axis / left-stick directions (200-203): X/Y axes reported as
+	// a D-pad (Saturn-style pads report the D-pad as axes, not POV),
+	// XInput / DS4 left stick.
+	padSrcAxisLeft  = 200
+	padSrcAxisRight = 201
+	padSrcAxisUp    = 202
+	padSrcAxisDown  = 203
+	// XInput sources (fix37).
+	padSrcXInputBase   = 300 // 300..315: wButtons bit index
+	padSrcXStickLLeft  = 320
+	padSrcXStickLRight = 321
+	padSrcXStickLUp    = 322
+	padSrcXStickLDown  = 323
+	padSrcXStickRLeft  = 324
+	padSrcXStickRRight = 325
+	padSrcXStickRUp    = 326
+	padSrcXStickRDown  = 327
+	padSrcXLT          = 330
+	padSrcXRT          = 331
+	// DS4 button sources (fix37). The hat uses 100..103 and the
+	// left stick 200..203 (above).
+	padSrcDS4Square   = 400
+	padSrcDS4Cross    = 401
+	padSrcDS4Circle   = 402
+	padSrcDS4Triangle = 403
+	padSrcDS4L1       = 404
+	padSrcDS4R1       = 405
+	padSrcDS4L2       = 406
+	padSrcDS4R2       = 407
+	padSrcDS4Share    = 408
+	padSrcDS4Options  = 409
+	padSrcDS4L3       = 410
+	padSrcDS4R3       = 411
+	padSrcDS4PS       = 412
+	padSrcDS4Touch    = 413
+)
+
+// defaultPadMap is the mapping used when a DirectInput device has no
+// stored remap: POV for the D-pad, button 0 = B, button 1 = A,
+// button 2 = Select, button 3 = Start. It is a guess (layouts differ
+// per model); the remap UI exists to fix it per device.
+func defaultPadMap() [8]int {
+	return [8]int{
+		padSrcPOVRight, // Right
+		padSrcPOVLeft,  // Left
+		padSrcPOVUp,    // Up
+		padSrcPOVDown,  // Down
+		1,              // A
+		0,              // B
+		2,              // Select
+		3,              // Start
+	}
+}
+
+// defaultXInputMap is the mapping the dialog shows for an XInput
+// device with no stored remap (fix37): the D-pad for directions,
+// B = A, A = B (the same positional choice as the legacy fixed
+// mapping in readPad), Back = Select, Start = Start. The legacy
+// mapping also lets Y act as A and X as B, and the left stick drive
+// directions; those stay live until the user remaps anything, at
+// which point the stored map (based on this default) takes over —
+// see padKeysForPlayer.
+func defaultXInputMap() [8]int {
+	return [8]int{
+		padSrcXInputBase + 3,  // Right: DPadRight
+		padSrcXInputBase + 2,  // Left: DPadLeft
+		padSrcXInputBase + 0,  // Up: DPadUp
+		padSrcXInputBase + 1,  // Down: DPadDown
+		padSrcXInputBase + 13, // A: B button
+		padSrcXInputBase + 12, // B: A button
+		padSrcXInputBase + 5,  // Select: Back
+		padSrcXInputBase + 4,  // Start: Start
+	}
+}
+
+// defaultDS4Map is the mapping the dialog shows for a DualShock 4
+// with no stored remap (fix37): the hat for directions,
+// Cross = A, Circle = B, Share = Select, Options = Start — the
+// primary (non-turbo) part of the legacy fixed mapping in ps4Bits.
+// The legacy mapping also lets Triangle act as turbo A, Square as
+// turbo B, and the left stick drive directions; those stay live
+// until the user remaps anything, at which point the stored map
+// (based on this default) takes over — see padKeysForPlayer.
+func defaultDS4Map() [8]int {
+	return [8]int{
+		padSrcPOVRight,   // Right: hat right
+		padSrcPOVLeft,    // Left: hat left
+		padSrcPOVUp,      // Up: hat up
+		padSrcPOVDown,    // Down: hat down
+		padSrcDS4Cross,   // A: Cross
+		padSrcDS4Circle,  // B: Circle
+		padSrcDS4Share,   // Select: Share
+		padSrcDS4Options, // Start: Options
+	}
+}
+
+// padMapDefaultForID returns the default mapping for a device
+// identity (the kind comes from parsePadID, so an unknown or empty
+// identity falls back to the DirectInput default).
+func padMapDefaultForID(id string) [8]int {
+	kind, _, ok := parsePadID(id)
+	if !ok {
+		return defaultPadMap()
+	}
+	switch kind {
+	case "xinput", "xinput-index":
+		return defaultXInputMap()
+	case "ds4":
+		return defaultDS4Map()
+	default:
+		return defaultPadMap()
+	}
+}

@@ -249,11 +249,15 @@ static int hw_for_test(const char *name) {
      * boot_regs-* test only passes on its own hardware revision
      * (Pan Docs Power-Up Sequence). boot_regs-cgb / boot_hwio-C are a
      * DMG cartridge on CGB hardware (DMG-compatibility path).
+     * unused_hwio-C is the same kind of test (DMG ROM, verified PASS
+     * on CGB hardware, Pan Docs "pass: CGB" means DMG-compat mode):
+     * it needs the same HW_CGB mapping, or the STD manifest runs it
+     * on DMG hardware where real DMG also fails it.
      * boot_regs-A is the AGB test (no AGB hardware model) and stays
      * HW_AUTO, i.e. expected FAIL. */
     if (strstr(name, "boot_regs-dmg0")) return HW_DMG0;
     if (strstr(name, "boot_regs-mgb")) return HW_MGB;
-    if (strstr(name, "boot_regs-cgb") || strstr(name, "boot_hwio-C")) return HW_CGB;
+    if (strstr(name, "boot_regs-cgb") || strstr(name, "boot_hwio-C") || strstr(name, "unused_hwio-C")) return HW_CGB;
     return HW_AUTO;
 }
 

@@ -430,9 +430,27 @@ func romSidebarToggleOpen() {
 // sidebar's own controls (fix36). Keys pressed there never reach the
 // main wndProc — the child window's procedure swallows them — so the
 // message pump intercepts the keys the sidebar owns (Enter,
-// PageUp/PageDown, Ctrl+O) before dispatching. The pager buttons
-// count too: after clicking ← / → the focus sits on the button,
-// and Ctrl+O there must still toggle the sidebar.
+// PageUp/PageDown, Ctrl+O) and the game keys while a game runs
+// (fix40, romSideGameKeyForward) before dispatching. The pager
+// buttons count too: after clicking ← / → the focus sits on the
+// button, and Ctrl+O there must still toggle the sidebar.
+
+// romSidebarFocusToMain moves the keyboard focus from a sidebar
+// control back to the main window (0.8.7.5a fix40). Loading a ROM
+// from the list left the focus on the listbox, so the game keys kept
+// driving the list instead of the game — リコ's report (2026-12-08):
+// clicking the game screen did not help either; only deactivating
+// the window and clicking back did. A no-op unless the focus is on
+// the sidebar, so loading from the file dialog, drag-and-drop, or
+// the command line is unaffected.
+func romSidebarFocusToMain() {
+	if app.hwnd == 0 {
+		return
+	}
+	if focus, _, _ := pGetFocus.Call(); romSideFocus(focus) {
+		pSetFocus.Call(app.hwnd)
+	}
+}
 func romSideFocus(h uintptr) bool {
 	switch h {
 	case app.romSideList, app.romSidePrev, app.romSideNext, app.romSideCollapse, app.romSideExpand:

@@ -28,12 +28,13 @@ type Config struct {
 	Pad1, Pad2      string // controller device identity for 1P / 2P (see padid.go; "" = none, keyboard only)
 	Pad1Name        string // remembered display name for 1P's device (shown when it is disconnected)
 	Pad2Name        string // remembered display name for 2P's device
-	// PadMaps holds the per-device button mapping for DirectInput
-	// devices (0.8.7): device identity (dinput:<name>) -> the source
+	// PadMaps holds the per-device button mapping (0.8.7
+	// DirectInput, fix37 XInput/DS4): device identity -> the source
 	// for each of the 8 Game Boy functions (bit order Right, Left,
-	// Up, Down, A, B, Select, Start; see dinput.go for the source
-	// encoding). XInput/DS4 use fixed mappings and have no entry.
-	// A device with no entry uses defaultPadMap(). Saved as one
+	// Up, Down, A, B, Select, Start; see padmap.go for the source
+	// encoding). A device with no entry keeps its legacy fixed
+	// mapping (readPad / ps4Bits); the dialog shows the per-kind
+	// default as the base for editing. Saved as one
 	// padmap=<id>,<8 ints> line per device.
 	PadMaps  map[string][8]int
 	DumpPort string // remembered COM port for the ROM dumper (UI Phase 7)
@@ -83,14 +84,19 @@ func parseHardware(v string) (int, bool) {
 }
 
 // padSrcValid reports whether a padmap source value is in range:
-// -1 (unassigned), 0-31 (button), 100-103 (POV direction),
-// 200-203 (X/Y axis direction). fix5: the loader used to reject
+// -1 (unassigned), 0-31 (DirectInput button), 100-103 (D-pad
+// direction), 200-203 (left-stick direction), 300-315 (XInput
+// wButtons bit), 320-327 (XInput sticks), 330-331 (XInput
+// triggers), 400-413 (DS4 button). fix5: the loader used to reject
 // 200-203 (it only allowed up to 103), so a mapping whose D-pad was
 // reported as axes — e.g. リコ's Saturn-style pad, whose directions
 // are 200-203 — was saved fine but dropped on the next load, and the
-// user had to remap all 8 buttons every session.
+// user had to remap all 8 buttons every session. fix37 added the
+// 300-331 and 400-413 ranges the same way.
 func padSrcValid(x int) bool {
-	return x == -1 || (x >= 0 && x < 32) || (x >= 100 && x <= 103) || (x >= 200 && x <= 203)
+	return x == -1 || (x >= 0 && x < 32) || (x >= 100 && x <= 103) || (x >= 200 && x <= 203) ||
+		(x >= 300 && x <= 315) || (x >= 320 && x <= 327) || x == 330 || x == 331 ||
+		(x >= 400 && x <= 413)
 }
 
 func loadConfig(path string) Config {
@@ -190,16 +196,20 @@ func loadConfig(path string) Config {
 				c.Pad2Name = v
 			}
 		case "padmap":
-			// Per-device DirectInput button mapping (0.8.7):
-			// padmap=<device-id>,<8 source ints>. The device id is
-			// the config identity (dinput:<name> or dinput#<n>); the
-			// 8 values are the sources for Right, Left, Up, Down, A,
-			// B, Select, Start (-1 = unassigned, 0-31 = button,
-			// 100-103 = POV, 200-203 = axis). The last 8 fields are
-			// the mapping values; everything before them is the
-			// device id (it may contain commas). Malformed lines are
-			// ignored; a later line for the same device replaces the
-			// earlier one.
+			// Per-device pad button mapping (0.8.7 DirectInput,
+			// fix37 XInput/DS4): padmap=<device-id>,<8 source
+			// ints>. The device id is the config identity
+			// (xinput:<path>, xinput#<n>, ds4:<path>, ds4#<slot>,
+			// dinput:<name>, dinput#<n>); the 8 values are the
+			// sources for Right, Left, Up, Down, A, B, Select,
+			// Start (-1 = unassigned, 0-31 = DirectInput button,
+			// 100-103 = D-pad, 200-203 = left stick, 300-315 =
+			// XInput button, 320-327 = XInput sticks, 330-331 =
+			// XInput triggers, 400-413 = DS4 button). The last 8
+			// fields are the mapping values; everything before them
+			// is the device id (it may contain commas). Malformed
+			// lines are ignored; a later line for the same device
+			// replaces the earlier one.
 			parts := strings.Split(v, ",")
 			if len(parts) >= 9 {
 				var m [8]int
@@ -352,8 +362,9 @@ func saveConfig(path string, c Config) {
 	b.WriteString("pad1name=" + c.Pad1Name + " # remembered display name for 1P's controller\n")
 	b.WriteString("pad2=" + c.Pad2 + " # controller for 2P: device identity, empty = none\n")
 	b.WriteString("pad2name=" + c.Pad2Name + " # remembered display name for 2P's controller\n")
-	// Per-device DirectInput button mappings (0.8.7), one line per
-	// device, sorted by identity for stable output.
+	// Per-device pad button mappings (0.8.7 DirectInput, fix37
+	// XInput/DS4), one line per device, sorted by identity for
+	// stable output.
 	if len(c.PadMaps) > 0 {
 		ids := make([]string, 0, len(c.PadMaps))
 		for id := range c.PadMaps {
@@ -366,7 +377,7 @@ func saveConfig(path string, c Config) {
 			for i, v := range m {
 				vs[i] = strconv.Itoa(v)
 			}
-			b.WriteString("padmap=" + id + "," + strings.Join(vs, ",") + " # DirectInput button mapping: right,left,up,down,A,B,select,start (-1 = unassigned, 0-31 = button, 100-103 = POV, 200-203 = axis)\n")
+			b.WriteString("padmap=" + id + "," + strings.Join(vs, ",") + " # pad button mapping: right,left,up,down,A,B,select,start (-1 = unassigned, 0-31 = DirectInput button, 100-103 = D-pad, 200-203 = left stick, 300-331 = XInput, 400-413 = DS4 button)\n")
 		}
 	}
 	b.WriteString("lang=" + strconv.Itoa(c.Lang) + " # 0 = Japanese, 1 = English\n")
