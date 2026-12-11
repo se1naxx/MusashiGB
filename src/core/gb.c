@@ -347,7 +347,12 @@ typedef struct {
        APU's enable time. Carved from reserved[] (8 bytes) so
        sizeof(GB) is unchanged (274888); no save-state size change. */
     uint64_t apuOnCyc;
-    uint8_t reserved[1024 - 16 * sizeof(int) - 71 - sizeof(uint16_t) - 8];
+    /* STOP mode (plain STOP, 2026-12-10): 1 while the CPU is stopped
+       waiting for a joypad line (P10-P13) to go low. Carved from
+       reserved[] (1 byte) so sizeof(GB) is unchanged (274888); no
+       save-state size change. */
+    uint8_t stopMode;
+    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8];
 } GB;
 
 /* The host reads g.mbc out of save states at a fixed offset (cart.go
@@ -930,15 +935,30 @@ static void sgbAttrSet(void) {
    mirrored from emu_set_input. Outside `g`, like all SGB state. */
 static int sgbMltCount = 1;
 static int sgbMltCur;
+static int sgbMltIdOn; /* JOYP player-ID display latch: set by MLT_REQ 1/3,
+   cleared by MLT_REQ 0, left alone by invalid MLT_REQ 2. It is separate
+   from sgbMltCount because after MLT_REQ 2 the count is 1 (so later
+   Increments do nothing) while the ID display stays on, showing the
+   glitched player (SameSuite command_mlt_req). Outside the glitch it
+   always equals (sgbMltCount > 1). */
 static uint8_t sgbMltKeys[4];
 
 /* MLT_REQ ($11): byte 1 bit 0 = enable, bit 1 = 2/4 players
    (0 = 1 player, 1 = 2 players, 3 = 4 players). On a count change,
    the current player is remapped: from 1-player mode always player 1;
    otherwise (current) & (new count - 1) (e.g. 4-player P4 -> 2-player
-   gives 3 & 1 = 1, player 2). */
+   gives 3 & 1 = 1, player 2).
+   Invalid mode 2 (byte 1 = $02, enable bit clear but 2/4 bit set) is a
+   real-hardware glitch (SameSuite command_mlt_req, "glitched player
+   3"): the count drops to 1, so later Increments do nothing, but the
+   JOYP player-ID display stays on and shows (cur+1) & 2, where cur is
+   the player index after the packet's own advances. Model X, fitted to
+   all 24 expected bytes: MLT_REQ_2 -> count 1, cur = (cur+1) & 2, ID
+   display latch untouched. */
 static void sgbMltReq(void) {
     int b = sgbPkt[1];
+    if ((b & 3) == 2) { sgbMltCount = 1; sgbMltCur = (sgbMltCur + 1) & 2; return; }
+    sgbMltIdOn = (b & 1) ? 1 : 0;
     int n = (b & 1) ? ((b & 2) ? 4 : 2) : 1;
     if (n != sgbMltCount) {
         if (sgbMltCount == 1) sgbMltCur = 0;
@@ -1062,6 +1082,7 @@ static void sgbReset(void) {
     /* Stage 5a: multiplayer back to 1 player, P1 selected. */
     sgbMltCount = 1;
     sgbMltCur = 0;
+    sgbMltIdOn = 0;
     memset(sgbMltKeys, 0, sizeof sgbMltKeys);
 }
 /* link cable (two cores driven in lockstep by the host) */
@@ -1516,8 +1537,17 @@ static void cartWrite(uint16_t a, uint8_t v) {
         else if (a < 0x4000) { g.romBank = v & 0x7F; if (!g.romBank) g.romBank = 1; }
         else if (a < 0x6000) g.ramBank = v;
         else {
-            /* any write here latches the clock (the 0 -> 1 sequence games use is one case of it) */
-            if (g.hasRtc) { for (int i = 0; i < 5; i++) g.rtcL[i] = g.rtc[i]; }
+            /* MBC3 RTC latch (Pan Docs MBC3 $6000-7FFF): only the $00
+               then $01 sequence latches the current time into the RTC
+               registers. A lone $01 (or any other value) must not
+               latch. g.latchPrev holds the previous write here, so an
+               intervening write breaks the sequence. This is the MBC3
+               mapper's latch trigger only; it does not touch the RTC
+               timekeeping (rtcTick1/rtcAdvance/rtcCatchUp/rtcRun are
+               unchanged), so the clock HOLD is respected. */
+            if (g.hasRtc && g.latchPrev == 0x00 && v == 0x01) {
+                for (int i = 0; i < 5; i++) g.rtcL[i] = g.rtc[i];
+            }
             g.latchPrev = v;
         }
         break;
@@ -3063,7 +3093,7 @@ static uint8_t joypRead(void) {
        lines HIGH, the low nibble is the current player's ID
        ($F = P1, $E = P2, $D = P3, $C = P4). Otherwise the current
        player's buttons are returned (P1 when multiplayer is off). */
-    if (sgbActive() && sgbMltCount > 1 && g.joypSel == 0x30)
+    if (sgbActive() && sgbMltIdOn && g.joypSel == 0x30)
         return (uint8_t)(0xF0 | ((~sgbMltCur) & 0x0F));
     uint8_t keys = g.keys;
     if (sgbActive() && sgbMltCount > 1) keys = sgbMltKeys[sgbMltCur];
@@ -3361,7 +3391,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
         case 0xFF53: g.hdmaDst = (uint16_t)((g.hdmaDst & 0x00F0) | ((v & 0x1F) << 8)); return;
         case 0xFF54: g.hdmaDst = (uint16_t)((g.hdmaDst & 0x1F00) | (v & 0xF0)); return;
         case 0xFF55:
-            if (g.hdmaActive && !(v & 0x80)) { g.hdmaActive = 0; return; } /* cancel HBlank DMA */
+            if (g.hdmaActive && !(v & 0x80)) { g.hdmaActive = 0; g.hdmaRemain = (v & 0x7F) + 1; return; } /* cancel HBlank DMA: the write loads the length counter, so the readback after cancel-with-$00 is $80, not the stale remaining count */
             g.hdmaRemain = (v & 0x7F) + 1;
             if (v & 0x80) {
                 g.hdmaActive = 1;
@@ -3861,6 +3891,88 @@ static void cbOp(void) {
     setR(r, v);
 }
 
+/* ------------------------------------------------------------------ STOP */
+/* STOP instruction (Pan Docs STOP flow chart, Lior Halphon; TCAGBD
+   speed-switch measurement; daid stop_instr / speed_switch_timing_*).
+   Two different stops share the opcode:
+   - Plain STOP (no KEY1 switch): STOP mode. The CPU executes nothing
+     until a selected joypad line (P10-P13) goes low. DIV is reset on
+     entry and frozen while stopped; the DMG PPU is frozen; on CGB
+     hardware the screen goes black (VRAM locked) except when STOP runs
+     in mode 3, where the current frame is kept. The APU keeps running
+     and the RTC keeps real time. Waking is by the joypad LINE, not by
+     an interrupt (so IE=0 does not block it, and a pending interrupt
+     does not wake it either).
+   - Speed switch (CGB, KEY1 armed, no interrupt pending): the speed
+     toggles, DIV is reset, and the CPU halts for a timed pause, then
+     resumes by itself. The pause is 65541 master-clock dots
+     (~15.6 ms). daid's speed_switch_timing_ly/stat pin the pause to
+     the two-dot window [65541, 65542]: 65540 fails LY by one sample,
+     65543 fails STAT by two. 65541 is SameBoy's 0x20008 countdown
+     (65540) read in 8MHz units (SameBoy counts in 8MHz units:
+     hdma_cycles and cycles_since_run are documented so; the Pan
+     Docs chart's "about $20000" and TCAGBD's "128x1024-76 clocks"
+     are the same figure in those units), plus 1 dot of STOP-fetch /
+     read-offset accounting in MusashiGB's model. Pan Docs' 2050
+     M-cycles (8200 T) is excluded: it would return at LY=8, and the
+     fileformats.org pause sweep excludes it against Gambatte's
+     CGB-04C hardware tests. During the pause the
+     PPU and APU advance (the PPU must, for LY/STAT to move) while
+     DIV/serial/DMA/HDMA are frozen (Pan Docs "DIV does not tick";
+     TCAGBD "no HDMA during speed switch"). An interrupt enabled in IE
+     ends the pause early (chart; SameBoy). With an interrupt pending
+     and IME set, the switch happens at once with a 1-byte STOP and no
+     pause (chart). */
+#define STOP_PAUSE_DOTS 65541
+
+/* A selected joypad line (P10-P13) is low: its group is selected in
+   P1 (joypSel bit 0 = selected) and a button of that group is pressed
+   (g.keys). Same condition joypRead() uses for the low nibble. */
+static int stopJoyLow(void) {
+    if (!(g.joypSel & 0x10) && (g.keys & 0x0F)) return 1;
+    if (!(g.joypSel & 0x20) && (g.keys & 0xF0)) return 1;
+    return 0;
+}
+
+/* One M-cycle of plain-STOP time: the PPU and DIV/serial/DMA are frozen,
+   the APU keeps running, the RTC keeps real time, g.cycles advances. */
+static void stopModeTick(void) {
+    g.cycles += (uint64_t)(rt / 2); rtcRun(rt / 2); apuTick();
+    g.cycles += (uint64_t)(rt / 2); rtcRun(rt / 2);
+}
+
+/* One M-cycle of the speed-switch pause: like tick() but without the
+   DIV/timer, serial, DMA and cart-tick work (all frozen); the PPU and
+   APU advance and the RTC keeps real time. */
+static void stopPauseTick(void) {
+    g.cycles += (uint64_t)(rt / 2); rtcRun(rt / 2); ppuTickN(rt / 2); apuTick();
+    g.cycles += (uint64_t)(rt / 2); rtcRun(rt / 2); ppuTickN(rt / 2);
+}
+
+static void stopPause(void) {
+    int remain = STOP_PAUSE_DOTS;
+    while (remain > 0) {
+        if (g.IE & g.IF & 0x1F) break; /* an enabled interrupt ends the pause */
+        stopPauseTick();
+        remain -= rt;
+    }
+}
+
+/* Enter plain STOP mode. On CGB hardware the screen goes black unless
+   STOP ran in mode 3 (VRAM accessible, current frame kept). DMG keeps
+   the current frame (BGP already makes the daid screen blank white). */
+static void enterStopMode(void) {
+    g.stopMode = 1;
+    if (cgbHw() && g.regMode != 3) {
+        /* Blacken the displayed frame. CGB mode stores RGB555 in
+           g.disp (0 = black); DMG mode stores shades 0-3 and
+           emu_framebuffer() maps them through pal[], so the darkest
+           shade 3 is black there. */
+        uint32_t v = g.cgb ? 0 : 3;
+        for (int i = 0; i < 160 * 144; i++) g.disp[i] = v;
+    }
+}
+
 static void exec(uint8_t op) {
     switch (op) {
     case 0x00: return;
@@ -3893,11 +4005,44 @@ static void exec(uint8_t op) {
     case 0x17: { int c = g.a >> 7; g.a = (uint8_t)((g.a << 1) | ((g.f & FC) ? 1 : 0)); g.f = c ? FC : 0; return; }
     case 0x1F: { int c = g.a & 1; g.a = (uint8_t)((g.a >> 1) | ((g.f & FC) ? 0x80 : 0)); g.f = c ? FC : 0; return; }
     case 0x08: { uint16_t a = fetch16(); wr(a, (uint8_t)g.sp); wr((uint16_t)(a + 1), (uint8_t)(g.sp >> 8)); return; }
-    case 0x10: /* STOP (CGB: speed switch) */
+    case 0x10: /* STOP (chart: Lior Halphon, Pan Docs stop_diagram) */
+    {
+        int irqPend = (g.IE & g.IF & 0x1F) != 0;
+        /* Q1: a button held and selected in JOYP? */
+        if (stopJoyLow()) {
+            if (irqPend) return; /* 1-byte NOP: mode unchanged, DIV kept */
+            fetch(); g.halted = 1; /* 2-byte: HALT mode, DIV not reset */
+            return;
+        }
+        /* Q2: speed switch requested via KEY1? (CGB mode only) */
+        if (g.cgb && g.key1prep) {
+            if (irqPend && g.ime) {
+                /* 1-byte: switch at once, no pause, DIV reset */
+                g.dbl ^= 1; g.key1prep = 0; rt = g.dbl ? 2 : 4;
+                { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
+                return;
+            }
+            /* 2-byte: switch + timed HALT pause (no interrupt pending,
+               or interrupt pending with IME clear: glitch on hardware,
+               best-effort = pause; not covered by the Shootout rows). */
+            fetch();
+            g.dbl ^= 1; g.key1prep = 0; rt = g.dbl ? 2 : 4;
+            { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
+            stopPause();
+            return;
+        }
+        /* Plain STOP: STOP mode, DIV reset. 1-byte when an interrupt is
+           pending (the $00 runs as NOP after waking), else 2-byte. */
+        if (irqPend) {
+            { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
+            enterStopMode();
+            return;
+        }
         fetch();
-        if (g.cgb && g.key1prep) { g.dbl ^= 1; g.key1prep = 0; rt = g.dbl ? 2 : 4; }
         { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
+        enterStopMode();
         return;
+    }
     case 0x18: { int8_t e = (int8_t)fetch(); g.pc = (uint16_t)(g.pc + e); tick(); return; }
     case 0x20: case 0x28: case 0x30: case 0x38: {
         int8_t e = (int8_t)fetch();
@@ -4013,6 +4158,13 @@ static void step(void) {
     if (!dbgStepPast && dbgBpCount && dbgBpAt(g.pc)) { dbgStop = 1; dbgStopAddr = g.pc; return; }
     dbgStepPast = 0;
     if (g.locked) { tick(); return; }
+    if (g.stopMode) {
+        /* Plain STOP: frozen until a selected joypad line goes low.
+           Waking is by the line, not by an interrupt; on wake the CPU
+           resumes at g.pc (the $00 after a 1-byte STOP runs as NOP). */
+        if (stopJoyLow()) g.stopMode = 0;
+        else { stopModeTick(); return; }
+    }
     if (g.halted) {
         if (g.IE & g.IF & 0x1F) {
             g.halted = 0;
@@ -4546,11 +4698,17 @@ static uint16_t sgbDivc0(void) {
    (divc0=0x1830, centre of the boot_div-dmg0 window [0x182E, 0x1831],
    PASS confirmed by measurement in Phase 6); SGB/SGB2 use the
    header-dependent value above (boot_div-S and boot_div2-S PASS);
+   CGB boots with DIV=$1F at the bully TestDIV read (divc0=0x1E38,
+   centre of the window [0x1DB8, 0x1EB7] that yields $1F after the
+   test's VBlank wait; the CGB boot ROM leaves DIV lower than DMG's
+   $AD, and the old shared 0xABCC read $AD on CGB, failing TestDIV);
    all others keep the current
    0xABCC (DMG ABC value, boot_div-dmgABCmgb PASS). */
 static uint16_t hwDivc0(void) {
     if (hwSelect == HW_DMG0) return 0x1830;
     if (hwSelect == HW_SGB || hwSelect == HW_SGB2) return sgbDivc0();
+    if (hwSelect == HW_CGB || hwSelect == HW_CGB_C || hwSelect == HW_CGB_D) return 0x1E38;
+    if (hwSelect == HW_AUTO && g.cgb) return 0x1E38;
     return 0xABCC;
 }
 
@@ -4611,6 +4769,21 @@ EXPORT void emu_reset(void) {
     memset(&g, 0, sizeof g);
     memcpy(g.ram, keepRam, sizeof keepRam);
     for (int i = 0; i < 5; i++) g.rtc[i] = keepRtc[i];
+    /* Power-on WRAM is uninitialized on real hardware (random bytes),
+       not zeroed. The bully InitRAMTest fails if all of $C000-$DFFF is
+       $00/$FF. Fill WRAM with a fixed-seed xorshift32 stream so the
+       pattern is deterministic across runs (reproducible) while no
+       longer all $00/$FF. emu_reset already wipes WRAM on every reset,
+       so this keeps that reset semantic and only changes zero to
+       pseudo-random. Save-state load restores WRAM from the state and
+       does not re-randomize. */
+    {
+        uint32_t s = 0x9E3779B9u;
+        for (size_t i = 0; i < sizeof g.wram; i++) {
+            s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+            g.wram[i] = (uint8_t)(s >> 24);
+        }
+    }
     g.magic = STATE_MAGIC; g.version = STATE_VERSION; g.size = (uint32_t)sizeof(GB);
     g.romCheck = romCheck();
     cartInit();
