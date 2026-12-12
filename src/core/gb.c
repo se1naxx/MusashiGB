@@ -1035,14 +1035,20 @@ static void sgbJoypWrite(uint8_t v) {
     }
     if (!sgbPktState) return;
     if (sel == 0x30) return; /* space between pulses */
-    if (sgbPktState == 2) { /* expecting the stop bit (0 = $20) */
-        if (sel == 0x20) {
+    if (sgbPktState == 2) { /* expecting the stop bit */
+        /* S1: accept STOP=1 ($10) the same as STOP=0 ($20). The test
+           reference image (sgb-ext-test pass.png, a test reference
+           value, not confirmed real-hardware behaviour) shows
+           CorruptStop accepted for both 4P and 1P. Pan Docs only
+           specifies the sender side (a 0 stop bit must be sent) and
+           is silent about the receiver side. */
+        if (sel == 0x20 || sel == 0x10) {
             sgbPktState = 0;
             if (sgbPktTotal > 0 && sgbPktLen >= sgbPktTotal) {
                 sgbDispatch();
                 sgbPktLen = 0; sgbPktTotal = 0;
             }
-        } else sgbPktClear(); /* stop bit was 1: invalid packet */
+        } else sgbPktClear(); /* invalid stop-bit selection */
         return;
     }
     /* receiving bits: P15=0 ($10) is a 1 bit, P14=0 ($20) is a 0 bit (Pan Docs) */
