@@ -227,6 +227,8 @@ APIの構造体・関数契約は追加のみ（append-only）を原則として
 
 MIT License — KuroiLoliko (MusashiGBProject)
 
+※本プロジェクトの実装には生成 AI を活用していますが、すべてのコードは開発者による設計意図の反映およびレビュー・承認を経て公開しています。
+
 連絡先: otayori@kuroiloliko.com  
 ホームページ: <https://kuroiloliko.com/>
 
