@@ -3709,12 +3709,18 @@ static uint8_t rd(uint16_t a) {
     uint8_t v;
     if (blocked(a, 0)) v = 0xFF;
     else if (dmaConflict(a)) {
-        /* OMEGA BUS: on DMG, a CPU read on the DMA's bus (different address)
-           returns $FF (open bus), not the byte the DMA just read. The DMA-byte
-           model only applies when the CPU reads the DMA's current source
-           address itself, which dmaConflict() already excludes (a == s). */
-        if (!g.cgb) v = 0xFF;
-        else if (g.cgb && busOf(a) == 0 && g.dmaSrc >= 0xE000) v = 0xFF;
+        /* Bus-match model, DMG included: a CPU read on the bus the DMA is
+           using sees the byte the DMA just read (dmaSrc - 1), including
+           instruction fetches. Public bus models agree on this shape
+           (external bus = ROM / cart RAM / DMG WRAM, video bus = VRAM);
+           Pan Docs is silent on the conflict read value itself. This
+           replaces the old DMG-only $FF (open bus) special case, which
+           rested on a test expectation with no hardware record behind it
+           and contradicted bully DMG. Not a hardware proof: a
+           hardware-derived record of a WRAM-source transfer with a CPU
+           WRAM read returning $FF would refute this and revive a
+           source/access-type split. */
+        if (g.cgb && busOf(a) == 0 && g.dmaSrc >= 0xE000) v = 0xFF;
         else v = busRead(dmaConflictAddr(a));
     } else v = busRead(a);
     /* Phase 8: watchpoint (read). The read already happened; the stop
