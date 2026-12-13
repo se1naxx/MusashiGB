@@ -352,7 +352,18 @@ typedef struct {
        reserved[] (1 byte) so sizeof(GB) is unchanged (274888); no
        save-state size change. */
     uint8_t stopMode;
-    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8];
+    /* CGB undocumented $FF74 (bully GBC, 2026-12-14): in CGB mode all
+       bits read/write with initial value $00 (Pan Docs); in non-CGB
+       modes it reads $FF and writes are dropped, so the compat path
+       below deliberately does not touch this field. Carved from
+       reserved[] (1 byte) so sizeof(GB) is unchanged; emu_reset's
+       memset(&g, 0) gives the $00 power-on initial value on both ROM
+       load (emu_load_rom -> emu_reset) and reset, and old save states
+       hold 0 at this byte, matching the initial value. Falsification:
+       a hardware-derived record showing $FF74 reads $FF or does not
+       retain writes in CGB mode. */
+    uint8_t cgb74;
+    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1];
 } GB;
 
 /* The host reads g.mbc out of save states at a fixed offset (cart.go
@@ -3224,6 +3235,7 @@ static uint8_t ioRead(uint16_t a) {
         case 0xFF70: return (uint8_t)(0xF8 | g.svbk);
         case 0xFF72: return g.cgb72; /* Phase 5: CGB undocumented R/W (unused_hwio-C) */
         case 0xFF73: return g.cgb73;
+        case 0xFF74: return g.cgb74; /* CGB mode only; compat reads $FF (see field) */
         case 0xFF75: return (uint8_t)((g.cgb75 & 0x70) | 0x8F);
         case 0xFF76: return (uint8_t)((chanDigital(1) << 4) | chanDigital(0));
         case 0xFF77: return (uint8_t)((chanDigital(3) << 4) | chanDigital(2));
@@ -3415,6 +3427,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
         case 0xFF4F: g.vbk = v & 1; return;
         case 0xFF72: g.cgb72 = v; return; /* Phase 5: CGB undocumented R/W (unused_hwio-C) */
         case 0xFF73: g.cgb73 = v; return;
+        case 0xFF74: g.cgb74 = v; return; /* CGB mode only; compat drops writes */
         case 0xFF75: g.cgb75 = v; return;
         case 0xFF51: g.hdmaSrc = (uint16_t)((g.hdmaSrc & 0x00F0) | (v << 8)); return;
         case 0xFF52: g.hdmaSrc = (uint16_t)((g.hdmaSrc & 0xFF00) | (v & 0xF0)); return;
