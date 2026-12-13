@@ -4677,14 +4677,21 @@ static void bootLogoVram(void) {
 }
 
 /* Core Phase 7: per-hardware JOYP select (P14/P15). DMG0/DMG/MGB select
-   both lines at power-on (JOYP=$CF); SGB/SGB2/CGB/AUTO leave both
-   deselected (JOYP=$FF, current behaviour). */
+   both lines at power-on (JOYP=$CF, Pan Docs Power-Up Sequence).
+   HW_AUTO with a non-CGB, non-SGB cartridge does the same: AUTO used to
+   leave both lines deselected (JOYP=$FF) even though it otherwise ran
+   the DMG post-boot state, which was the JOYP half of the
+   boot_hwio-dmgABCmgb mismatch (the other half was the boot chime,
+   see hwPlaysBootSound). SGB/SGB2, explicit CGB, AUTO+CGB and
+   AUTO+SGB-flagged keep both lines deselected (JOYP=$FF), unchanged. */
 static uint8_t hwJoypSel(void) {
     switch (hwSelect) {
     case HW_DMG0:
     case HW_DMG:
     case HW_MGB:
         return 0x00;
+    case HW_AUTO:
+        return (!g.cgb && !sgbActive()) ? 0x00 : 0x30;
     default:
         return 0x30;
     }
@@ -4741,24 +4748,38 @@ static uint16_t sgbDivc0(void) {
    (divc0=0x1830, centre of the boot_div-dmg0 window [0x182E, 0x1831],
    PASS confirmed by measurement in Phase 6); SGB/SGB2 use the
    header-dependent value above (boot_div-S and boot_div2-S PASS);
-   CGB boots with DIV=$1F at the bully TestDIV read (divc0=0x1E38,
-   centre of the window [0x1DB8, 0x1EB7] that yields $1F after the
-   test's VBlank wait; the CGB boot ROM leaves DIV lower than DMG's
-   $AD, and the old shared 0xABCC read $AD on CGB, failing TestDIV);
-   all others keep the current
-   0xABCC (DMG ABC value, boot_div-dmgABCmgb PASS). */
+   CGB hardware with a CGB cartridge boots with DIV=$1F at the bully
+   TestDIV read (divc0=0x1E38, centre of the window [0x1DB8, 0x1EB7]
+   that yields $1F after the test's VBlank wait; the CGB boot ROM
+   leaves DIV lower than DMG's $AD, and the old shared 0xABCC read $AD
+   on CGB, failing TestDIV). CGB hardware with a DMG cartridge (the
+   compatibility boot path) takes a different value, divc0=0x2677:
+   boot_div-cgbABCDE passes only for divc0 in [0x2676, 0x2679] (1-T
+   sweep, 2026-12-14), and no single value satisfies both that window
+   and bully GBC, so the two CGB boot paths are separated by the
+   cartridge header. Caveat: Pan Docs leaves the CGB DIV value
+   header/input dependent ("??"), so 0x2677 is the compatibility-path
+   value for this header, not a proven constant for every DMG
+   cartridge; a hardware-derived boot_div record for a DMG cartridge
+   with a different header landing outside [0x2676, 0x2679] would
+   refute the constant form and call for a header-dependent model.
+   All others keep 0xABCC (DMG ABC value, boot_div-dmgABCmgb PASS). */
 static uint16_t hwDivc0(void) {
     if (hwSelect == HW_DMG0) return 0x1830;
     if (hwSelect == HW_SGB || hwSelect == HW_SGB2) return sgbDivc0();
-    if (hwSelect == HW_CGB || hwSelect == HW_CGB_C || hwSelect == HW_CGB_D) return 0x1E38;
+    if (hwSelect == HW_CGB || hwSelect == HW_CGB_C || hwSelect == HW_CGB_D)
+        return (rom[0x143] & 0x80) ? 0x1E38 : 0x2677;
     if (hwSelect == HW_AUTO && g.cgb) return 0x1E38;
     return 0xABCC;
 }
 
 /* Core Phase 7: per-hardware boot chime. HW_SGB/HW_SGB2 play no sound
    (NR52=$F0, the SGB boot ROM plays no sound). DMG0/DMG/MGB/CGB trigger
-   CH1 (NR52=$F1, the DMG/CGB boot ROMs play the "ba-ding"). HW_AUTO keeps
-   the current behaviour (DMG=$F0, CGB=$F1) so boot_hwio-S stays PASS. */
+   CH1 (NR52=$F1, the DMG/CGB boot ROMs play the "ba-ding", Pan Docs
+   Power-Up Sequence AUDENA=$F1). HW_AUTO does the same except for an
+   SGB-flagged cartridge, which keeps NR52=$F0 so boot_hwio-S stays
+   PASS; AUTO+DMG used to skip the chime ($F0), which was the NR52
+   half of the boot_hwio-dmgABCmgb mismatch. */
 static int hwPlaysBootSound(void) {
     switch (hwSelect) {
     case HW_SGB:
@@ -4772,7 +4793,7 @@ static int hwPlaysBootSound(void) {
     case HW_CGB_D:
         return 1;
     default: /* HW_AUTO */
-        return g.cgb;
+        return !sgbActive();
     }
 }
 
@@ -4875,10 +4896,10 @@ EXPORT void emu_reset(void) {
      * NR14=$87, freq $7C1) so the post-boot state matches real hardware.
      * Read-back values stay correct via AMASK (NR11=$BF, NR13=$FF,
      * NR14=$BF). Per-hardware (Core Phase 7): the SGB boot ROM plays no
-     * sound (NR52=$F0), and HW_AUTO keeps the current behaviour (DMG=$F0,
-     * CGB=$F1) so boot_hwio-S stays PASS. Placed before the boot-sequence
-     * block so a real boot ROM (which triggers the sound itself) undoes
-     * it via apuWrite($FF26, $00). */
+     * sound (NR52=$F0), and HW_AUTO triggers it too except for an
+     * SGB-flagged cartridge (boot_hwio-S stays PASS). Placed before
+     * the boot-sequence block so a real boot ROM (which triggers the
+     * sound itself) undoes it via apuWrite($FF26, $00). */
     if (hwPlaysBootSound()) {
         apuWrite(0xFF11, 0x80);
         apuWrite(0xFF13, 0xC1);
