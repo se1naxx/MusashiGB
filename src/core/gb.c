@@ -2611,12 +2611,14 @@ static void frameSeq(void) {
             c->envTimer = (c->envTimer - 1) & 7;
         }
     }
-    if (s == 7) {
-        /* H1: the volume ticks only if the clock was armed on the rising
+    {
+        /* V1: an armed envelope clock ticks at the next DIV-APU falling
+           edge, regardless of the frame-sequencer step (the old s == 7
+           gate dropped one tick in the nrx2 speed-change rows). The
+           volume still ticks only if the clock was armed on the rising
            DIV-APU edge (SameBoy secondary event). Clearing the clock
            applies the lock recorded at arming time; a locked envelope
-           never ticks again until retrigger. Tick times are unchanged
-           from the old immediate model (same falling edge). */
+           never ticks again until retrigger. */
         static const int envCh[3] = {0, 1, 3};
         for (int k = 0; k < 3; k++) {
             Chan *c = &g.ch[envCh[k]];
