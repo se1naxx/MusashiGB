@@ -235,6 +235,7 @@ const (
 	MB_ICONERROR       = 0x10
 	MB_ICONQUESTION    = 0x20
 	MB_ICONINFORMATION = 0x40
+	MB_SETFOREGROUND   = 0x10000
 
 	IDYES = 6
 
@@ -551,14 +552,14 @@ type rawInputDevice struct {
 }
 
 func msgBox(hwnd uintptr, text, caption string, flags uintptr) {
-	pMessageBoxW.Call(hwnd, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16(caption))), flags)
+	pMessageBoxW.Call(hwnd, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16(caption))), flags|MB_SETFOREGROUND)
 }
 
 // msgBoxYesNo shows a Yes/No confirmation dialog and reports whether
 // the user pressed Yes (used before destructive actions such as a
 // save restore, which overwrites the cartridge's save).
 func msgBoxYesNo(hwnd uintptr, text, caption string) bool {
-	r, _, _ := pMessageBoxW.Call(hwnd, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16(caption))), MB_YESNO|MB_ICONQUESTION)
+	r, _, _ := pMessageBoxW.Call(hwnd, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16(caption))), MB_YESNO|MB_ICONQUESTION|MB_SETFOREGROUND)
 	return r == IDYES
 }
 

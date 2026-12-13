@@ -546,6 +546,17 @@ func dumpSaveUnique(rom []byte, base string, cgb bool) (string, error) {
 // message on a save-dump success (the save is already loaded into
 // the core by the dump goroutine), a message box on failure (silent
 // for a user-initiated cancel).
+
+// dumpDialogOwner returns the dump window as dialog owner when it
+// exists, so completion dialogs stay above it instead of appearing
+// behind Explorer; falls back to the main window.
+func dumpDialogOwner() uintptr {
+	if app.dumpWin != 0 {
+		return app.dumpWin
+	}
+	return app.hwnd
+}
+
 func dumpTick() {
 	snap := dumpSess.snapshot()
 	if app.dumpWin != 0 {
@@ -567,7 +578,7 @@ func dumpTick() {
 		case dumpKindRestore:
 			title = L("セーブデータの書き戻し")
 		}
-		msgBox(app.hwnd, snap.err.Error(), title, MB_ICONERROR)
+		msgBox(dumpDialogOwner(), snap.err.Error(), title, MB_ICONERROR)
 		return
 	}
 	if snap.kind == dumpKindSave {
@@ -582,7 +593,7 @@ func dumpTick() {
 		}
 		if err != nil {
 			logf("dump save: save failed: %v", err)
-			msgBox(app.hwnd, fmt.Sprintf(L("セーブデータの保存に失敗しました: %v"), err), L("セーブデータの吸い出し"), MB_ICONERROR)
+			msgBox(dumpDialogOwner(), fmt.Sprintf(L("セーブデータの保存に失敗しました: %v"), err), L("セーブデータの吸い出し"), MB_ICONERROR)
 			return
 		}
 		logf("dump save: saved %s (%d bytes, loaded into core: %v)", destPath, len(save), loaded)
@@ -591,8 +602,8 @@ func dumpTick() {
 				// 通信プレイ中はリセットを出さない。1P だけリセット
 				// するとリンクが壊れるため。今までどおりの表示にし、
 				// リセットは出さない（次に ROM を開いたときに反映）。
-				msgBox(app.hwnd, fmt.Sprintf(L("セーブデータを吸い出して、読み込んでいるゲームに反映しました（%d バイト）。\n%s"), snap.received, snap.savedPath), L("セーブデータの吸い出し"), MB_ICONINFORMATION)
-			} else if msgBoxYesNo(app.hwnd, fmt.Sprintf(L("セーブデータを吸い出しました（%d バイト）。\nゲームは起動したときにセーブを読み込むため、今のままでは吸い出したセーブは反映されません。\nゲームをリセットして、吸い出したセーブで始めますか？"), snap.received), L("セーブデータの吸い出し")) {
+				msgBox(dumpDialogOwner(), fmt.Sprintf(L("セーブデータを吸い出して、読み込んでいるゲームに反映しました（%d バイト）。\n%s"), snap.received, snap.savedPath), L("セーブデータの吸い出し"), MB_ICONINFORMATION)
+			} else if msgBoxYesNo(dumpDialogOwner(), fmt.Sprintf(L("セーブデータを吸い出しました（%d バイト）。\nゲームは起動したときにセーブを読み込むため、今のままでは吸い出したセーブは反映されません。\nゲームをリセットして、吸い出したセーブで始めますか？"), snap.received), L("セーブデータの吸い出し")) {
 				// リセット：idReset と同じ手順だが writeSRAM() は
 				// 呼ばない。dumpSaveFile が書いたばかりのファイルを
 				// 同じ内容で上書きするだけの無駄な書き込みになるため。
@@ -603,10 +614,10 @@ func dumpTick() {
 				audioLogInvalidate() // new game state: no false changes in the audio log
 				showOSD(L("リセットしました"))
 			} else {
-				msgBox(app.hwnd, fmt.Sprintf(L("セーブデータを吸い出しました（%d バイト）。\n%s\nファイルは更新済みです。次に ROM を開いたときに反映されます。"), snap.received, snap.savedPath), L("セーブデータの吸い出し"), MB_ICONINFORMATION)
+				msgBox(dumpDialogOwner(), fmt.Sprintf(L("セーブデータを吸い出しました（%d バイト）。\n%s\nファイルは更新済みです。次に ROM を開いたときに反映されます。"), snap.received, snap.savedPath), L("セーブデータの吸い出し"), MB_ICONINFORMATION)
 			}
 		} else {
-			msgBox(app.hwnd, fmt.Sprintf(L("セーブデータを吸い出しました（%d バイト）。\n%s\n吸い出し中に別のROMが読み込まれたため、ゲームへの反映はしていません。ROMを開き直すと反映されます。"), snap.received, snap.savedPath), L("セーブデータの吸い出し"), MB_ICONINFORMATION)
+			msgBox(dumpDialogOwner(), fmt.Sprintf(L("セーブデータを吸い出しました（%d バイト）。\n%s\n吸い出し中に別のROMが読み込まれたため、ゲームへの反映はしていません。ROMを開き直すと反映されます。"), snap.received, snap.savedPath), L("セーブデータの吸い出し"), MB_ICONINFORMATION)
 		}
 		return
 	}
@@ -615,7 +626,7 @@ func dumpTick() {
 		// re-dump matched every byte sent. The .sav file on disk is
 		// unchanged (it was only read) and the cart's previous save
 		// is in .sav.bak.
-		msgBox(app.hwnd, fmt.Sprintf(L("セーブデータをカートリッジに書き戻しました（%d バイト）。\n書き戻し後の確認（再吸い出し・全バイト比較）も一致しました。\nカートの以前のセーブは %s.bak に退避してあります。"), snap.received, snap.savedPath), L("セーブデータの書き戻し"), MB_ICONINFORMATION)
+		msgBox(dumpDialogOwner(), fmt.Sprintf(L("セーブデータをカートリッジに書き戻しました（%d バイト）。\n書き戻し後の確認（再吸い出し・全バイト比較）も一致しました。\nカートの以前のセーブは %s.bak に退避してあります。"), snap.received, snap.savedPath), L("セーブデータの書き戻し"), MB_ICONINFORMATION)
 		return
 	}
 	// 100%: the dump is complete.
@@ -632,7 +643,7 @@ func dumpTick() {
 	// with, so this prompt is the escape hatch. The buttons are the
 	// system Yes/No (msgBoxYesNo): Yes opens the ROM, No leaves
 	// the game running and remembers the ROM in the recent list.
-	if msgBoxYesNo(app.hwnd, fmt.Sprintf(L("ROM を吸い出しました（%s）。今すぐ開きますか？\n開くと、今のゲームを閉じます（通信プレイ中なら通信も終了します）。"), snap.savedPath), L("ROM吸い出し")) {
+	if msgBoxYesNo(dumpDialogOwner(), fmt.Sprintf(L("ROM を吸い出しました（%s）。今すぐ開きますか？\n開くと、今のゲームを閉じます（通信プレイ中なら通信も終了します）。"), snap.savedPath), L("ROM吸い出し")) {
 		loadROM(snap.savedPath)
 	} else {
 		// The ROM is already saved; remember it so it can be

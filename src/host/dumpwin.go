@@ -275,6 +275,10 @@ func openDumpWindowFor(plugin *dumperPlugin) {
 	dumpRefreshPorts()
 	dumpApplyPluginMode()
 	dumpRefreshWindow(dumpSess.snapshot())
+	// Foreground on first creation too, matching the re-show path
+	// above; without this the window can open behind Explorer.
+	pShowWindow.Call(app.dumpWin, SW_SHOW)
+	pSetForegroundWindow.Call(app.dumpWin)
 }
 
 // dumpApplyPluginMode shows or hides the dump window's controls for
