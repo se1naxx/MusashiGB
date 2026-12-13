@@ -2872,8 +2872,17 @@ static void apuWrite(uint16_t a, uint8_t v) {
             int lf = (int)(((g.cycles - g.apuOnCyc) >> 1) & 1);
             int dly = g.dbl ? (wasOff ? 12 + 2 * lf : 8 - 2 * lf)
                             : (wasOff ? 6 + lf : 4 - lf);
-            c->timer = (2048 - c->freq) * 4 + dly;
+            /* E2b: in double speed, a wasOff trigger exposes its first
+               duty sample one period early, so the first timer period is
+               just the trigger delay. chSupp bit(i+2) marks that this
+               trigger's first expiry must not advance dutyPos; it is
+               reassigned on every square trigger below, so it cannot leak
+               across retrigger, DAC-off, or power-off. The hardware
+               mechanism is not yet identified. */
+            c->timer = (wasOff && g.dbl) ? dly : (2048 - c->freq) * 4 + dly;
             if (wasOff && c->on) g.chSupp |= (1 << i);
+            if (wasOff && c->on && g.dbl) g.chSupp |= (1 << (i + 2));
+            else g.chSupp &= ~(1 << (i + 2));
             envTrigger(c, g.aregs[i == 0 ? 2 : 7]);
             if (i == 0) {
                 c->shadow = c->freq;
@@ -2956,7 +2965,11 @@ static void apuTick(void) {
             while (c->timer <= 0) {
                 c->timer += (2048 - c->freq) * 4;
                 c->duty = c->pendDuty;
-                c->dutyPos = (c->dutyPos + 1) & 7;
+                /* E2b: the first expiry after a double-speed wasOff
+                   trigger exposes the current dutyPos instead of
+                   advancing it (see trigger site). */
+                if (g.chSupp & (1 << (i + 2))) g.chSupp &= ~(1 << (i + 2));
+                else c->dutyPos = (c->dutyPos + 1) & 7;
                 g.chSupp &= ~(1 << i); /* Phase 5: first duty step ends trigger suppression */
             }
         }
