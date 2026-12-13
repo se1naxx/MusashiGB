@@ -1146,6 +1146,15 @@ func loadState() {
 		showOSD(fmt.Sprintf(L("スロット%d は空です"), app.cfg.Slot))
 		return
 	}
+	// A state whose size differs from the current core state size was
+	// saved by a version with a different state format (for example
+	// before the v0.8.9a APU state change). Say so plainly instead of
+	// the generic load-failure OSD, so the reason is not a mystery.
+	if want := int(p.Call("emu_state_size")); want > 0 && len(b) != want {
+		logf("load state slot %d refused: state size %d, current format %d (different version)", app.cfg.Slot, len(b), want)
+		msgBox(app.hwnd, L("このステートは別のバージョンの形式のため読み込めません。\nセーブステートの形式が変わったため、旧バージョンで保存したステートはこのバージョンでは使えません。必要な場合は、保存したバージョンで読み込んでください。"), L("ステートの読み込み"), MB_ICONERROR)
+		return
+	}
 	// A state saved with a cartridge extension (g.mbc == 7) cannot be
 	// loaded without that extension: the core would run it as ROM-only
 	// and the cartridge banks would break. Refuse, and point at the
