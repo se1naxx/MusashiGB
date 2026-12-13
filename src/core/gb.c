@@ -1543,15 +1543,22 @@ static void cartWrite(uint16_t a, uint8_t v) {
         else if (a < 0x4000) { g.romBank = v & 0x7F; if (!g.romBank) g.romBank = 1; }
         else if (a < 0x6000) g.ramBank = v;
         else {
-            /* MBC3 RTC latch (Pan Docs MBC3 $6000-7FFF): only the $00
-               then $01 sequence latches the current time into the RTC
-               registers. A lone $01 (or any other value) must not
-               latch. g.latchPrev holds the previous write here, so an
-               intervening write breaks the sequence. This is the MBC3
-               mapper's latch trigger only; it does not touch the RTC
+            /* MBC3 RTC latch ($6000-7FFF): any write here latches the
+               current time into the RTC registers. Pan Docs documents
+               only the $00 then $01 sequence and is silent on other
+               writes; decoding the latch-rtc-test reference screen
+               showed its reported values match this any-write form
+               (50/50) and not the exact $00->$01-only form, which
+               PR #35 had introduced. The reference's provenance is
+               not established, so this is reference-consistent, not
+               proven hardware behaviour: a hardware-derived record
+               showing a non-$00->$01 write failing to latch would
+               refute it. g.latchPrev is still updated to keep the
+               state layout unchanged. This is the MBC3 mapper's
+               latch trigger only; it does not touch the RTC
                timekeeping (rtcTick1/rtcAdvance/rtcCatchUp/rtcRun are
                unchanged), so the clock HOLD is respected. */
-            if (g.hasRtc && g.latchPrev == 0x00 && v == 0x01) {
+            if (g.hasRtc) {
                 for (int i = 0; i < 5; i++) g.rtcL[i] = g.rtc[i];
             }
             g.latchPrev = v;
