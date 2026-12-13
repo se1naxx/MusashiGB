@@ -45,7 +45,7 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #define STATE_MAGIC 0x53424754u /* "TGBS" */
 #define STATE_VERSION 5u      /* v5 = state format (inherited from GBEmu 1.0) */
 #define STATE_MIN_VERSION 5u  /* oldest state version this core can still load */
-#define CORE_VERSION "0.8.8"
+#define CORE_VERSION "0.8.9a"
 /* PPU-register write landing dots (within the write M-cycle). Phase 1
    retune: the M-cycle split strobe (T1) shifts the dot/cycle phase by 2,
    so PPU-register writes land 2 dots later unless these are reduced by 2
@@ -131,7 +131,7 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #endif
 
 typedef struct {
-    int on, dac, len, lenEn, duty, dutyPos, timer, freq;
+    int on, dac, len, lenEn, duty, dutyPos, timer, freq; int pendDuty;
     int vol, envDir, envPer, envTimer;
     /* H1 (0.8.9): envelope zombie mode, CGB-E (SameBoy _nrx2_glitch).
        envClock = clock armed on the rising DIV-APU edge (reload), cleared
@@ -2784,8 +2784,8 @@ static void apuWrite(uint16_t a, uint8_t v) {
             for (int i = 0; i < 4; i++) { g.ch[i].on = 0; g.ch[i].len = g.cgb ? 0 : lens[i]; g.ch[i].lenEn = 0; }
         }
         if (p && !g.power) {
-            g.fsStep = 0;
-            for (int i = 0; i < 4; i++) g.ch[i].dutyPos = 0;
+            g.fsStep = (g.divc & (g.dbl?0x2000:0x1000)) ? 7 : 0;
+            for (int i = 0; i < 4; i++) { g.ch[i].dutyPos = 0; g.ch[i].pendDuty = g.ch[i].duty; }
             /* CH4 counter model: power-on resets the counter state (SameBoy
                GB_apu_init memsets the APU). */
             g.ch4Counter = 0; g.ch4CountDown = 0; g.ch4Align = 0;
@@ -2793,7 +2793,7 @@ static void apuWrite(uint16_t a, uint8_t v) {
             g.ch4DidStep = 0; g.ch4StartedDacDis = 0;
             /* H3 (0.8.9): record APU enable time for the trigger-delay
                phase (see apuOnCyc). */
-            g.apuOnCyc = g.cycles;
+            g.apuOnCyc = g.cycles; g.ch[2].sample = 0;
         }
         g.power = p;
         return;
@@ -2819,7 +2819,7 @@ static void apuWrite(uint16_t a, uint8_t v) {
         break;
     case 0xFF11: case 0xFF16:
         c = &g.ch[a == 0xFF11 ? 0 : 1];
-        c->duty = v >> 6; c->len = 64 - (v & 63);
+        c->pendDuty = v >> 6; c->len = 64 - (v & 63);
         break;
     case 0xFF12: case 0xFF17: case 0xFF21:
         c = &g.ch[a == 0xFF12 ? 0 : a == 0xFF17 ? 1 : 3];
@@ -2951,9 +2951,11 @@ static void apuTick(void) {
     if (g.power) {
         for (int i = 0; i < 2; i++) {
             Chan *c = &g.ch[i];
+            if (!c->on && !g.dbl) continue;
             c->timer -= rt;
             while (c->timer <= 0) {
                 c->timer += (2048 - c->freq) * 4;
+                c->duty = c->pendDuty;
                 c->dutyPos = (c->dutyPos + 1) & 7;
                 g.chSupp &= ~(1 << i); /* Phase 5: first duty step ends trigger suppression */
             }
