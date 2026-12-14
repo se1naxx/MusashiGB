@@ -1,12 +1,13 @@
 MusashiGB Change Log
 ====================
 
-CHANGES IN v0.8.9b (dumper to front, old-state guidance, Muppi included, accuracy; 248/264)
+CHANGES IN v0.8.9b (dumper to front, old-state conversion, Muppi included, accuracy; 248/264)
   - The dumper window and its completion dialog now come to the
     front, so they are less likely to hide behind folders
     (MusashiGB PR #40).
-  - Loading a save state from an older version now shows the reason
-    and guidance (MusashiGB PR #41).
+  - Save states from older versions are now converted to the new
+    format when loaded, and a message says so. The original file is
+    not modified; the next save uses the new format.
   - Muppi is now included, for display and planning checks only.
     Writing to a GB Memory Cartridge is not available yet. Do not
     attempt to write to a real cartridge.
@@ -30,11 +31,11 @@ CHANGES IN v0.8.9b (dumper to front, old-state guidance, Muppi included, accurac
   - Added a notice of non-consent and reservation of rights for AI
     training, automated collection, and reverse engineering
     (MusashiGB PR #42; the MIT License is unchanged).
-  - About save state compatibility
+  - About save states
     The save state format has changed due to changes in the APU
-    internal state (274888 to 274904 bytes). Save states from older
-    versions cannot be loaded. Please keep any save states you need
-    before updating.
+    internal state (274840 bytes in v0.8.8 to 274904 bytes). Older
+    formats are converted when loaded. Files in unsupported formats
+    cannot be loaded.
 
 CHANGES IN v0.8.8 (XInput / DS4 button remapping, PPU timing improvements)
   - XInput and DualShock 4 button assignments can now be changed.

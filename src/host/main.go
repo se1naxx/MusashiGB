@@ -1146,13 +1146,16 @@ func loadState() {
 		showOSD(fmt.Sprintf(L("スロット%d は空です"), app.cfg.Slot))
 		return
 	}
-	// A state whose size differs from the current core state size was
-	// saved by a version with a different state format (for example
-	// before the v0.8.9a APU state change). Say so plainly instead of
-	// the generic load-failure OSD, so the reason is not a mystery.
-	if want := int(p.Call("emu_state_size")); want > 0 && len(b) != want {
-		logf("load state slot %d refused: state size %d, current format %d (different version)", app.cfg.Slot, len(b), want)
-		msgBox(app.hwnd, L("このステートは別のバージョンの形式のため読み込めません。\nセーブステートの形式が変わったため、旧バージョンで保存したステートはこのバージョンでは使えません。必要な場合は、保存したバージョンで読み込んでください。"), L("ステートの読み込み"), MB_ICONERROR)
+	// Known older formats (v0.8.8 and the 0.8.9a candidate) are
+	// converted by the core on load; the original file is left as-is
+	// and the next save writes the current format. Any other size is
+	// an unknown format: say so plainly instead of the generic
+	// load-failure OSD, so the reason is not a mystery.
+	want := int(p.Call("emu_state_size"))
+	converted := isOldStateSize(len(b))
+	if want > 0 && len(b) != want && !converted {
+		logf("load state slot %d refused: state size %d, current format %d (unknown format)", app.cfg.Slot, len(b), want)
+		msgBox(app.hwnd, L("このステートは対応していない形式のため読み込めません。\n別のソフトのステートか、壊れている可能性があります。"), L("ステートの読み込み"), MB_ICONERROR)
 		return
 	}
 	// A state saved with a cartridge extension (g.mbc == 7) cannot be
@@ -1175,15 +1178,23 @@ func loadState() {
 		showOSD(L("このステートは読み込めません（別のROM/バージョン）"))
 		return
 	}
+	if converted {
+		logf("load state slot %d: converted old format (%d bytes) to current (%d bytes)", app.cfg.Slot, len(b), want)
+		msgBox(app.hwnd, L("旧バージョンのステートを、新しい形式に変換して読み込みました。\n元のファイルは変更していません。次にセーブすると新しい形式で保存されます。"), L("ステートの読み込み"), MB_ICONINFORMATION)
+	}
 	app.prev = nil
 	filterResetAll()     // plugin filters: forget the pre-load screen
 	dbgInvalidateMem()   // new state: no false "changed" bytes in the debugger
 	audioLogInvalidate() // new state: no false changes in the audio log
 	if app.p2 != nil {
-		loaded2, refused2 := loadState2(app.cfg.Slot)
+		loaded2, refused2, converted2 := loadState2(app.cfg.Slot)
 		if loaded2 {
 			app.p2.prev = nil
-			showOSD(fmt.Sprintf(L("スロット%d の 1P・2P をロードしました"), app.cfg.Slot))
+			if converted2 {
+				showOSD(fmt.Sprintf(L("スロット%d の 1P・2P をロードしました（旧形式を変換）"), app.cfg.Slot))
+			} else {
+				showOSD(fmt.Sprintf(L("スロット%d の 1P・2P をロードしました"), app.cfg.Slot))
+			}
 		} else if refused2 {
 			showOSD(fmt.Sprintf(L("スロット%d をロードしました（2P側のステートは拡張が必要です）"), app.cfg.Slot))
 		} else {

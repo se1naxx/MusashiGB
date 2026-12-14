@@ -6,11 +6,12 @@ Author: KuroiLoliko (MusashiGBProject) - otayori@kuroiloliko.com
 
 Honest to the hardware's quirks.
 
-About save state compatibility
+About save states
   In 0.8.9b, the save state format has changed due to changes in the
-  APU internal state (274888 to 274904 bytes). Save states from older
-  versions cannot be loaded. Please keep any save states you need
-  before updating.
+  APU internal state (274840 bytes in v0.8.8 to 274904 bytes). Save
+  states from older versions are converted to the new format when
+  loaded. The original file is not modified; the next save uses the
+  new format.
 
 IMPORTANT: ABOUT MUPPI
   Muppi is included for display and planning checks only. Writing to a
@@ -19,8 +20,8 @@ IMPORTANT: ABOUT MUPPI
 
 MAIN CHANGES IN v0.8.9b
   - The dumper window and its completion dialog now come to the front.
-  - Loading a save state from an older version now shows the reason
-    and guidance.
+  - Save states from older versions are converted to the new format
+    when loaded; the original file is left unchanged.
   - Muppi is now included (display and planning checks only; writing
     is not available yet).
   - Fine sound timing, power-on initial values, the clock latch, and
@@ -108,7 +109,7 @@ FEATURES
     A filter plugin (filter_*.dll)
     adds its name and variants to the View > Filter menu
   - Pop reduction for clicks when channels switch (can be turned off for exact hardware sound)
-  - Save state format is v5; in 0.8.9b the size changed, so states from older versions (including GBEmu 1.0) cannot be loaded
+  - Save state format is v5; in 0.8.9b the size changed, and states from older versions are converted on load
   - ROM Debug menu: a live debugger (disassembly, registers, memory view,
     up to 16 breakpoints and 8 watchpoints, including I/O registers) and a live
     audio log (NR52 and per-channel state plus an NR write log, read-only)

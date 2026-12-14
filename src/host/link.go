@@ -373,22 +373,23 @@ func saveState2(slot int) error {
 	return os.WriteFile(statePath(slot)+linkStateSuffix(), buf, 0644)
 }
 
-func loadState2(slot int) (loaded, refused bool) {
+func loadState2(slot int) (loaded, refused, converted bool) {
 	p := app.p2
 	b, err := os.ReadFile(statePath(slot) + linkStateSuffix())
 	if err != nil || len(b) == 0 {
-		return false, false
+		return false, false, false
 	}
 	// Same guard as loadState (1P): a state saved with a cartridge
-	// extension cannot be loaded without it.
+	// extension cannot be loaded without it. Known older formats are
+	// converted by the core, as on the 1P side.
 	if mbc, ok := stateMBC(b, p.core.Call("emu_state_size")); ok && mbc == cartMBCExternal && p.cartExt == nil {
 		logf("load state 2P slot %d refused: state needs a cartridge extension (mbc=7), none attached", slot)
-		return false, true
+		return false, true, false
 	}
 	if p.core.Call("emu_state_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b))) == 0 {
-		return false, false
+		return false, false, false
 	}
-	return true, false
+	return true, false, isOldStateSize(len(b))
 }
 
 // pickROM shows the open dialog and returns the chosen path ("" if cancelled).
