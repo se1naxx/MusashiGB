@@ -17,6 +17,16 @@ IMPORTANT: ABOUT MUPPI
   GB Memory Cartridge is not available yet. Do not attempt to write to
   a real cartridge.
 
+MAIN CHANGES IN v0.8.9b
+  - The dumper window and its completion dialog now come to the front.
+  - Loading a save state from an older version now shows the reason
+    and guidance.
+  - Muppi is now included (display and planning checks only; writing
+    is not available yet).
+  - Fine sound timing, power-on initial values, the clock latch, and
+    reads during DMA are closer to real hardware. Shootout: 248/264
+    (see ACCURACY below).
+
 FOLDERS
   MusashiGB.exe        the program
   plugins\gb.dll   Game Boy / Game Boy Color emulation core (plugin)

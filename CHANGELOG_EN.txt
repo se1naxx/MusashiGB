@@ -1,9 +1,19 @@
 MusashiGB Change Log
 ====================
 
-CHANGES IN v0.8.9b (APU boundaries, power-on values, DMA conflict reads; 248/264)
-  - Fixed APU envelope and duty boundary timing, the MBC3 RTC latch,
-    the undocumented CGB register $FF74, power-on initial values
+CHANGES IN v0.8.9b (dumper to front, old-state guidance, Muppi included, accuracy; 248/264)
+  - The dumper window and its completion dialog now come to the
+    front, so they are less likely to hide behind folders
+    (MusashiGB PR #40).
+  - Loading a save state from an older version now shows the reason
+    and guidance (MusashiGB PR #41).
+  - Muppi is now included, for display and planning checks only.
+    Writing to a GB Memory Cartridge is not available yet. Do not
+    attempt to write to a real cartridge.
+  - Fine sound timing, power-on initial values, the clock latch,
+    and reads during DMA are closer to real hardware. In detail:
+    APU envelope and duty boundary timing, the MBC3 RTC latch, the
+    undocumented CGB register $FF74, power-on initial values
     (JOYP, boot sound, and CGB compatibility DIV), and DMG OAM DMA
     conflict reads. Measured against the GB Emulator Shootout
     official manifest (all 264 rows) by reproducing the official
@@ -17,13 +27,6 @@ CHANGES IN v0.8.9b (APU boundaries, power-on values, DMA conflict reads; 248/264
     not implemented as a matter of policy. Some APU work (sweep /
     Group C) remains on hold and is not in this version. One more
     row toward 249 awaits real-hardware measurement.
-  - Muppi is included for display and planning checks only. Writing
-    to a GB Memory Cartridge is not available yet. Do not attempt to
-    write to a real cartridge.
-  - The dumper window and its completion dialog now come to the
-    front (MusashiGB PR #40).
-  - Loading a save state from an older version now shows the reason
-    and guidance (MusashiGB PR #41).
   - Added a notice of non-consent and reservation of rights for AI
     training, automated collection, and reverse engineering
     (MusashiGB PR #42; the MIT License is unchanged).
