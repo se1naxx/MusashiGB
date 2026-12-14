@@ -1,15 +1,21 @@
 [Language / 言語] Help (ヘルプ) > Language / 言語 switches between English and 日本語. 日本語の説明: README.txt
 
-MusashiGB v0.8.8 - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
+MusashiGB v0.8.9b - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
 Author: KuroiLoliko (MusashiGBProject) - otayori@kuroiloliko.com
 =======================================================================================
 
 Honest to the hardware's quirks.
 
 About save state compatibility
-  In 0.8.8, the save state format has changed due to changes in the
-  PPU internal state. Save states from 0.8.7.5a or earlier cannot be
-  loaded. Please keep any save states you need before updating.
+  In 0.8.9b, the save state format has changed due to changes in the
+  APU internal state (274888 to 274904 bytes). Save states from older
+  versions cannot be loaded. Please keep any save states you need
+  before updating.
+
+IMPORTANT: ABOUT MUPPI
+  Muppi is included for display and planning checks only. Writing to a
+  GB Memory Cartridge is not available yet. Do not attempt to write to
+  a real cartridge.
 
 FOLDERS
   MusashiGB.exe        the program
@@ -92,7 +98,7 @@ FEATURES
     A filter plugin (filter_*.dll)
     adds its name and variants to the View > Filter menu
   - Pop reduction for clicks when channels switch (can be turned off for exact hardware sound)
-  - Save state format is v5 (same as GBEmu 1.0); GBEmu 1.0 states still load
+  - Save state format is v5; in 0.8.9b the size changed, so states from older versions (including GBEmu 1.0) cannot be loaded
   - ROM Debug menu: a live debugger (disassembly, registers, memory view,
     up to 16 breakpoints and 8 watchpoints, including I/O registers) and a live
     audio log (NR52 and per-channel state plus an NR write log, read-only)
@@ -126,6 +132,16 @@ ACCURACY
   Mealybug in CGB mode was measured separately: CGB-C 11/20, CGB-D 17/20.
   Of the 5 remaining Mooneye FAILs, intr_2_mode0_timing_sprites (#38)
   is still unsolved.
+  GB Emulator Shootout (official manifest, all 264 rows, 2026-12-14):
+  Official 248/264 (PASS+INFO), Strict 245/261 (PASS only). This was
+  measured by reproducing the official verdicts and driving the core
+  headlessly; it was not a run of the official harness itself. The
+  stages were 213/264 on the base, 239/264 for the v0.8.9a candidate,
+  and 248/264 for v0.8.9b (+9 from the candidate, 0 regressions;
+  +46 from v0.8.8's 202/264). Four of the remaining 16 FAIL rows are
+  oam_bug, intentionally not implemented as a matter of policy. Some
+  APU work (sweep / Group C) remains on hold and is not in this
+  version. One more row toward 249 awaits real-hardware measurement.
   Passes Blargg's cpu_instrs, instr_timing, mem_timing, mem_timing-2, halt_bug,
   dmg_sound (DMG), cgb_sound and interrupt_time (CGB), and matches dmg-acid2 pixel for pixel.
   The PPU draws dot by dot (pixel FIFO) so mid-scanline palette/scroll/window changes appear

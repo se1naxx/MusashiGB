@@ -1,6 +1,38 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.8.9b (APU boundaries, power-on values, DMA conflict reads; 248/264)
+  - Fixed APU envelope and duty boundary timing, the MBC3 RTC latch,
+    the undocumented CGB register $FF74, power-on initial values
+    (JOYP, boot sound, and CGB compatibility DIV), and DMG OAM DMA
+    conflict reads. Measured against the GB Emulator Shootout
+    official manifest (all 264 rows) by reproducing the official
+    verdicts and driving the core headlessly: Official 248/264,
+    Strict 245/261 (2026-12-14, main 1d65070). The stages were
+    213/264 on the base, 239/264 for the v0.8.9a candidate, and
+    248/264 for v0.8.9b (+9 from the candidate, MusashiGB PRs
+    #43-#48, 0 regressions; +46 from v0.8.8's 202/264). This was
+    not a run of the official harness itself.
+  - Four of the remaining 16 FAIL rows are oam_bug, intentionally
+    not implemented as a matter of policy. Some APU work (sweep /
+    Group C) remains on hold and is not in this version. One more
+    row toward 249 awaits real-hardware measurement.
+  - Muppi is included for display and planning checks only. Writing
+    to a GB Memory Cartridge is not available yet. Do not attempt to
+    write to a real cartridge.
+  - The dumper window and its completion dialog now come to the
+    front (MusashiGB PR #40).
+  - Loading a save state from an older version now shows the reason
+    and guidance (MusashiGB PR #41).
+  - Added a notice of non-consent and reservation of rights for AI
+    training, automated collection, and reverse engineering
+    (MusashiGB PR #42; the MIT License is unchanged).
+  - About save state compatibility
+    The save state format has changed due to changes in the APU
+    internal state (274888 to 274904 bytes). Save states from older
+    versions cannot be loaded. Please keep any save states you need
+    before updating.
+
 CHANGES IN v0.8.8 (XInput / DS4 button remapping, PPU timing improvements)
   - XInput and DualShock 4 button assignments can now be changed.
     Until now only DirectInput devices could be remapped. In the
