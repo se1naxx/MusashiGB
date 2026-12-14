@@ -2,6 +2,7 @@ MusashiGB Change Log
 ====================
 
 CHANGES IN v0.8.9b (dumper to front, old-state conversion, Muppi included, accuracy; 248/264)
+  We planned to release v0.8.9a first, but development moved faster than expected, so a was not published and only v0.8.9b is being released. The changes planned for a are included in b.
   - The dumper window and its completion dialog now come to the
     front, so they are less likely to hide behind folders
     (MusashiGB PR #40).
@@ -19,11 +20,9 @@ CHANGES IN v0.8.9b (dumper to front, old-state conversion, Muppi included, accur
     conflict reads. Measured against the GB Emulator Shootout
     official manifest (all 264 rows) by reproducing the official
     verdicts and driving the core headlessly: Official 248/264,
-    Strict 245/261 (2026-12-14, main 1d65070). The stages were
-    213/264 on the base, 239/264 for the v0.8.9a candidate, and
-    248/264 for v0.8.9b (+9 from the candidate, MusashiGB PRs
-    #43-#48, 0 regressions; +46 from v0.8.8's 202/264). This was
-    not a run of the official harness itself.
+    Strict 245/261 (2026-12-14, main 1d65070), +46 from
+    v0.8.8's 202/264 with 0 regressions. This was not a run of the
+    official harness itself.
   - Four of the remaining 16 FAIL rows are oam_bug, intentionally
     not implemented as a matter of policy. Some APU work (sweep /
     Group C) remains on hold and is not in this version. One more

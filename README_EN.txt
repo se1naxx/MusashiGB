@@ -19,6 +19,7 @@ IMPORTANT: ABOUT MUPPI
   a real cartridge.
 
 MAIN CHANGES IN v0.8.9b
+  We planned to release v0.8.9a first, but development moved faster than expected, so a was not published and only v0.8.9b is being released. The changes planned for a are included in b.
   - The dumper window and its completion dialog now come to the front.
   - Save states from older versions are converted to the new format
     when loaded; the original file is left unchanged.
@@ -147,9 +148,7 @@ ACCURACY
   Official 248/264 (PASS+INFO), Strict 245/261 (PASS only). This was
   measured by reproducing the official verdicts and driving the core
   headlessly; it was not a run of the official harness itself. The
-  stages were 213/264 on the base, 239/264 for the v0.8.9a candidate,
-  and 248/264 for v0.8.9b (+9 from the candidate, 0 regressions;
-  +46 from v0.8.8's 202/264). Four of the remaining 16 FAIL rows are
+  That is +46 from v0.8.8's 202/264, with 0 regressions. Four of the remaining 16 FAIL rows are
   oam_bug, intentionally not implemented as a matter of policy. Some
   APU work (sweep / Group C) remains on hold and is not in this
   version. One more row toward 249 awaits real-hardware measurement.
