@@ -9,7 +9,8 @@ import "fmt"
 // A pure decode of one instruction at addr: read is a byte reader
 // (the core's DebugRead), and the result is the mnemonic plus the
 // instruction length in bytes. Register/condition/ALU names follow
-// the Pan Docs opcode table. Undocumented opcodes ($D3/$DB/$E3/$E4/
+// the Programming Manual ch.4 instruction set (display only; the
+// debugger never writes memory). Undocumented opcodes ($D3/$DB/$E3/$E4/
 // $EB/$EC/$ED/$F4/$FC/$FD) decode as 1-byte "???" forms: the
 // MusashiGB core locks the CPU on them (gb.c step() default:
 // g.locked = 1), so disassembly always matches execution — stepping

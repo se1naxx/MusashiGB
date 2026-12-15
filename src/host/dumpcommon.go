@@ -40,6 +40,13 @@ const dumpHuC3TrailerSize = 264
 var errDumpCancelled = errors.New("dump cancelled")
 
 // gbSRAMSize returns the battery RAM (save) size in bytes from the
+// (dumper/host physical-cartridge handling, not Puppy emulator
+// behaviour: where this differs from the strict core -- RAM size
+// codes 01/05, the ROM+RAM 8 KiB fill, MBC6/MBC7/TAMA5 sizes -- it
+// is retained so a real cartridge's save is not truncated or
+// refused. Those sizes are secondary/physical-device knowledge,
+// not primary-source emulator claims; the core treats 01/05 as
+// unknown and TAMA5/HuC as unimplemented.)
 // header ($0147 cart type, $0149 RAM size code), mirroring core
 // cartInit (gb.c) — except for MBC6/MBC7, where what the device
 // actually streams differs from the core's RAM size (see below). It
@@ -207,9 +214,11 @@ func gbIsCGB(data []byte) bool {
 // (15 bytes) for CGB — $0143 is the CGB flag, not part of the title —
 // or $0134-$0143 (16 bytes) otherwise. This mirrors the firmware
 // (GB.hpp getCartInfo_GB: loop 0x0134..0x0143-x, x=1 for CGB).
-// Note: Pan Docs calls the CGB title 11 chars ($0134-$013E) with a
-// 4-byte manufacturer code at $013F-$0142, but the firmware reads the
-// full $0134-$0142 range, so MusashiGB does the same. Stops at the
+// Note: the Programming Manual v1.1 Appendix 3 sec.10.1 records an
+// 11-char title ($0134-$013E) and a 4-char game code ($013F-$0142),
+// but the firmware reads the full $0134-$0142 range, so MusashiGB
+// does the same for dump filenames (host design, not an emulator
+// behaviour claim). Stops at the
 // first NUL and trims trailing spaces.
 func gbTitle(data []byte) string {
 	if len(data) < 0x144 {
@@ -252,7 +261,10 @@ func gbROMSize(data []byte) (int, bool) {
 // dumped ROM. For MMM01 cartridges (types 0x0B-0x0D), the header at
 // the start of the ROM belongs to the first game (e.g. Dengeki 2,
 // no RAM), while the real header is in the last 32 KB at (ROM size -
-// 32 KB) + 0x100 (Pan Docs). When the header in the last 32 KB has
+// 32 KB) + 0x100 (secondary-source MMM01 layout; the manual's
+// Appendix 3 type table has no MMM01 entry, so this is dumper
+// physical-cartridge handling retained for data protection, not a
+// primary-source emulator claim). When the header in the last 32 KB has
 // cartridge type 0x0B-0x0D, that header's RAM size ($0149) is used
 // instead. The MMM01 header is only trusted when its Nintendo logo
 // and header checksum match; otherwise the start header's size is
@@ -286,7 +298,8 @@ func gbSRAMSizeForDump(data []byte) (int, bool) {
 // For MMM01 cartridges (types 0x0B-0x0D), the header at the start of
 // the ROM belongs to the first game (e.g. Dengeki 2, 512 KB), while
 // the real header is in the last 32 KB at (ROM size - 32 KB) + 0x100
-// (Pan Docs). When the header in the last 32 KB has cartridge type
+// (secondary-source MMM01 layout, as in gbSRAMSizeForDump). When
+// the header in the last 32 KB has cartridge type
 // 0x0B-0x0D, that header's ROM size is used instead. The MMM01
 // header is only trusted when its Nintendo logo and header checksum
 // match, so a corrupt dump cannot smuggle in a wrong size; otherwise

@@ -377,7 +377,8 @@ typedef struct {
        after the TAMA5 state, in the same start-of-reserved region; only
        one cartridge runs at a time, so sharing the region with TAMA5 is
        safe. The last 20 bytes of reserved[] stay MBC7's.
-       Register map (gb-docs-ja, Pan Docs translation): $0000-1FFF selects
+       Register map (secondary-source description, historical only;
+       not an implementation basis in strict Puppy): $0000-1FFF selects
        RAM vs IR mode (0x0E = IR, anything else = RAM; NOT a RAM enable),
        $2000-3FFF is the ROM bank (6-8 bits, direct, 0 stays 0),
        $4000-5FFF is the RAM bank (2-8 bits, direct), $6000-7FFF is
@@ -562,9 +563,14 @@ static int cgbRevD(void) {
     return hwSelect == HW_CGB_D;
 }
 
-/* Post-boot-ROM CPU register state for SGB/SGB2. [A] Pan Docs
-   Power-Up Sequence CPU-register table (SGB/SGB2 columns; the
-   table's non-independent caveat applies). It leaves
+/* Post-boot-ROM CPU register state for SGB/SGB2. UNKNOWN in the
+   strict no-Pan-Docs Puppy: the Programming Manual does not record
+   the register values the SGB system program leaves at $0100, and
+   no other primary source in the allowed set was found for them.
+   The values below are retained only as an explicitly unknown
+   host placeholder (they are what SGB detection in existing
+   software keys on, so zeroing them would be a different unknown,
+   not a derivation); they are not a primary-source claim. It leaves
    A=$01 (SGB) / $FF (SGB2), F=$00, B=$00, C=$14, D=$00, E=$00, H=$C0,
    L=$60, SP=$FFFE. Called from emu_reset's DMG branch (boot_anim=0)
    and from the $FF50 bootStub completion (boot_anim=1, bootMode==2);
@@ -698,9 +704,13 @@ static void sgbPalCmd(int palA, int palB) {
    [control, palSpec, X1, Y1, X2, Y2] starting at byte 2. Control bits:
    0 = change inside, 1 = change surrounding line, 2 = change outside.
    palSpec bits 0-1 = inside palette, 2-3 = line palette, 4-5 = outside
-   palette. The manual's control-code table states whether the CHR
-   border is included for each code. Out-of-range coordinates are not
-   documented; clamping to the 20x18 screen is a host safety complement. */
+   palette. The manual's control-code table (ch.6 ATTR_BLK) states
+   001 = inside including the CHR border and 100 = outside including
+   the CHR border, which is the doIn/doOut-only line inclusion below.
+   Out-of-range or reversed coordinates are not documented (the manual
+   defines start as upper-left, end as lower-right); clamping to the
+   20x18 screen and swapping reversed corners are host safety
+   complements, not hardware claims. */
 static void sgbAttrBlk(void) {
     int count = sgbPkt[1];
     int avail = (sgbPktLen - 2) / 6; /* complete 6-byte datasets present */
@@ -733,7 +743,8 @@ static void sgbAttrBlk(void) {
 
 /* ATTR_LIN ($05): byte 1 = dataset count; each dataset is 1 byte at
    byte 2 + s: bits 0-4 = line number, 5-6 = palette, 7 = H/V (0 =
-   vertical line, 1 = horizontal line). Out-of-range lines are ignored. */
+   vertical line, 1 = horizontal line) (manual ch.6). Out-of-range
+   lines are ignored; that rejection is an unknown host complement. */
 static void sgbAttrLin(void) {
     int count = sgbPkt[1];
     int avail = sgbPktLen - 2;
@@ -755,7 +766,9 @@ static void sgbAttrLin(void) {
 /* ATTR_DIV ($06): byte 1 = palette spec + H/V (bits 0-1 = below/right,
    2-3 = above/left, 4-5 = dividing line, 6 = H/V: 0 = left/right split
    (vertical line), 1 = top/bottom split (horizontal line)); byte 2 = X
-   or Y coordinate of the dividing line. */
+   or Y coordinate of the dividing line (manual ch.6). An
+   out-of-range coordinate is clamped below; the manual does not
+   record the real behaviour, so the clamp is a host complement. */
 static void sgbAttrDiv(void) {
     int spec = sgbPkt[1];
     int coord = sgbPkt[2];
@@ -779,7 +792,11 @@ static void sgbAttrDiv(void) {
 /* ATTR_CHR ($07): byte 1 = start X, byte 2 = start Y, bytes 3-4 =
    dataset count (LE 16-bit, 1-360), byte 5 = direction (0 = left to
    right, 1 = top to bottom), byte 6 onwards = palette data (2 bits per
-   tile, 4 tiles per byte, MSB first). Wraps at the screen edge. */
+   tile, 4 tiles per byte, MSB first) (manual ch.6). Wrapping at
+   the screen edge, clamping an out-of-range start, and treating a
+   direction byte other than 0 as vertical are unknown host
+   complements: the manual defines direction 0/1 and the 360-item
+   maximum, not overflow behaviour. */
 static void sgbAttrChr(void) {
     int x = sgbPkt[1], y = sgbPkt[2];
     int count = sgbPkt[3] | (sgbPkt[4] << 8);
@@ -1144,9 +1161,14 @@ static void sgbDispatch(void) {
     case 0x15: sgbAttrTrn(); break;  /* ATTR_TRN (Stage 4) */
     case 0x16: sgbAttrSet(); break;  /* ATTR_SET (Stage 4) */
     case 0x17: sgbMaskEn(); break;    /* MASK_EN (Stage 3) */
-    case 0x0E: /* ICON_EN: bit 2 = do not receive register-file transfers (manual ch.6);
-                  bits 0/1 (built-in palettes / controller setup screen)
-                  have no counterpart here and are ignored */
+    case 0x0E: /* ICON_EN: bit 2 = SGB register-file transfer "do not
+                  receive" (manual ch.6, default 00h). Taken literally
+                  that stops every later command packet, including a
+                  packet that would clear bit 2, so sgbJoypWrite drops
+                  all further packets until reset; whether real
+                  hardware has a re-enable path is unknown. Bits 0/1
+                  (built-in palettes / controller setup screen) have
+                  no counterpart here and are unimplemented. */
         if (sgbPkt[1] & 0x04) sgbIconSuppress = 1;
         break;
     default: break; /* No-op commands (SOUND, SOU_TRN, ATRC_EN, ...):
@@ -1205,7 +1227,9 @@ static void sgbReset(void) {
     /* Default palettes (Stage 2): shared color 0 = white, colors 1-3 =
        the DMG four shades (white / light grey / dark grey / black), so
        the game looks like a DMG game until its first palette packet
-       arrives. Attribute map defaults to palette 0 everywhere. */
+       arrives. Attribute map defaults to palette 0 everywhere. These
+       initial palette/attribute/border/system-palette/ATF values are
+       unknown host initial state, not recorded SGB power-on values. */
     static const uint16_t def[4] = {0x7FFF, 0x5294, 0x294A, 0x0000};
     for (int p = 0; p < 4; p++)
         for (int i = 0; i < 4; i++) sgbPal[p][i] = def[i];
@@ -1549,7 +1573,8 @@ static void tama5_rtc_catchup(void) {
    and by host time while it was off (catch-up on .sav load, whole minutes).
    IR (mode $E) reads 0x80 (no light); GB KISS communication is out of scope.
    The tone generator (cmd 6 arg $E, locations $26/$27) is not implemented.
-   The mode register takes only the lower 4 bits (Pan Docs); the RTC
+   The mode register takes only the lower 4 bits (secondary-source
+   description, historical only); the RTC
    registers ignore the address offset (A12-A0 not connected) and D7. */
 #define H3_NIB 0x8000
 #define H3_MODE 0x8100
@@ -1771,6 +1796,11 @@ static uint8_t cartRamRead(uint16_t a) {
         return g.ram[a & 0x1FF] & 0x0F; /* manual allocates D0-D3 only; upper bits unknown, zero-filled */
     }
     if (!g.ramSize) return 0xFF;
+    /* The modulo is a host safety rule for a bank selection beyond
+       the fitted RAM size (e.g. MBC5 bank 15 with 8 KiB fitted).
+       The manual describes a memory image for smaller MBC5 devices
+       but no general formula for every mapper/configuration, so
+       mirroring outside its stated cases is unknown. */
     return g.ram[(g.ramOff + (a & 0x1FFFu)) % (uint32_t)g.ramSize];
 }
 
