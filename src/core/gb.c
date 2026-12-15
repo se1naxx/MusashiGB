@@ -363,7 +363,19 @@ typedef struct {
        a hardware-derived record showing $FF74 reads $FF or does not
        retain writes in CGB mode. */
     uint8_t cgb74;
-    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1];
+    /* DMG STOP LCD relaxation (trial, 2026-12-15): stopLcdRow encodes
+       the panel state while plain STOP holds the LCD drive frozen:
+       0 = inactive, 1..144 = selected row 0..143, 145 = active with
+       no selected row (STOP entered in VBlank). stopLcdCyc is
+       g.cycles at STOP entry, so the relaxation below is a function
+       of elapsed dots and survives a save state taken during STOP.
+       Carved from reserved[] (1 + 6 padding + 8 bytes) so sizeof(GB)
+       is unchanged; old states hold 0 here, i.e. inactive, which
+       matches their frozen-frame behaviour. The last bytes of
+       reserved[] keep their offsets. */
+    uint8_t stopLcdRow;
+    uint64_t stopLcdCyc;
+    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 15];
 } GB;
 
 /* The host reads g.mbc out of save states at a fixed offset (cart.go
@@ -3951,9 +3963,11 @@ static void cbOp(void) {
    Two different stops share the opcode:
    - Plain STOP (no KEY1 switch): STOP mode. The CPU executes nothing
      until a selected joypad line (P10-P13) goes low. DIV is reset on
-     entry and frozen while stopped; the DMG PPU is frozen; on CGB
-     hardware the screen goes black (VRAM locked) except when STOP runs
-     in mode 3, where the current frame is kept. The APU keeps running
+     entry and frozen while stopped; the DMG PPU is frozen and its LCD
+     relaxes toward white, apart from the row selected when STOP began
+     (see the relaxation model at enterStopMode); on
+     CGB hardware the screen goes black (VRAM locked) except when STOP
+     runs in mode 3, where the current frame is kept. The APU keeps running
      and the RTC keeps real time. Waking is by the joypad LINE, not by
      an interrupt (so IE=0 does not block it, and a pending interrupt
      does not wake it either).
@@ -4012,9 +4026,133 @@ static void stopPause(void) {
     }
 }
 
+/* DMG/MGB STOP: LCD relaxation model (trial, 2026-12-15).
+   Pan Docs records the qualitative behaviour: with the LCD left on,
+   plain STOP on DMG draws a dark horizontal line and can damage the
+   panel; stopping the LCD outside VBlank can burn in a dark line
+   like powering off. daid's stop_instr DMG row enters STOP in
+   VBlank (LY 144) and its reference image is uniformly white.
+   The earlier candidate painted that end state instantly, which is
+   a magic word: it asserted the result without the mechanism.
+   This trial instead puts the three physical layers in as
+   equations and leaves every hardware quantity unmeasured:
+
+   A. Drive freeze (passive matrix). Pixel voltage is
+      Vp = Vrow - Vcol. If the scan clock stops with the driver
+      outputs frozen, the one selected row keeps a large DC
+      |Vsel - Vcol| while the other 143 rows see only the small
+      non-select bias |Vnon - Vcol|. In VBlank no row is selected.
+      Equilibrium darkness is therefore row-dependent: D_eq = 1
+      (shade 3) on the selected row, D_eq = 0 (shade 0) elsewhere.
+      UNMEASURED: Vsel, Vnon, the frozen Vcol(x) (so the real line
+      may vary horizontally; this model makes it uniform), the
+      bias levels, the AC-inversion phase, and whether the driver
+      freezes or goes high-impedance. Only the inequalities
+      |Vsel - Vcol| > Vth > |Vnon - Vcol| are assumed, from the
+      qualitative Pan Docs record, not from a voltage measurement.
+
+   B. Capacitors / supply rail. If the DC/DC converter stops, the
+      LCD rail decays as VEE(t) = VEE(0) * exp(-t / (Rload * Crail)).
+      Each pixel cell is itself a capacitor:
+      Vlc(t) = Vlc(0) * exp(-t / (Rlc * Clc)) if the driver lets go.
+      UNMEASURED: whether VEE falls at all in STOP (STOP is not
+      power-off; the two must not be conflated), Crail, Rload,
+      Clc, Rlc, and the bias amplifier's output impedance.
+
+   C. Liquid-crystal molecules (reflective STN). Darkness relaxes
+      toward equilibrium with
+        tau_off = gamma1 * d^2 / (pi^2 * Keff)
+        tau_on  = gamma1 * d^2 / (eps0 * Deps * V^2 - pi^2 * Keff)
+        Vth     = pi * sqrt(K11 / (eps0 * Deps))
+      UNMEASURED: gamma1, d, K11/K22/K33 (Keff), Deps, temperature,
+      and the transmittance-voltage curve. The displayed shade is
+      a 2-bit palette result, not transmittance; using shade/3 as
+      the initial darkness D(0) is a stated approximation.
+
+   The layers are in series, so the visible decay
+      D(t) = D_eq + (D(0) - D_eq) * exp(-t / tau_eff)
+   has a composite tau_eff dominated by the slowest layer. That
+   composite is NOT derived here: the two tau constants below are
+   unmeasured trial placeholders (one frame each, set equal only
+   as a simplification), not fitted values. In particular they
+   were not chosen to make stop_instr pass at any particular
+   frame: STOP is entered 24,512 dots before the harness's
+   frame-6 sample, so a frame-6 pass would require
+   tau_eff < 24,512 / ln(6) = 13,690 dots, and fitting tau to
+   that bound would be exactly the magic word this model avoids.
+   The row's verdict only bounds tau_eff from above by the
+   harness runtime; the sensitivity sweep in the PR body shows
+   the verdict over a wide placeholder range.
+   Falsification: a hardware-derived record of the line position
+   vs LY at STOP entry, VBlank vs visible-line STOP, darkness
+   vs time (ln D linear or not), or contrast/temperature
+   dependence of the decay would replace these placeholders. */
+#ifndef STOP_LCD_TAU_OFF_DOTS
+#define STOP_LCD_TAU_OFF_DOTS 70224 /* UNMEASURED placeholder: 1 frame */
+#endif
+#ifndef STOP_LCD_TAU_ON_DOTS
+#define STOP_LCD_TAU_ON_DOTS 70224 /* UNMEASURED placeholder, = tau_off */
+#endif
+
+/* exp(-elapsed/tau) in Q16, integer only (freestanding core).
+   Range reduction: halve the exponent until x <= 1/16, Taylor to
+   x^4, then square back up. The constants are mathematics, not
+   hardware quantities. */
+static uint32_t stopLcdDecayQ16(uint64_t elapsed, uint32_t tau) {
+    if (elapsed == 0) return 65536;
+    if (elapsed > (uint64_t)tau * 20) return 0; /* exp(-20) < 1/65536 */
+    int k = 0;
+    while ((elapsed << 4) > ((uint64_t)tau << k)) k++;
+    int64_t x = (int64_t)((elapsed << 16) / ((uint64_t)tau << k)); /* Q16, <= 4096 */
+    int64_t x2 = (x * x) >> 16, x3 = (x2 * x) >> 16, x4 = (x3 * x) >> 16;
+    int64_t f = 65536 - x + (x2 >> 1) - x3 / 6 + x4 / 24;
+    while (k-- > 0) f = (f * f) >> 16;
+    return (uint32_t)f;
+}
+
+/* Recompute g.disp shades for the current STOP elapsed time.
+   The shade at STOP entry is kept in disp bits 2-3 (readers mask
+   with & 3); bits 0-1 hold the current quantized shade. Lazy:
+   called when the framebuffer is read and when STOP wakes, so
+   the per-M-cycle STOP tick stays O(1). */
+static void stopLcdUpdate(void) {
+    if (!g.stopLcdRow) return;
+    uint64_t elapsed = g.cycles >= g.stopLcdCyc ? g.cycles - g.stopLcdCyc : 0;
+    uint32_t fOff = stopLcdDecayQ16(elapsed, STOP_LCD_TAU_OFF_DOTS);
+    uint32_t fOn = stopLcdDecayQ16(elapsed, STOP_LCD_TAU_ON_DOTS);
+    int sel = g.stopLcdRow <= 144 ? g.stopLcdRow - 1 : -1;
+    for (int y = 0; y < 144; y++) {
+        /* D(t) in shade units, Q16: Deq + (D0 - Deq) * exp(-t/tau) */
+        int deq = (y == sel) ? 3 : 0;
+        uint32_t f = (y == sel) ? fOn : fOff;
+        for (int x = 0; x < 160; x++) {
+            uint16_t v = g.disp[y * 160 + x];
+            int d0 = (v >> 2) & 3;
+            int64_t d = ((int64_t)deq << 16) +
+                        (((int64_t)(d0 - deq) << 16) * (int64_t)f >> 16);
+            int shade = (int)((d + 32768) >> 16); /* round to nearest */
+            if (shade < 0) shade = 0;
+            if (shade > 3) shade = 3;
+            g.disp[y * 160 + x] = (uint16_t)((d0 << 2) | shade);
+        }
+    }
+}
+
+/* STOP wake: freeze the panel at its current relaxation state and
+   drop the entry-shade bits, so disp is plain shades again. The
+   next VBlank copy from g.fb replaces the frame as usual. */
+static void stopLcdFinish(void) {
+    if (!g.stopLcdRow) return;
+    stopLcdUpdate();
+    for (int i = 0; i < 160 * 144; i++) g.disp[i] &= 3;
+    g.stopLcdRow = 0;
+}
+
 /* Enter plain STOP mode. On CGB hardware the screen goes black unless
-   STOP ran in mode 3 (VRAM accessible, current frame kept). DMG keeps
-   the current frame (BGP already makes the daid screen blank white). */
+   STOP ran in mode 3 (VRAM accessible, current frame kept). On
+   DMG/MGB hardware the LCD relaxation model above takes over the
+   displayed frame; SGB has no such LCD panel, so its displayed
+   frame is left alone. */
 static void enterStopMode(void) {
     g.stopMode = 1;
     if (cgbHw() && g.regMode != 3) {
@@ -4024,6 +4162,13 @@ static void enterStopMode(void) {
            shade 3 is black there. */
         uint32_t v = g.cgb ? 0 : 3;
         for (int i = 0; i < 160 * 144; i++) g.disp[i] = v;
+    } else if (!cgbHw() && !sgbActive() && (g.lcdc & 0x80)) {
+        g.stopLcdRow = g.ly < 144 ? (uint8_t)(g.ly + 1) : 145;
+        g.stopLcdCyc = g.cycles;
+        for (int i = 0; i < 160 * 144; i++) {
+            int s = g.disp[i] & 3;
+            g.disp[i] = (uint16_t)((s << 2) | s); /* D(0) = entry shade */
+        }
     }
 }
 
@@ -4216,7 +4361,7 @@ static void step(void) {
         /* Plain STOP: frozen until a selected joypad line goes low.
            Waking is by the line, not by an interrupt; on wake the CPU
            resumes at g.pc (the $00 after a 1-byte STOP runs as NOP). */
-        if (stopJoyLow()) g.stopMode = 0;
+        if (stopJoyLow()) { stopLcdFinish(); g.stopMode = 0; }
         else { stopModeTick(); return; }
     }
     if (g.halted) {
@@ -5114,6 +5259,7 @@ EXPORT void emu_set_sgb_palette(const uint32_t *p) {
 }
 
 EXPORT const uint32_t *emu_framebuffer(void) {
+    stopLcdUpdate(); /* DMG STOP panel relaxation, as of now */
     if (sgbActive() && !g.cgb) {
         /* SGB mode (Stage 3): 256x224 frame = border + central GB screen
            (160x144) at offset (48, 40). The GB screen is rendered into
@@ -5390,6 +5536,8 @@ static int convertOldState(const uint8_t *buf, uint32_t size, GB *out) {
         out->stopMode = 0;
     }
     out->cgb74 = 0; /* carved after both old layouts; initial value */
+    out->stopLcdRow = 0; /* carved after both old layouts; inactive */
+    out->stopLcdCyc = 0;
     return 1;
 }
 
