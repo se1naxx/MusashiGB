@@ -45,7 +45,7 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #define STATE_MAGIC 0x53424754u /* "TGBS" */
 #define STATE_VERSION 5u      /* v5 = state format (inherited from GBEmu 1.0) */
 #define STATE_MIN_VERSION 5u  /* oldest state version this core can still load */
-#define CORE_VERSION "0.8.9b"
+#define CORE_VERSION "0.8.9c"
 /* PPU-register write landing dots (within the write M-cycle). Phase 1
    retune: the M-cycle split strobe (T1) shifts the dot/cycle phase by 2,
    so PPU-register writes land 2 dots later unless these are reduced by 2
@@ -5333,6 +5333,9 @@ EXPORT uint32_t emu_state_size(void) { return (uint32_t)sizeof(GB); }
 
 EXPORT int emu_state_save(uint8_t *buf, uint32_t max) {
     if (!buf || !romLoaded || max < sizeof(GB)) return 0;
+    /* Record the capture moment, so a later state load counts only the
+       time the game was not running (not the play time again). */
+    if (nowSec > 0) g.rtcTime = nowSec;
     memcpy(buf, &g, sizeof(GB));
     return 1;
 }
@@ -5402,6 +5405,25 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
         memcpy(&g, &converted, sizeof(GB));
     }
     rt = g.dbl ? 2 : 4;
+    /* State load lets a clock catch up with the host clock, like an
+       .sav load does, except where the clock is a life being raised:
+       TAMA5 (Tamagotchi) and Pocket Family GB / GB2 (game codes
+       HFAJ / HF2J) stay stopped in a state, so the pet / household
+       does not age while the state sits unused. Other HuC3 titles
+       (Robot Poncots) do catch up. The capture moment is still
+       refreshed for the stopped titles, so the stopped span is not
+       counted again by a later save. */
+    if (g.mbc == MBC_TAMA5) {
+        if (nowSec > 0) g.rtcTime = nowSec;
+    } else if (g.hasRtc) {
+        rtcCatchUp();
+    } else if (g.mbc == MBC_HUC3 && nowSec > 0 && g.rtcTime > 0) {
+        int pocketFamily = rom[0x13F] == 'H' && rom[0x140] == 'F' &&
+            (rom[0x141] == 'A' || rom[0x141] == '2') && rom[0x142] == 'J';
+        if (!pocketFamily && nowSec > g.rtcTime)
+            h3advance((nowSec - g.rtcTime) / 60);
+        g.rtcTime = nowSec;
+    }
     /* Re-derive the latched LYC flag for old states (their reserved bytes
        hold 0): when the LCD is on the flag always equals LY==LYC. When
        the LCD is off the flag is frozen; keep the loaded value. */

@@ -1,13 +1,13 @@
 [Language / 言語] Help (ヘルプ) > Language / 言語 switches between English and 日本語. 日本語の説明: README.txt
 
-MusashiGB v0.8.9b - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
+MusashiGB v0.8.9c - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
 Author: KuroiLoliko (MusashiGBProject) - otayori@kuroiloliko.com
 =======================================================================================
 
 Honest to the hardware's quirks.
 
 About save states
-  In 0.8.9b, the save state format has changed due to changes in the
+  In 0.8.9c, the save state format has changed due to changes in the
   APU internal state (274840 bytes in v0.8.8 to 274904 bytes). Save
   states from older versions are converted to the new format when
   loaded. The original file is not modified; the next save uses the
@@ -18,8 +18,12 @@ IMPORTANT: ABOUT MUPPI
   GB Memory Cartridge is not available yet. Do not attempt to write to
   a real cartridge.
 
-MAIN CHANGES IN v0.8.9b
-  We planned to release v0.8.9a first, but development moved faster than expected, so a was not published and only v0.8.9b is being released. The changes planned for a are included in b.
+MAIN CHANGES IN v0.8.9c
+  We planned to release v0.8.9b, but during b's development lock we found a save-state clock problem (loading a state did not let the clock catch up with real time), so we are releasing v0.8.9c with that fixed. b was not published; the changes planned for b are included in c.
+  - Fixed the save-state clock: loading a state now lets the clock
+    catch up with real time (for RPGs such as Pokemon). For raising
+    games such as Tamagotchi and Pocket Family GB / GB2, the clock
+    stays stopped inside a state.
   - The dumper window and its completion dialog now come to the front.
   - Save states from older versions are converted to the new format
     when loaded; the original file is left unchanged.
@@ -110,7 +114,7 @@ FEATURES
     A filter plugin (filter_*.dll)
     adds its name and variants to the View > Filter menu
   - Pop reduction for clicks when channels switch (can be turned off for exact hardware sound)
-  - Save state format is v5; in 0.8.9b the size changed, and states from older versions are converted on load
+  - Save state format is v5; in 0.8.9c the size changed, and states from older versions are converted on load
   - ROM Debug menu: a live debugger (disassembly, registers, memory view,
     up to 16 breakpoints and 8 watchpoints, including I/O registers) and a live
     audio log (NR52 and per-channel state plus an NR write log, read-only)

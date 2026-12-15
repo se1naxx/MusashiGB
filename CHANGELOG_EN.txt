@@ -1,8 +1,12 @@
 MusashiGB Change Log
 ====================
 
-CHANGES IN v0.8.9b (dumper to front, old-state conversion, Muppi included, accuracy; 248/264)
-  We planned to release v0.8.9a first, but development moved faster than expected, so a was not published and only v0.8.9b is being released. The changes planned for a are included in b.
+CHANGES IN v0.8.9c (state-clock fix, dumper to front, old-state conversion, Muppi included, accuracy; 248/264)
+  We planned to release v0.8.9b, but during b's development lock we found a save-state clock problem (loading a state did not let the clock catch up with real time), so we are releasing v0.8.9c with that fixed. b was not published; the changes planned for b are included in c.
+  - Fixed the save-state clock. Loading a state now lets the clock
+    catch up with real time (for RPGs such as Pokemon). For raising
+    games such as Tamagotchi and Pocket Family GB / GB2, the clock
+    stays stopped inside a state, so nothing ages while you are away.
   - The dumper window and its completion dialog now come to the
     front, so they are less likely to hide behind folders
     (MusashiGB PR #40).
