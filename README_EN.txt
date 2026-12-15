@@ -19,7 +19,7 @@ IMPORTANT: ABOUT MUPPI
   a real cartridge.
 
 MAIN CHANGES IN v0.8.9c
-  We planned to release v0.8.9b, but during b's development lock we found a save-state clock problem (loading a state did not let the clock catch up with real time), so we are releasing v0.8.9c with that fixed. b was not published; the changes planned for b are included in c.
+  We planned to release v0.8.9b, but during b's development lock we found a save-state clock problem (loading a state did not let the clock catch up with real time), so we are releasing v0.8.9c with that fixed. b has not been published; the changes planned for b are included in c.
   - Fixed the save-state clock: loading a state now lets the clock
     catch up with real time (for RPGs such as Pokemon). For raising
     games such as Tamagotchi and Pocket Family GB / GB2, the clock
