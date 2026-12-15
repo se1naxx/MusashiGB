@@ -2249,7 +2249,7 @@ static void scanObj(void) {
 }
 
 static void mode3Start(void) {
-    g.lx = 0; g.lcdX = 0; g.winFetching = 0; g.insertPx = 0; g.fx = 0; g.fstep = 0; g.ftimer = 0;
+    g.lx = 0; g.lcdX = 0; g.winFetching = 0; g.insertPx = 0; g.wxJust = 0; g.fx = 0; g.fstep = 0; g.ftimer = 0;
     g.fdelay = FDELAY;            /* dummy tile fetch, discarded (Pan Docs Rendering fn1) */
     /* Pan Docs Scrolling: SCX low 3 bits are only read at the
        beginning of the scanline. Latch them here (drop8 field);
@@ -2423,39 +2423,48 @@ static void mode3Dot(void) {
         }
         return;
     }
-    /* window start */
-    /* position of the next pixel to shift out: -16..-9 fine-scroll drops, -8..-1 dummy drops, then 0..159 */
+    /* Window start. Pan Docs Window: a counter starts at 0 each
+       scanline, increments 7 times before the first pixel and once
+       per pixel rendered; when it equals WX, with the Y condition
+       true and LCDC.5 set, BG rendering resets to the window row
+       (row counter then increments). Here counter = pos+7, pos being
+       the next pixel position (-8 during priming/fine-scroll drops).
+       WX=0 switches before fine-scroll adjustment (shifted left by
+       SCX%8) and, per pixel_fifo, shortens mode 3 by 1 dot when
+       SCX&7>0 (ftimer=1 skips one fetcher dot). WX=166 is in the
+       visible range; the monochrome WX=166 whole-screen bug is
+       documented but not modelled (recorded in audit table).
+       Removed as underived: winReady<5 gate, DMG WX+6 late match,
+       WX=0 pos-threshold table. */
     int pos = g.scrollPhase ? -8 + g.dcount : g.lx;
-    /* the window can only start once the line's first tile fetch is about to complete */
-    int winReady = !(g.firstFetch && g.fstep * 2 + g.ftimer < 5);
-    if (!g.winMode && (g.lcdc & 0x20) && g.wyTrig && winReady) {
-        int act = 0, extra = 0;
-        if (g.wx == 0) {
-            if (pos == -7) act = 1;
-            else if (pos == -16 && (g.scx & 7)) { act = 1; extra = 1; }
-            else if (pos >= -15 && pos <= -8) act = 1;
-        } else if (g.wx < 166) {
-            if ((int)g.wx == pos + 7) act = 1;
-            else if (!g.cgb && (int)g.wx == pos + 6 && !g.wxJust) {
-                act = 1;
-                /* (some DMGs also shift the LCD by one pixel here; the DMG-blob reference does not) */
-            }
-        }
+    if (!g.winMode && (g.lcdc & 0x20) && (g.cgb || (g.lcdc & 1)) && g.wyTrig && g.wx <= 166) { /* LCDC.5 overridden by LCDC.0 on DMG */
+        int act = 0, ft0 = WIN_T0;
+        if (g.wx == 0 && g.firstFetch && g.fstep == 0 && g.ftimer == 0) {
+            act = 1; if (g.drop8) ft0 = 1; /* mode 3 shortened by 1 */
+        } else if ((int)g.wx == pos + 7) act = 1;
         if (act) {
-            /* window starts: BG FIFO cleared, window tile fetched; remaining drops eat window pixels */
+            /* Pan Docs pixel_fifo: BG FIFO cleared, fetcher reset to
+               step 1. The 6-dot window penalty is the window tile
+               fetch while output is stalled (bgN=0). */
             g.winMode = 1; g.winFetching = 1; g.winLine++;
-            g.bgN = 0; g.bgH = 0; g.fx = 0; g.fstep = 0; g.ftimer = WIN_T0 - extra;
+            g.bgN = 0; g.bgH = 0; g.fx = 0; g.fstep = 0; g.ftimer = ft0;
             g.discard = 0; g.firstFetch = 0;
         }
-    } else if (g.winMode && !g.cgb && !g.winFetching && (int)g.wx == pos + 7 &&
-               INSERT_COND) {
-        g.insertPx = 1; /* a background pixel is inserted at the FIFO's end */
+    } else if (g.winMode && g.wxJust && (int)g.wx == pos + 7) {
+        /* Pan Docs pixel_fifo: WX changed after window start and the
+           new WX is reached again -> a colour-0, lowest-priority
+           pixel is pushed. insertPx inserts it before the next
+           output pixel; exact FIFO position is underived. */
+        g.insertPx = 1; g.wxJust = 0;
     }
     /* background / window fetcher */
     fetchStep(pos);
-    if (g.fstep == 3 && g.bgN == 0 && !g.cgb && g.wyTrig && !(g.lcdc & 0x20) && !g.noWinGlitch &&
-        (int)g.wx == (pos + 7 > 167 ? 0 : pos + 7)) {
-        /* DMG: with the window switched off, a WX match at push time pushes a single blank pixel */
+    if (g.fstep == 3 && g.bgN == 0 && !cgbHw() && g.wyTrig && !(g.lcdc & 0x20) &&
+        g.wx <= 166 && (int)g.wx == pos + 7) {
+        /* Pan Docs Window: monochrome, window disabled via LCDC but
+           other conditions met and it would have started exactly on
+           a BG tile boundary (push time here) -> one ID-0 pixel is
+           inserted. Removed: noWinGlitch gate and WX wrap-to-0. */
         g.bgC[0] = 0; g.bgA[0] = 0; g.bgN = 1; g.bgH = 0;
     } else if (g.fstep == 3 && g.bgN == 0) {
         for (int p = 0; p < 8; p++) {
@@ -2520,13 +2529,11 @@ static int spritePending(void) {
 static void ppuDot(void) {
     if (g.pendDots && --g.pendDots == 0) {
         ioWrite((uint16_t)g.pendAddr, (uint8_t)g.pendVal);
-        if (g.pendAddr == 0xFF4B) g.wxJust = 1; /* the WX+6 window match is ignored on the dot WX changes */
     }
     g.dot++;
     /* LY reports 0 a few dots into line 153 (visibleLy placeholder
        dot 4): re-evaluate coincidence there so LYC=0 matches early. */
     if (g.ly == 153 && g.dot == 4) { updateLycCoinc(); updateStat(); }
-    int wxJustPrev = g.wxJust;
     if (g.ly < 144 && g.dot <= 80 && (FIX_P9 || !cgbHw())) { /* FIX P9 */
         if (g.dot == 1) { g.sprN = 0; g.scanIdx = 0; g.scanLine = g.ly + 1; }
         if (g.scanLine == g.ly + 1 && !(g.dot & 1) && g.dot >= SCAN_D0 && g.scanIdx < 40) scanObj();
@@ -2638,7 +2645,6 @@ static void ppuDot(void) {
         if (g.ly != 0) g.lcdOnLine = 0;
         updateStat();
     }
-    if (wxJustPrev) g.wxJust = 0;
     /* CGB fetcher LCDC shadow: snapshot at the end of the dot, before the
        CPU's next write lands between dots (see lcdcFetchB/D). */
     g.lcdcPrev = g.lcdc;
@@ -3324,7 +3330,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
     case 0xFF48: g.obp0 = v; return;
     case 0xFF49: g.obp1 = v; return;
     case 0xFF4A: g.wy = v; return;
-    case 0xFF4B: g.wx = v; return;
+    case 0xFF4B: g.wx = v; if (g.winMode) g.wxJust = 1; return; /* WX changed after window start */
     case 0xFF50:
         if (g.bootMode && v) {
             if (g.bootMode == 2) {
@@ -3703,7 +3709,7 @@ static uint8_t rd(uint16_t a) {
 static void ppuDots(int *done, int upto) { for (; *done < upto; (*done)++) ppuDot(); }
 /* write v to register a at T-cycle t of the write M-cycle (t > 4: lands in the next M-cycle) */
 static void wrAt(int *done, uint16_t a, uint8_t v, int t) {
-    if (t <= 4) { ppuDots(done, t); ioWrite(a, v); if (a == 0xFF4B) g.wxJust = 1; return; }
+    if (t <= 4) { ppuDots(done, t); ioWrite(a, v); return; }
     if (g.pendDots) ioWrite((uint16_t)g.pendAddr, (uint8_t)g.pendVal);
     g.pendAddr = a; g.pendVal = v; g.pendDots = t - *done + 1; /* applied after t dots */
 }
