@@ -180,12 +180,9 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #ifndef LCD_ON_DOT
 #define LCD_ON_DOT 4
 #endif
-#ifndef WAVE_OFF_MIN
-#define WAVE_OFF_MIN 3
-#endif
-#ifndef WAVE_TRIG_WIN
-#define WAVE_TRIG_WIN 2
-#endif
+/* Puppy143 APU provenance audit: WAVE_OFF_MIN=3 / WAVE_TRIG_WIN=2 were
+   unsourced GBEmu-era windows and are removed; see
+   docs/APU-PROVENANCE-AUDIT-2026-12-15.md. */
 
 typedef struct {
     int on, dac, len, lenEn, duty, dutyPos, timer, freq; int pendDuty;
@@ -1284,7 +1281,13 @@ static void dbgWpCheck(uint16_t a, int kind) {
    unless in STOP; DIV/TAC writes that drop the ANDed signal
    increment TIMA (divChange / TAC write below). */
 static const uint16_t TACB[4] = {512, 8, 32, 128};
+/* Duty waveform phase: gbdev wiki "Gameboy sound hardware" (measurement
+   notes, tested models listed; non-independent of later summaries)
+   Square Wave table 00000001/10000001/10000111/01111110, read MSB-first
+   as dutyPos 0..7. Pan Docs Audio Registers gives only the ratios. */
 static const uint8_t DUTY[4] = {0x80, 0x81, 0xE1, 0x7E};
+/* Read masks: gbdev wiki Register Reading table (last written OR mask;
+   $FF27-$FF2F read $FF). NR52 mask $70 is in apuRead. */
 static const uint8_t AMASK[0x30] = {
     0x80, 0x3F, 0x00, 0xFF, 0xBF, 0xFF, 0x3F, 0x00, 0xFF, 0xBF, 0x7F, 0xFF, 0x9F, 0xFF, 0xBF, 0xFF,
     0xFF, 0x00, 0x00, 0xBF, 0x00, 0x00, 0x70, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
@@ -2684,6 +2687,10 @@ static int sweepCalc(void) {
    retriggering afterwards, and the trigger re-reads NRx2 from aregs.
    Only the DAC gate follows the write immediately. No zombie glitch. */
 
+/* Step table: gbdev wiki Frame Sequencer (length 0/2/4/6, sweep 2/6,
+   envelope 7). fsStep is the NEXT step to run. The absolute origin on
+   NR52 ON (W/E/M1/P) is unresolved; fsStep=0 on ON is the wiki Power
+   Control literal ("next step will be 0"), not a derived phase. */
 static void frameSeq(void) {
     if (!g.power) return;
     int s = g.fsStep;
@@ -2731,6 +2738,9 @@ static void frameSeq(void) {
     g.fsStep = (s + 1) & 7;
 }
 
+/* Extra length clocking: gbdev wiki Obscure Behavior. Next step not
+   clocking length <=> fsStep odd here. CGB-02 variant (new enable state
+   irrelevant) is NOT modelled; no per-revision selection exists. */
 static void lengthEnableWrite(Chan *c, uint8_t v, int max) {
     int was = c->lenEn;
     c->lenEn = (v & 0x40) != 0;
@@ -2750,6 +2760,13 @@ static void envTrigger(Chan *c, uint8_t nrx2) {
     c->envDir = (nrx2 & 8) != 0;
     c->envPer = nrx2 & 7;
     c->envTimer = c->envPer ? c->envPer : 8; /* fix-apu F4: period 0 as 8 */
+    /* A1: gbdev wiki Obscure Behavior -- trigger when the next step
+       clocks the envelope reloads the timer one greater. fsStep==7 is
+       that interval. Pan Docs Audio Details says the same but is
+       SameBoy-author sourced, so it is not counted as independent.
+       Pace-0 synthesis (8+1=9) is the literal "one greater than it
+       would have been"; the composition order is unresolved. */
+    if (g.fsStep == 7) c->envTimer++;
     /* H1: trigger resets the envelope clock and lock (SameBoy). */
     c->envClock = 0;
     c->envLocked = 0;
@@ -2762,15 +2779,17 @@ static int waveAccessIdx(uint16_t a) {
     if (!g.ch[2].on) return a - 0xFF30;
     if (g.cgb) return g.ch[2].pos >> 1;
     /* fix-apu F2 (N2): Pan Docs allows DMG wave RAM access only on the
-       same cycle CH3 accesses it; the WAVE_OFF_MIN=3 restriction had
-       no source. (gbdev wiki says "within a couple of clocks" and
+       same cycle CH3 accesses it; the former WAVE_OFF_MIN=3 restriction
+       had no source and is removed. (gbdev wiki says "within a couple of clocks" and
        leaves the exact timing undetermined.) */
     if (g.waveFetchCyc == g.cycles) return g.ch[2].pos >> 1;
     return -1;
 }
 
-/* CH4: one LFSR clock step (same 3 lines as the old apuTick block, kept in the
-   inverted-LFSR representation: feedback is XOR, output is ~lfsr & 1). */
+/* CH4 LFSR: gbdev wiki Noise Channel (low two bits XOR, shift right,
+   feedback to bit 14, width mode also to bit 6, output is bit 0
+   inverted; trigger sets all bits 1). Pan Docs NR43 gives width and
+   the clock formula; lockup state set is not modelled beyond this. */
 static void ch4StepLfsr(void) {
     Chan *c = &g.ch[3];
     int x = (c->lfsr ^ (c->lfsr >> 1)) & 1;
@@ -2792,14 +2811,13 @@ static void apuWrite(uint16_t a, uint8_t v) {
         if (p && !g.power) {
             g.fsStep = 0; /* no-magic: fsStep equivalence class removed */
             for (int i = 0; i < 4; i++) { g.ch[i].dutyPos = 0; g.ch[i].pendDuty = g.ch[i].duty; }
-            /* CH4 counter model: power-on resets the counter state (SameBoy
-               GB_apu_init memsets the APU). */
+            /* Dead borrowed-model fields (CH4 counter / trigger-delay
+               phase) are cleared for state hygiene only; nothing reads
+               them in this branch. Layout is kept for save states. */
             g.ch4Counter = 0; g.ch4CountDown = 0; g.ch4Align = 0;
             g.ch4DmgDelay = 0; g.ch4BgActive = 0; g.ch4CntActive = 0;
             g.ch4DidStep = 0; g.ch4StartedDacDis = 0;
-            /* H3 (0.8.9): record APU enable time for the trigger-delay
-               phase (see apuOnCyc). */
-            g.apuOnCyc = g.cycles; g.ch[2].sample = 0;
+            g.apuOnCyc = g.cycles; g.ch[2].sample = 0; /* sample=0: wiki Power Control / Pan Docs */
             /* fix-apu F6 (N6): arm first-trigger duty suppression for
                CH1/CH2 (bits 4/5 = pending, bits 0/1 = active). */
             g.chSupp = 0x30;
@@ -2829,6 +2847,9 @@ static void apuWrite(uint16_t a, uint8_t v) {
         if (((v >> 4) & 7) == 0) c->sweepPer = 0;
         else if (((oldv >> 4) & 7) == 0) c->sweepPer = (v >> 4) & 7;
         c->sweepShift = v & 7;
+        /* Clearing negate after a negate calculation disables CH1:
+           gbdev wiki Obscure Behavior. Shift/direction immediacy
+           beyond this is not in the sources (unresolved). */
         { int neg = (v & 8) != 0; if (!neg && c->negUsed) c->on = 0; c->sweepNeg = neg; }
         break;
     case 0xFF11: case 0xFF16:
@@ -2857,50 +2878,24 @@ static void apuWrite(uint16_t a, uint8_t v) {
         c->freq = (c->freq & 0xFF) | ((v & 7) << 8);
         lengthEnableWrite(c, v, 64);
         if (v & 0x80) {
-            int wasOff = !c->on;
             c->on = c->dac;
-            /* Phase 5: square trigger delay + startup suppression (SameBoy model).
-               On trigger the frequency timer reloads with an extra delay of a few
-               T-cycles (6 + lf_div apu_cycles when the channel was off, 4 - lf_div
-               on retrigger; 1 apu_cycle = 2 T-cycles in double speed, 1 T-cycle in
-               normal speed, lf_div = phase of the 1 MHz divider, here
-               (cycles>>1)&1) and the channel output is held at 0 until the first
-               duty step after the trigger (sample_surpressed). Without this,
-               SameSuite's channel_1/2_align tests read the duty-high level
-               immediately after the trigger instead of ~12 NOPs later. The delay is
-               sub-microsecond and inaudible; it only matters to cycle-exact PCM
-               sampling. */
-            /* H3 (0.8.9): lf referenced to APU enable time (NR52 ON)
-               instead of power-on (g.cycles). SameSuite align_cpu says
-               "Channel 1 is aligned to the APU's enable time, not the
-               CPU's start time": in align the trigger is 38/40/44 cycles
-               after NR52 ON for \2=0/1/3, so lf=1 for \2=0 (dly 14) and
-               lf=0 for \2=1,3 (dly 12) - the later \2=0 transition
-               (\1=13 vs 12) follows. In align_cpu the trigger is a
-               constant 38 cycles after NR52 ON, so lf=1 for all \2 and
-               the transition is \1=13 for all. Fixes ch1/ch2 align_cpu
-               (2/48 -> PASS) and improves ch1/ch2 duty (4 -> 2/128). */
-            int lf = (int)(((g.cycles - g.apuOnCyc) >> 1) & 1);
-            int dly = 0; (void)lf; (void)wasOff; /* audit 20: no trigger delay */
-            /* E2b: in double speed, a wasOff trigger exposes its first
-               duty sample one period early, so the first timer period is
-               just the trigger delay. chSupp bit(i+2) marks that this
-               trigger's first expiry must not advance dutyPos; it is
-               reassigned on every square trigger below, so it cannot leak
-               across retrigger, DAC-off, or power-off. The hardware
-               mechanism is not yet identified. */
-            c->timer = (2048 - c->freq) * 4 + dly;
+            /* Period (2048-freq)*4 T: Pan Docs AUD1LOW / wiki Square
+               Wave. Trigger does not reset dutyPos (no source says it
+               does; wiki Power Control resets duty only on power-on).
+               Low two timer bits are NOT modified on square trigger
+               (gbdev wiki Obscure Behavior): keep the countdown
+               residue mod 4. Absolute landing phase phi remains
+               unresolved (evaluation quantization, audit doc). */
+            c->timer = (2048 - c->freq) * 4 + (((c->timer % 4) + 4) % 4);
             /* fix-apu F6 (N6): just after power-on, the first duty
                step after the first trigger is played as 0 (gbdev
                wiki). Pending bit i+4 arms it at power-on; an
                effective trigger (DAC on) activates suppression
-               until the first timer expiry. Later triggers do not
-               suppress (Phase 5 remains removed). */
+               until the first timer expiry. */
             if ((g.chSupp & (1 << (i + 4))) && c->on) {
                 g.chSupp &= ~(1 << (i + 4));
                 g.chSupp |= (1 << i);
             }
-            g.chSupp &= ~(1 << (i + 2));
             envTrigger(c, g.aregs[i == 0 ? 2 : 7]);
             if (i == 0) {
                 c->shadow = c->freq;
@@ -2926,9 +2921,14 @@ static void apuWrite(uint16_t a, uint8_t v) {
         c->freq = (c->freq & 0xFF) | ((v & 7) << 8);
         lengthEnableWrite(c, v, 256);
         if (v & 0x80) {
-            if (!g.cgb && c->on && c->timer <= WAVE_TRIG_WIN) {
-                /* DMG: retriggering right as the channel fetches corrupts the first wave bytes */
-                int off = ((c->pos + 1) >> 1) & 0xF;
+            if (!g.cgb && c->on && g.waveFetchCyc == g.cycles) {
+                /* DMG wave corruption pattern: gbdev wiki Obscure
+                   Behavior / Pan Docs retriggering caution. The former
+                   timer<=2 window and (pos+1) byte had no source; the
+                   literal replacement is the same-cycle fetch (as in
+                   waveAccessIdx) and the byte being read (pos>>1).
+                   Exact window remains undetermined in the wiki To Do. */
+                int off = (c->pos >> 1) & 0xF;
                 if (off < 4) g.wave[0] = g.wave[off];
                 else for (int k = 0; k < 4; k++) g.wave[k] = g.wave[(off & ~3) + k];
             }
@@ -2944,6 +2944,9 @@ static void apuWrite(uint16_t a, uint8_t v) {
         c = &g.ch[3];
         int div = v & 7, sh = v >> 4;
         c->width = (v & 8) != 0;
+        /* Period T = 4194304 / (262144/(div*2^shift)) with div 0 as
+           0.5 (Pan Docs NR43); equals wiki divisor table << shift.
+           Immediate effect of NR43 rewrites is unresolved. */
         c->period = (div ? div * 16 : 8) << sh;
         break;
     }
@@ -2955,9 +2958,11 @@ static void apuWrite(uint16_t a, uint8_t v) {
             c->on = c->dac;
             /* No-magic branch: naive CH4 period timer, LFSR reset to
                0x7FFF on trigger (borrowed counter model removed). */
-            (void)wasActive; c->lfsr = 0x7FFF; c->timer = c->period > 0 ? c->period : 8; /* audit 18b */
-            /* SameBoy NR44: did_step_counter = (alignment & 3) == 2. */
-            g.ch4DidStep = (g.ch4Align & 3) == 2;
+            (void)wasActive; c->lfsr = 0x7FFF; c->timer = c->period > 0 ? c->period : 8;
+            /* Naive period reload: wiki To Do says the noise timer is
+               more complex (multiple dividers, partial reset). Trigger
+               phase / divider reset scope is unresolved, not derived.
+               period==0 fallback 8 is host safety (NR43 write sets >=8). */
             envTrigger(c, g.aregs[0x11]);
         }
         break;
@@ -3007,13 +3012,9 @@ static void apuTick(void) {
             c->timer -= rt;
             while (c->timer <= 0) {
                 c->timer += (2048 - c->freq) * 4;
-                c->duty = c->pendDuty;
-                /* E2b: the first expiry after a double-speed wasOff
-                   trigger exposes the current dutyPos instead of
-                   advancing it (see trigger site). */
-                if (g.chSupp & (1 << (i + 2))) g.chSupp &= ~(1 << (i + 2));
-                else c->dutyPos = (c->dutyPos + 1) & 7;
-                g.chSupp &= ~(1 << i); /* Phase 5: first duty step ends trigger suppression */
+                c->duty = c->pendDuty; /* pendDuty==duty: duty writes apply at once (timing unresolved) */
+                c->dutyPos = (c->dutyPos + 1) & 7;
+                g.chSupp &= ~(1 << i); /* first duty step ends F6 suppression */
             }
         }
         if (g.ch[2].on) {
@@ -3049,14 +3050,20 @@ static void apuTick(void) {
                 else if (i == 2) d = c->volCode ? (c->sample >> (c->volCode - 1)) : 0;
                 else d = (~c->lfsr & 1) ? c->vol : 0;
             }
-            if (popReduction) out[i] = d / 7.5f;          /* same waveform, no DC step on DAC/pan toggles */
-            else out[i] = c->dac ? (d / 7.5f - 1.0f) : 0.0f; /* hardware-exact DAC model */
+            /* DAC map 0->-1, 15->+1, off->0: gbdev wiki Channel DAC.
+               Final pin polarity after mixer/amp is unresolved.
+               popReduction is a host option, not a hardware claim. */
+            if (popReduction) out[i] = d / 7.5f;
+            else out[i] = c->dac ? (d / 7.5f - 1.0f) : 0.0f;
         }
         uint8_t nr51 = g.aregs[0x15], nr50 = g.aregs[0x14];
         for (int i = 0; i < 4; i++) {
             if (nr51 & (0x10 << i)) l += out[i];
             if (nr51 & (0x01 << i)) rr += out[i];
         }
+        /* NR50 volume 0..7 treated as 1..8 (Pan Docs); linear /8 and
+           VIN ignored (no external source) are host/analog choices.
+           Wiki mixer note gives only a relative loudness anchor. */
         l *= (((nr50 >> 4) & 7) + 1) / 8.0f;
         rr *= ((nr50 & 7) + 1) / 8.0f;
     }
@@ -3095,6 +3102,10 @@ static void divChange(uint16_t old, uint16_t neu) {
         if ((old & bit) && !(neu & bit)) incTima();
     }
     {
+        /* DIV-APU: DIV bit 4 falling (bit 5 in double speed) = divc
+           bits 12/13 (Pan Docs Audio Registers DIV-APU link; official
+           manual: sound circuit does not double, DIV does). Speed-
+           switch edge generation is unresolved. */
         uint16_t fsb = g.dbl ? 0x2000 : 0x1000;
         if ((old & fsb) && !(neu & fsb)) frameSeq();
     }
@@ -3116,19 +3127,15 @@ static uint8_t joypRead(void) {
     return r;
 }
 
-/* CGB PCM registers ($FF76/$FF77, Phase 5): the current 4-bit digital
-   output of each sound channel, before the DAC. SameBoy's SameSuite APU
-   tests sample these registers at exact cycles after a trigger to check
-   the channel output alignment; without them the reads return $FF (open
-   bus) and every PCM-based test fails at once. Read-only: no timing or
-   state change. On DMG these addresses are unused and still read $FF.
-   Nibble order (GBDev wiki, Pan Docs Audio Details, SameBoy memory.c):
-   PCM12 low nibble = CH1, high nibble = CH2; PCM34 low nibble = CH3,
-   high nibble = CH4. (An earlier revision had the nibbles swapped.) */
+/* CGB PCM registers ($FF76/$FF77): Pan Docs Hardware Registers list
+   (PCM12/PCM34, read-only, CGB; low nibble CH1/CH3, high CH2/CH4).
+   Digital generator output before DAC. Compat-mode readability on
+   CGB hardware is kept from prior code; its source is not primary
+   (see audit doc). Read landing phase is the evaluation quantum. */
 static int chanDigital(int i) {
     Chan *c = &g.ch[i];
     if (!g.power || !c->on) return 0;
-    if (i < 2 && (g.chSupp & (1 << i))) return 0; /* Phase 5: trigger-suppressed */
+    if (i < 2 && (g.chSupp & (1 << i))) return 0; /* F6 first-step suppression */
     if (i < 2) return ((DUTY[c->duty] >> c->dutyPos) & 1) ? c->vol : 0;
     if (i == 2) return c->volCode ? (c->sample >> (c->volCode - 1)) : 0;
     return (~c->lfsr & 1) ? c->vol : 0;
