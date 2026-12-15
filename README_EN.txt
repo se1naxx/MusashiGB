@@ -156,6 +156,17 @@ ACCURACY
   oam_bug, intentionally not implemented as a matter of policy. Some
   APU work (sweep / Group C) remains on hold and is not in this
   version. One more row toward 249 awaits real-hardware measurement.
+  Note on accuracy (v0.8.9c): v0.8.9c contains adjustments whose
+  real-hardware mechanism has not yet been identified -- so-called
+  "magic words". They concern fine audio timing, initial values at
+  power-up, and other details of emulation accuracy inside the
+  emulator. Their presence does not cause communication with the
+  outside or writes to a real cartridge, and does not make ordinary
+  play or save-data handling unsafe. If they have any effect, it is
+  only that very fine timing or initial values may differ from real
+  hardware. The 248/264 figure is a measurement result; it does not
+  mean every part of it is understood down to the mechanism. The
+  audit record is in MusashiGB-reports PR #265.
   Passes Blargg's cpu_instrs, instr_timing, mem_timing, mem_timing-2, halt_bug,
   dmg_sound (DMG), cgb_sound and interrupt_time (CGB), and matches dmg-acid2 pixel for pixel.
   The PPU draws dot by dot (pixel FIFO) so mid-scanline palette/scroll/window changes appear
