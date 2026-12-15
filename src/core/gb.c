@@ -3259,11 +3259,11 @@ static void ioWrite(uint16_t a, uint8_t v) {
         /* Pan Docs Window: on GBC, clearing window enable resets the
            Y condition (WY must reach LY again this frame). */
         if (cgbHw() && (g.lcdc & 0x20) && !(v & 0x20)) g.wyTrig = 0;
-        if (!cgbHw() && (g.lcdc & 2) && !(v & 2) && objFetching()) {
-            /* DMG: switching objects off mid-fetch abandons the object; the PPU resumes at once */
-            for (int k = 0; k < g.sprN; k++) if (g.spr[k] == g.sprCur) g.sprDone &= ~(1 << k);
-            g.sprWait = 0; g.sprFetch = 0;
-        }
+        /* Pan Docs pixel_fifo: disabling LCDC.1 while fetching may
+           cancel the fetch, lengthening mode 3 by the previous
+           instruction's dots plus a residual. That timing is not
+           derivable from the wording, so no abandon is modelled:
+           the fetch completes and LCDC.1 gates display at output. */
         g.lcdc = v;
         if (was && !(v & 0x80)) {
             /* Pan Docs LCDC: disabling grants immediate full VRAM/OAM
@@ -3412,14 +3412,15 @@ static void ioWrite(uint16_t a, uint8_t v) {
         case 0xFF56: g.ir_rp = v; return; /* CGB IR port (RP): store for the readback echo */
         case 0xFF68: g.bgpi = v & 0xBF; return;
         case 0xFF69:
-            if (blocked(a,1)) return;
-            g.bgpal[g.bgpi & 0x3F] = v;
+            /* Pan Docs Palettes: CRAM inaccessible in mode 3 (write
+               ignored), but auto-increment happens even if the write
+               fails. Reads never auto-increment. */
+            if (!blocked(a,1)) g.bgpal[g.bgpi & 0x3F] = v;
             if (g.bgpi & 0x80) g.bgpi = (uint8_t)(0x80 | ((g.bgpi + 1) & 0x3F));
             return;
         case 0xFF6A: g.obpi = v & 0xBF; return;
         case 0xFF6B:
-            if (blocked(a,1)) return;
-            g.obpal[g.obpi & 0x3F] = v;
+            if (!blocked(a,1)) g.obpal[g.obpi & 0x3F] = v; /* as FF69 */
             if (g.obpi & 0x80) g.obpi = (uint8_t)(0x80 | ((g.obpi + 1) & 0x3F));
             return;
         case 0xFF70: g.svbk = v & 7; return;
@@ -3598,36 +3599,12 @@ static void tickCore(void) { tickCorePre(); tickCorePost(); }
 static void tickPre(void) { tickCorePre(); ppuTickN(rt / 2); apuTick(); }
 static void tickPost(void) { tickCorePost(); ppuTickN(rt / 2); }
 
-/* CPU access restrictions: OAM during DMA and PPU modes 2/3, VRAM during mode 3 */
-/* VRAM/OAM access blocking follows the fetcher activity, not the raw
-   internal mode (lcdon_timing-GS / lcdon_write_timing-GS, probe
-   2026-12-09; the STAT register already uses the same visible-mode
-   view, regMode, 1 dot behind the internal mode). Reads and writes
-   have genuinely different windows (the read/write lock asymmetry
-   noted in the additional material, 3.1):
-   - READS: OAM is blocked for the whole of mode 2 (from dot 0: pass
-     2/3 read dot 0 and dot 4 of a mode-2 line as $FF) and while the
-     visible mode is 3 (regMode). The read block lifts with the
-     visible mode: reads at dot 256 are already accessible, so the
-     fetcher-finish tail does NOT apply to reads. In mode 3 reads are
-     blocked from the mode-3 start -- except on the first line after
-     LCD-on, where the PPU is 2 T-cycles late (lcdOnLine): reads at
-     dot 80 succeed there but are blocked on normal lines.
-   - WRITES: OAM is blocked in mode 2 only from dot 4 (writes at dot
-     0 succeed, at dot 4 they are blocked). In mode 3 writes follow
-     the visible mode (regMode): they are still open at dot 80 on
-     every line and blocked by dot 84, and the block lifts with the
-     visible mode at dot 253 -- writes at dot 256 already succeed, so
-     there is NO fetcher-finish tail for writes either (an earlier
-     draft kept the block until lx=160, ~dot 258; the read-back
-     values, nop 61/175 = $81, refute it).
-   (Rejected 2026-12-09: moving the read strobe 2 dots earlier fixed
-   the OAM reads but broke STAT LYC=0 pass 2 read 4 -- at dot 454 the
-   LY register already shows the next line while the coincidence flag
-   only clears at the dot-456 wrap. The strobe stays at +6T. Also
-   rejected: the previous "first 8 dots of mode 2 are unblocked"
-   grace -- it was a misreading; the lcdon read passes expect dots
-   0/4 of mode 2 blocked.) */
+/* CPU access restrictions. Pan Docs Rendering mode table: VRAM
+   accessible in modes 0/1/2, OAM in 0/1, CGB palettes in 0/1/2;
+   none in mode 3. Palettes page: CRAM data inaccessible in mode 3,
+   read $FF / write ignored. Blocked reads return $FF, writes are
+   dropped (Accessing_VRAM_and_OAM). No dot-level edge offsets are
+   stated, so none are modelled (dead calibrated branch removed). */
 static int blocked(uint16_t a, int isWrite) {
     if (FIX_P12) { /* FIX P12: literal mode table */
         if (a >= 0xFE00 && a < 0xFEA0) {
@@ -3653,14 +3630,8 @@ static int blocked(uint16_t a, int isWrite) {
         if (!isWrite && g.mode == 3 && (!g.lcdOnLine || g.dot >= 82)) return 1;
         return 0;
     }
-#ifndef GB_SCANLINE
-    if (a >= 0x8000 && a < 0xA000) {
-        if (!(g.lcdc & 0x80)) return 0;
-        if (g.regMode == 3) return 1;
-        if (!isWrite && g.mode == 3 && (!g.lcdOnLine || g.dot >= 82)) return 1;
-        return 0;
-    }
-#endif
+    if (a >= 0x8000 && a < 0xA000) return (g.lcdc & 0x80) && g.mode == 3;
+    if ((a == 0xFF69 || a == 0xFF6B) && g.cgb) return (g.lcdc & 0x80) && g.mode == 3;
     return 0;
 }
 /* OAM DMA bus conflicts. [A] Pan Docs OAM DMA Transfer, literally:
@@ -3704,8 +3675,13 @@ static uint8_t rd(uint16_t a) {
     tickPost();
     return v;
 }
-/* DMG PPU registers are latched at different T-cycles within the CPU's write M-cycle
-   (measured on hardware: palettes pass through an old|new state, SCX lands early, ...). */
+/* PPU register writes ($FF40-$FF4B except LY/DMA) land at dot 0 of
+   the write M-cycle, uniformly in DMG/CGB mode and both CPU speeds.
+   No primary wording gives per-register landing dots, CGB extra
+   delays, or intermediate old|new values; all were removed in the
+   Puppy143 literal pass / this audit (T_* and *_CGB_DELAY are 0).
+   The CPU/PPU phase convention itself (access strobe position
+   inside the M-cycle) remains underived. */
 static void ppuDots(int *done, int upto) { for (; *done < upto; (*done)++) ppuDot(); }
 /* write v to register a at T-cycle t of the write M-cycle (t > 4: lands in the next M-cycle) */
 static void wrAt(int *done, uint16_t a, uint8_t v, int t) {
@@ -3714,58 +3690,12 @@ static void wrAt(int *done, uint16_t a, uint8_t v, int t) {
     g.pendAddr = a; g.pendVal = v; g.pendDots = t - *done + 1; /* applied after t dots */
 }
 static void wr(uint16_t a, uint8_t v) {
-    /* Phase 8: watchpoint (write). Checked on the CPU's intended
-       address a -- not the DMA-redirected address r in the
-       dmaConflict path below, and covering the DMG PPU-register fast
-       path too (it returns early). The write itself still happens;
-       the stop is reported after the current instruction. */
     if (dbgWpCount) dbgWpCheck(a, 2);
-    if (!g.cgb && rt == 4 && (g.lcdc & 0x80) && a >= 0xFF40 && a <= 0xFF4B && a != 0xFF44 && a != 0xFF46) {
+    if ((g.lcdc & 0x80) && a >= 0xFF40 && a <= 0xFF4B && a != 0xFF44 && a != 0xFF46) {
         int done = 0;
         tickCore();
-        switch (a) {
-        case 0xFF47: case 0xFF48: case 0xFF49: {
-            uint8_t old = ioRead(a);
-            /* CGB hardware: no intermediate (old|v) palette-glitch value;
-               the palette takes the new value in a single write (the DMG
-               glitch does not apply on CGB; Mealybug m3_bgp_change and
-               m3_bgp_change_sprites pass against CGB-D with this). */
-            if (FIX_P6 || cgbHw()) { ppuDots(&done, T_PAL); ioWrite(a, v); break; } /* FIX P6 */
-            ppuDots(&done, T_PAL); ioWrite(a, (uint8_t)(old | v));
-            ppuDots(&done, T_PAL + 1); ioWrite(a, v);
-            break;
-        }
-        case 0xFF40: {
-            uint8_t old = g.lcdc;
-            ppuDots(&done, T_LCDC);
-            if (v & 0x80) {
-                /* the intermediate value: object size already new, the rest still old -- except
-                   that OBJ/BG disable take effect at once at pixel 0 or while an object is fetched */
-                uint8_t mid = (uint8_t)((old & ~4) | (v & 4));
-                /* CGB hardware: the object-size bit does NOT take effect
-                   early in the intermediate write either (Mealybug
-                   m3_lcdc_obj_size_change); on CGB the whole LCDC value
-                   lands at the final write. */
-                if (cgbHw()) mid = old;
-                /* CGB hardware: the disable does NOT take effect at once at pixel 0
-                   (Mealybug m3_lcdc_obj_en_change: sprite pixels already fetched
-                   keep displaying when LCDC.1 is turned off mid-scanline). The
-                   disable lands at the final write instead (delayed on CGB hw). */
-                if (!cgbHw() && g.mode == 3 && (curPos() == 0 || objFetching())) mid &= (uint8_t)(v | ~3);
-                if (!FIX_P6) { ioWrite(a, mid); ppuDots(&done, T_LCDC + 1); } /* FIX P6 */ else ppuDots(&done, T_LCDC + 1);
-            }
-            /* CGB hardware: the final LCDC value lands LCDC_CGB_DELAY
-               dots later than on DMG (pending-write mechanism). */
-            if (cgbHw() && LCDC_CGB_DELAY) wrAt(&done, a, v, T_LCDC + 1 + LCDC_CGB_DELAY);
-            else ioWrite(a, v);
-            break;
-        }
-        case 0xFF42: if (cgbHw() && SCY_CGB_DELAY) wrAt(&done, a, v, T_SCY + SCY_CGB_DELAY); else wrAt(&done, a, v, T_SCY); break;
-        case 0xFF43: if (cgbHw() && SCX_CGB_DELAY) wrAt(&done, a, v, T_SCX + SCX_CGB_DELAY); else wrAt(&done, a, v, T_SCX); break;
-        case 0xFF4B: wrAt(&done, a, v, T_WX); break;
-        default: ppuDots(&done, 4); ioWrite(a, v); break;
-        }
-        if (g.lcdc & 0x80) ppuDots(&done, 4);
+        ioWrite(a, v); /* landing dot 0, all PPU registers */
+        if (g.lcdc & 0x80) ppuDots(&done, rt); /* 4 dots normal, 2 double speed */
         apuTick();
         return;
     }
