@@ -178,7 +178,7 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #define MODE0_EARLY 0 /* FIX P2 */
 #endif
 #ifndef LCD_ON_DOT
-#define LCD_ON_DOT 4
+#define LCD_ON_DOT 0 /* audit S2: no primary wording for dot 4; naive 0 */
 #endif
 /* Puppy143 APU provenance audit, primary-source correction
    (2026-12-15 23:53 JST): only the official manual and the literal
@@ -2071,7 +2071,7 @@ static void updateStat(void) {
        flag itself is constantly updated (STAT page), separately. */
     if (g.lcdc & 0x80) {
         if (g.lycCoinc && (g.stat & 0x40)) line = 1;
-        if (g.statMode == 0 && (g.stat & 0x08) && !g.lcdOnFirst) line = 1;
+        if (g.statMode == 0 && (g.stat & 0x08)) line = 1;
         if (g.statMode == 2 && (g.stat & 0x20)) line = 1;
         if (g.statMode == 1 && (g.stat & 0x10)) line = 1;
         /* DMG quirk: the mode 2 (OAM) STAT source also fires when line 144 (VBlank) begins */
@@ -2603,6 +2603,7 @@ static void ppuDot(void) {
         g.dot -= 456;
         g.ly++;        if (g.ly == 144) {
             ppuSetMode(1);
+            g.wyTrig = 0; /* Pan Docs Window: Y condition cleared on each VBlank */
             g.IF |= 1;
 #ifdef PPU_PROBE
             ppuProbeVblank();
@@ -3237,6 +3238,9 @@ static void ioWrite(uint16_t a, uint8_t v) {
     case 0xFF40: {
         int was = g.lcdc & 0x80;
         if ((g.lcdc & 0x20) && !(v & 0x20) && g.winFetching) g.noWinGlitch = 1;
+        /* Pan Docs Window: on GBC, clearing window enable resets the
+           Y condition (WY must reach LY again this frame). */
+        if (cgbHw() && (g.lcdc & 0x20) && !(v & 0x20)) g.wyTrig = 0;
         if (!cgbHw() && (g.lcdc & 2) && !(v & 2) && objFetching()) {
             /* DMG: switching objects off mid-fetch abandons the object; the PPU resumes at once */
             for (int k = 0; k < g.sprN; k++) if (g.spr[k] == g.sprCur) g.sprDone &= ~(1 << k);
@@ -3244,21 +3248,29 @@ static void ioWrite(uint16_t a, uint8_t v) {
         }
         g.lcdc = v;
         if (was && !(v & 0x80)) {
-            g.ly = 0; g.dot = 0; g.mode = 0; g.statMode = 0; g.statModeDelay = 0; g.regMode = 0; g.regModeDelay = 0; g.lycCoincDelay = 0; g.lcdOnLine = 0;
+            /* Pan Docs LCDC: disabling grants immediate full VRAM/OAM
+               access and blanks the screen (white on DMG). LY/mode
+               reset to 0 is the naive literal form; the exact
+               off-state counter behaviour is underived. */
+            g.ly = 0; g.dot = 0; g.mode = 0; g.statMode = 0; g.statModeDelay = 0; g.regMode = 0; g.regModeDelay = 0; g.lycCoincDelay = 0; g.lcdOnLine = 0; g.lcdOnFirst = 0; g.wyTrig = 0;
+            updateLycCoinc();
             for (int i = 0; i < 160 * 144; i++) g.disp[i] = g.cgb ? 0x7FFF : 0;
             updateStat();
         } else if (!was && (v & 0x80)) {
+            /* Pan Docs LCDC/Accessing_VRAM_and_OAM: re-enabling starts
+               drawing immediately but the screen stays blank for the
+               entire first frame (skipFrame). No primary wording
+               gives a dot-4 start or a mode-0 first line, so the
+               first line is a normal mode-2 line from dot 0
+               (LCD_ON_DOT=0, lcdOnFirst/lcdOnLine removed). Official
+               manual wording (CGB white for up to 2 frames) differs
+               in frame count; recorded in the audit table. */
             g.ly = 0; g.dot = LCD_ON_DOT; g.winLine = -1; g.wyTrig = 0;
             g.skipFrame = 1;
-            /* LCD-on restarts the comparison clock: re-evaluate the
-               coincidence flag against LY=0 (stat_lyc_onoff). */
-            updateLycCoinc();
-            if (g.ly == g.wy) g.wyTrig = 1;
-            /* First line after LCD-on skips mode 2: STAT reads mode 0
-               (stat_lyc_onoff, lcdon_timing), but mode 3 still starts
-               at dot 80 via lcdOnFirst. */
             g.mode = 0; g.statMode = 0; g.statModeDelay = 0; g.regMode = 0; g.regModeDelay = 0; g.lycCoincDelay = 0;
-            g.lcdOnFirst = 1; g.lcdOnLine = 1;
+            g.lcdOnFirst = 0; g.lcdOnLine = 0;
+            lineStart(); /* mode 2; sets Y condition if WY==LY==0 */
+            updateLycCoinc();
 #ifdef PPU_PROBE
             ppuProbeLcdOn();
 #endif
