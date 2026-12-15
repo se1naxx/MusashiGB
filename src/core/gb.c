@@ -156,11 +156,17 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #ifndef SCAN_D0
 #define SCAN_D0 0
 #endif
+/* Sprite tile sample dots within the 5-dot fetch (countdown values).
+   Pan Docs pixel_fifo object-fetch sequence: advance fetcher (1+3
+   dots), retrieve low address (1 dot), exit+retrieve high (1 dot).
+   Compressed with the trigger dot into the flat 6-dot penalty, low
+   is sampled on fetch dot 4 and high on dot 5. Exact sample dots
+   remain underived; this follows the documented order, not a fit. */
 #ifndef SPR_HI
-#define SPR_HI 3
+#define SPR_HI 1
 #endif
 #ifndef SPR_LO
-#define SPR_LO 5
+#define SPR_LO 2
 #endif
 #ifndef SPR_FW
 #define SPR_FW 5
@@ -169,7 +175,8 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #define T_WX 0
 #endif
 #ifndef FDELAY
-#define FDELAY 5
+#define FDELAY 6 /* audit S3: dummy tile fetch = 3 reads x 2 dots; with the
+                    first-tile fetch (6) this is Pan Docs' 12-dot priming */
 #endif
 #ifndef LINE0_DELAY
 #define LINE0_DELAY 0
@@ -2243,8 +2250,11 @@ static void scanObj(void) {
 
 static void mode3Start(void) {
     g.lx = 0; g.lcdX = 0; g.winFetching = 0; g.insertPx = 0; g.fx = 0; g.fstep = 0; g.ftimer = 0;
-    g.fdelay = FDELAY;            /* dummy first fetch + LCD output latency */
-    g.discard = 0; g.scrollPhase = 1; g.dcount = 0; g.drop8 = 0; g.firstFetch = 1;
+    g.fdelay = FDELAY;            /* dummy tile fetch, discarded (Pan Docs Rendering fn1) */
+    /* Pan Docs Scrolling: SCX low 3 bits are only read at the
+       beginning of the scanline. Latch them here (drop8 field);
+       SCX high bits / SCY are re-read on each tile fetch. */
+    g.discard = 0; g.scrollPhase = 1; g.dcount = 0; g.drop8 = g.scx & 7; g.firstFetch = 1;
     g.winMode = 0; g.bgN = 0; g.bgH = 0;
     for (int i = 0; i < 8; i++) { g.obC[i] = 0; g.obA[i] = 0; g.obI[i] = 0xFF; }
     /* OAM scan: normally done during mode 2; finish it here if mode 2 was skipped or cut short */
@@ -2253,12 +2263,17 @@ static void mode3Start(void) {
     g.sprDone = 0; g.sprFetch = 0; g.sprWait = 0; g.noWinGlitch = 0;
 }
 
-/* BG/window fetcher. Each of its three reads takes two dots: the address is formed in the first
-   (from the registers at that moment), the VRAM byte is read in the second.
-   SCY is read during the B (tile map), 0 (bitplane 0) and 1 (bitplane 1) stages on DMG and
-   CGB up to CPU CGB C, so the live value is used at each stage. On CPU CGB D and later it
-   is read only during the B stage: the value is latched into frow at the map fetch and the
-   data fetches use the latched value, so a mid-fetch SCY write cannot mix bitplane rows. */
+/* BG/window fetcher. Pan Docs pixel_fifo: 5 steps, first four take
+   2 dots each (Get tile / data low / data high / Sleep), Push is
+   attempted every dot and only succeeds when the BG FIFO is empty.
+   This core merges Sleep+Push into the push attempt after the high
+   read; which dot of each 2-dot step forms the address vs reads
+   VRAM is underived (address formed first, read second here).
+   Tile X is Pan Docs' formula ((SCX/8)+fetcherX)&$1F for BG and
+   fetcherX for window; fetcherX (fx) increments per tile.
+   Pan Docs Scrolling: models before CGB-D read SCY once per
+   bitplane (live at each stage here); CGB-D+ use one Y for both
+   (latched into frow at the B stage). */
 static int fetchY(void) { return g.winMode ? (g.winLine & 255) : ((g.ly + (cgbRevD() ? g.frow : g.scy)) & 255); }
 
 /* CGB fetcher-visible LCDC (Mealybug m3_lcdc_*_change, 2026-12-09).
@@ -2303,10 +2318,8 @@ static void fetchStep(int pos) {
             /* B stage: latch SCY here; on CPU CGB D the data fetches (stages 0/1) read
                the latched value, on C and earlier they read the live register. */
             g.frow = g.scy;
-            int x;
-            if (g.winMode) x = g.fx & 31;
-            else if (pos < -8) x = g.scx >> 3;
-            else x = ((g.scx + pos + 8) >> 3) & 31;
+            int x = g.winMode ? (g.fx & 31) : (((g.scx >> 3) + g.fx) & 31);
+            (void)pos;
             int map = g.winMode ? ((lcdcFetchB() & 0x40) ? 0x1C00 : 0x1800) : ((lcdcFetchB() & 8) ? 0x1C00 : 0x1800);
             g.faddr = map + (fetchY() >> 3) * 32 + x;
         } else {
@@ -2322,7 +2335,7 @@ static void fetchStep(int pos) {
         g.flo = g.vram[g.faddr];
     } else {
         g.fhi = g.vram[g.faddr];
-        if (g.winMode) g.fx++;
+        g.fx++; /* fetcherX advances per tile (BG and window) */
     }
     g.fstep++;
 }
@@ -2361,14 +2374,13 @@ static void outputPixel(void) {
     else { c = g.bgC[g.bgH]; a = g.bgA[g.bgH]; g.bgH++; g.bgN--; }
     g.winFetching = 0;
     if (g.scrollPhase) {
-        /* The first tile is fetched twice. Its pixels are shifted out and dropped: first the
-           fine-scroll pixels (drop counter compared with SCX & 7 live), then 8 more. */
-        if ((g.dcount & 7) != (g.scx & 7)) { g.dcount++; return; }
+        /* Discard SCX%8 pixels from the first tile (latched at mode-3
+           start in drop8). The dummy fetch was already discarded as
+           FDELAY dots, so no extra 8-pixel drop: priming is
+           6 (dummy) + 6 (first fetch) + SCX%8, mode 3 min 172. */
+        if (g.dcount < g.drop8) { g.dcount++; return; }
         g.scrollPhase = 0;
-        g.drop8 = 7;
-        return;
     }
-    if (g.drop8) { g.drop8--; return; }
     if (g.discard) { g.discard--; return; }
     int oc = g.obC[0], oa = g.obA[0];
     for (int i = 0; i < 7; i++) { g.obC[i] = g.obC[i + 1]; g.obA[i] = g.obA[i + 1]; g.obI[i] = g.obI[i + 1]; }
@@ -2398,7 +2410,7 @@ static void mode3Dot(void) {
     /* sprite fetch in progress: BG fetcher and pixel output are stalled */
     if (g.sprWait) {
         g.sprWait--;
-        fetchStep(g.scrollPhase ? -16 + g.dcount : g.drop8 ? -g.drop8 : g.lx);
+        fetchStep(g.scrollPhase ? -8 + g.dcount : g.lx);
         return;
     }
     if (g.sprFetch) {
@@ -2413,7 +2425,7 @@ static void mode3Dot(void) {
     }
     /* window start */
     /* position of the next pixel to shift out: -16..-9 fine-scroll drops, -8..-1 dummy drops, then 0..159 */
-    int pos = g.scrollPhase ? -16 + g.dcount : g.drop8 ? -g.drop8 : g.lx;
+    int pos = g.scrollPhase ? -8 + g.dcount : g.lx;
     /* the window can only start once the line's first tile fetch is about to complete */
     int winReady = !(g.firstFetch && g.fstep * 2 + g.ftimer < 5);
     if (!g.winMode && (g.lcdc & 0x20) && g.wyTrig && winReady) {
@@ -2482,7 +2494,7 @@ static void mode3Dot(void) {
 }
 
 static void ioWrite(uint16_t a, uint8_t v);
-static int curPos(void) { return g.scrollPhase ? -16 + g.dcount : g.drop8 ? -g.drop8 : g.lx; }
+static int curPos(void) { return g.scrollPhase ? -8 + g.dcount : g.lx; }
 static int objFetching(void) { return g.mode == 3 && (g.sprWait > 0 || g.sprFetch >= 4); }
 /* True while a scanned sprite has not been fetched yet and will trigger
    before the fetcher finishes the line (trigger pos x-8 in [pos, 159],
