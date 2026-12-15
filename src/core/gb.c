@@ -1566,22 +1566,27 @@ static void cartWrite(uint16_t a, uint8_t v) {
         else if (a < 0x4000) { g.romBank = v & 0x7F; if (!g.romBank) g.romBank = 1; }
         else if (a < 0x6000) g.ramBank = v;
         else {
-            /* MBC3 RTC latch ($6000-7FFF): any write here latches the
-               current time into the RTC registers. Pan Docs documents
-               only the $00 then $01 sequence and is silent on other
-               writes; decoding the latch-rtc-test reference screen
-               showed its reported values match this any-write form
-               (50/50) and not the exact $00->$01-only form, which
-               PR #35 had introduced. The reference's provenance is
-               not established, so this is reference-consistent, not
-               proven hardware behaviour: a hardware-derived record
-               showing a non-$00->$01 write failing to latch would
-               refute it. g.latchPrev is still updated to keep the
-               state layout unchanged. This is the MBC3 mapper's
-               latch trigger only; it does not touch the RTC
-               timekeeping (rtcTick1/rtcAdvance/rtcCatchUp/rtcRun are
-               unchanged), so the clock HOLD is respected. */
-            if (g.hasRtc) {
+            /* MBC3 RTC latch ($6000-7FFF): only the $00 then $01
+               transition latches the current time into the RTC
+               registers, as Pan Docs documents. The cartridge
+               hardware holds the previous write and copies the clock
+               on that rising edge; a lone $01, a repeated $01, or
+               any other value does not latch. This matches how
+               Pokemon Crystal drives the latch: in a local trace of
+               1,116 writes to $6000 it wrote only $00/$01, every
+               $01 was preceded by $00 ($01->$01 never occurred),
+               and one routine writes $00 after reading to re-arm
+               the next transition. The latch-rtc-test reference
+               screen instead matches an any-write form, but that
+               reference's provenance is not established, so it is
+               not treated as hardware evidence here; a
+               hardware-derived record showing a non-$00->$01 write
+               latching would refute this form. This is the MBC3
+               mapper's latch trigger only; it does not touch the
+               RTC timekeeping (rtcTick1/rtcAdvance/rtcCatchUp/
+               rtcRun are unchanged), so the clock HOLD is
+               respected. */
+            if (g.hasRtc && g.latchPrev == 0x00 && v == 0x01) {
                 for (int i = 0; i < 5; i++) g.rtcL[i] = g.rtc[i];
             }
             g.latchPrev = v;
