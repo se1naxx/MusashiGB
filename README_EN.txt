@@ -14,7 +14,7 @@ About save states
   new format.
 
 IMPORTANT: ABOUT MUPPI
-  Muppi is included for display and planning checks only. Writing to a
+  Muppi is not included in this version. Writing to a
   GB Memory Cartridge is not available yet. Do not attempt to write to
   a real cartridge.
 
@@ -27,8 +27,8 @@ MAIN CHANGES IN v0.8.9c
   - The dumper window and its completion dialog now come to the front.
   - Save states from older versions are converted to the new format
     when loaded; the original file is left unchanged.
-  - Muppi is now included (display and planning checks only; writing
-    is not available yet).
+  - Muppi is not included in this version (writing is not
+    available yet).
   - Fine sound timing, power-on initial values, the clock latch, and
     reads during DMA are closer to real hardware. Shootout: 248/264
     (see ACCURACY below).

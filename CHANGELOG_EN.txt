@@ -1,7 +1,7 @@
 MusashiGB Change Log
 ====================
 
-CHANGES IN v0.8.9c (state-clock fix, dumper to front, old-state conversion, Muppi included, accuracy; 248/264)
+CHANGES IN v0.8.9c (state-clock fix, dumper to front, old-state conversion, accuracy; 248/264)
   We planned to release v0.8.9b, but during b's development lock we found a save-state clock problem (loading a state did not let the clock catch up with real time), so we are releasing v0.8.9c with that fixed. b was not published; the changes planned for b are included in c.
   - Fixed the save-state clock. Loading a state now lets the clock
     catch up with real time (for RPGs such as Pokemon). For raising
@@ -13,7 +13,7 @@ CHANGES IN v0.8.9c (state-clock fix, dumper to front, old-state conversion, Mupp
   - Save states from older versions are now converted to the new
     format when loaded, and a message says so. The original file is
     not modified; the next save uses the new format.
-  - Muppi is now included, for display and planning checks only.
+  - Muppi is not included in this version.
     Writing to a GB Memory Cartridge is not available yet. Do not
     attempt to write to a real cartridge.
   - Fine sound timing, power-on initial values, the clock latch,
