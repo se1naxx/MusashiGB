@@ -52,7 +52,7 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
    audited set in its wide definition: the dense five (E2b duty,
    off-freeze double-speed exception, latch any-write, boot DIV
    $2677, DMA bus-match), PR #39 fsStep equivalence + pendDuty
-   (CH3 sample=0 is kept: Pan Docs), and audit items 8-20 (boot
+   and audit items 8-20 (boot
    divc0 centres, dutyPos=3, serial +13, STOP 65541, PPU probe
    constants, lcdcFetchD asymmetry, DMG line0 76, SGB Model X,
    S1 STOP=1 acceptance, WRAM fixed seed, CH4 counter model incl.
@@ -187,17 +187,16 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #ifndef LCD_ON_DOT
 #define LCD_ON_DOT 0 /* audit S2: no primary wording for dot 4; naive 0 */
 #endif
-/* Puppy143 APU provenance audit, primary-source correction
-   (2026-12-15 23:53 JST): only the official manual and the literal
-   text of Pan Docs Audio / Audio Registers / Hardware Registers /
-   Power-Up Sequence count as implementation grounds (Pan Docs is
-   itself an aggregate of measurements and boot-ROM analysis, so it
-   is not fully independent). Pan Docs Audio Details is SameBoy-
-   author sourced and the gbdev wiki measurement notes are not
-   primary; neither is used as a ground below. Behaviour with no
-   primary literal is removed, left unimplemented, or kept only as
-   a naive placeholder explicitly marked unknown. See
-   docs/APU-PROVENANCE-AUDIT-2026-12-15.md. */
+/* Puppy strict APU provenance (2026-12-16): Pan Docs (Audio, Audio
+   Registers, Hardware Registers, Power-Up Sequence included) is NOT
+   an implementation ground for the APU. Grounds are only the
+   official Game Boy Programming Manual ch.3 Sound Functions
+   (v1.1, DMG-06-4216-001-B, 1999; archive copy, officiality of the
+   document itself checked, provenance of the copy reserved),
+   patents/datasheets where cited, and physical observation.
+   Behaviour the manual does not state is removed, left
+   unimplemented, or kept only as a naive placeholder explicitly
+   marked UNKNOWN. See docs/APU-PROVENANCE-AUDIT-2026-12-15.md. */
 
 typedef struct {
     int on, dac, len, lenEn, duty, dutyPos, timer, freq; int pendDuty;
@@ -1343,22 +1342,16 @@ static void dbgWpCheck(uint16_t a, int kind) {
    unless in STOP; DIV/TAC writes that drop the ANDed signal
    increment TIMA (divChange / TAC write below). */
 static const uint16_t TACB[4] = {512, 8, 32, 128};
-/* Duty ratios 12.5/25/50/75% are Pan Docs Audio Registers (AUD1LEN);
-   it also says the duty selection alters the phase, but gives no
-   phase sequence in text. The table below is therefore only the
-   naive ratio form (first 1/2/4/6 of 8 steps high, MSB first);
-   the true phase per duty and the dutyPos origin are UNKNOWN. */
-/* Read masks derived from the Pan Docs Audio Registers field layout:
-   write-only fields (initial length, period, trigger) and unused
-   bits read as 1, readable fields return the last written value.
-   The unused-bits-read-1 convention itself has no primary literal
-   here and is a naive choice; $FF27-$FF2F are unused and read $FF.
-   NR52 mask $70 (unused bits 6-4) is in apuRead. */
+/* Duty ratios 12.5/25/50/75% are manual ch.3 (NR11). The manual
+   gives no phase sequence; the table is only the naive ratio form
+   (first 1/2/4/6 of 8 steps high, MSB first). True phase per duty
+   and the dutyPos origin are UNKNOWN.
+   Read-back: the manual marks only shaded register portions as
+   readable; the shading is not recoverable from the text copy used
+   here, so no read mask is claimed. Naive form: apuRead returns the
+   last written value (NR52 returns power + ON flags, unused bits
+   0). True read masks are UNKNOWN. */
 static const uint8_t DUTY[4] = {0x80, 0xC0, 0xF0, 0xFC};
-static const uint8_t AMASK[0x30] = {
-    0x80, 0x3F, 0x00, 0xFF, 0xBF, 0xFF, 0x3F, 0x00, 0xFF, 0xBF, 0x7F, 0xFF, 0x9F, 0xFF, 0xBF, 0xFF,
-    0xFF, 0x00, 0x00, 0xBF, 0x00, 0x00, 0x70, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 static void tick(void);
 
@@ -2497,21 +2490,20 @@ static int sweepCalc(void) {
     return nf;
 }
 
-/* NRx2 writes while a channel is on require retriggering afterwards
-   (Pan Docs AUD1ENV), so the envelope direction/pace cache is not
-   updated on write; the trigger re-reads NRx2 from aregs. Only the
-   DAC gate follows the write immediately (AUD1ENV DAC-off rule).
-   Zombie-mode glitches have no primary literal: not implemented. */
+/* Manual ch.3: setting the envelope register alone reflects nothing
+   in the output; always set the initial flag (output is unstable
+   until then). So direction/pace are cached at trigger only. The
+   OFF-mode gate (default level 0000, envelope DOWN) follows the
+   write immediately. Zombie-mode glitches: not in the manual, not
+   implemented (UNKNOWN). */
 
-/* Rates only are primary: length 256 Hz and envelope 64 Hz
-   (Pan Docs Audio), sweep pace in 128 Hz ticks (Audio Registers
-   AUD1SWEEP). The relative phase of the three event streams and
-   the DIV-APU origin are UNKNOWN; the step table from secondary
-   sources is not used. Naive form: one 512 Hz counter (fsStep,
-   0..7) and an event whenever the counter is a multiple of its
-   divisor (length every 2, sweep every 4, envelope every 8), so
-   all three coincide at step 0. This phase assignment is a
-   placeholder, not a derived hardware phase. */
+/* Rates are manual ch.3: length (64-tl)/256 s, envelope step
+   N/64 s, sweep ts = pace/128 s. The manual gives no common
+   sequencer, no relative phase and no DIV coupling. Naive form:
+   one independent 512 Hz counter (fsStep 0..7, advanced in
+   apuTick, reset on power-on) firing length every 2, sweep every
+   4, envelope every 8 steps, all coinciding at step 0. Phase
+   assignment and origin are UNKNOWN placeholders. */
 static void frameSeq(void) {
     if (!g.power) return;
     int s = g.fsStep;
@@ -2523,15 +2515,15 @@ static void frameSeq(void) {
     }
     if (!(s & 3)) {
         Chan *c = &g.ch[0];
-        /* Pace latch: Pan Docs AUD1SWEEP -- the written pace is not
-           re-read until a sweep iteration completes or the channel
-           is (re)triggered; pace 0 disables iterations. There is
-           no primary literal for a period-0 timer counting as 8,
-           so pace 0 simply never iterates. */
+        /* Sweep pace is read live from NR10 (manual: mode register
+           data can be specified while outputting; ts=0 is sweep
+           OFF). No pace latch is stated. The former second
+           calculation after an iteration has no manual literal and
+           is removed. Overflow (>11 bits) stops sound 1 (manual). */
+        c->sweepPer = (g.aregs[0] >> 4) & 7;
         if (c->sweepPer && --c->sweepTimer <= 0) {
             int nf = sweepCalc();
-            if (nf <= 2047 && c->sweepShift) { c->shadow = nf; c->freq = nf; sweepCalc(); }
-            c->sweepPer = (g.aregs[0] >> 4) & 7;
+            if (nf <= 2047 && c->sweepShift) { c->shadow = nf; c->freq = nf; }
             c->sweepTimer = c->sweepPer;
         }
     }
@@ -2539,8 +2531,7 @@ static void frameSeq(void) {
         static const int envCh[3] = {0, 1, 3};
         for (int k = 0; k < 3; k++) {
             Chan *c = &g.ch[envCh[k]];
-            /* Pace 0 disables the envelope (Pan Docs AUD1ENV); no
-               primary literal for period 0 counting as 8. */
+            /* Pace 0 stops the envelope function (manual ch.3). */
             if (c->envPer && --c->envTimer <= 0) {
                 c->envTimer = c->envPer;
                 if (c->envDir && c->vol < 15) c->vol++;
@@ -2551,49 +2542,41 @@ static void frameSeq(void) {
     g.fsStep = (s + 1) & 7;
 }
 
-/* Length enable takes effect immediately (Pan Docs AUD1HIGH).
-   Extra length clocking on enable/trigger in certain DIV-APU
-   phases has no primary literal and is NOT implemented (unknown).
-   Trigger resets an expired length timer (Pan Docs trigger list);
-   the reset value max (64/256) follows from the length range in
-   Pan Docs Audio. */
-static void lengthEnableWrite(Chan *c, uint8_t v, int max) {
+/* Counter/continuous selection is manual ch.3 (NR14 etc.). Its
+   immediacy is not stated; naive: immediate. Extra length
+   clocking in certain phases is not in the manual: NOT
+   implemented (UNKNOWN). The manual says the initial flag
+   restarts the length counter; naive literal form: trigger
+   reloads the counter from the length data register. */
+static void lengthEnableWrite(Chan *c, uint8_t v, int reload) {
     c->lenEn = (v & 0x40) != 0;
-    if ((v & 0x80) && c->len == 0) c->len = max;
+    if (v & 0x80) c->len = reload;
 }
 
 static void envTrigger(Chan *c, uint8_t nrx2) {
     c->vol = nrx2 >> 4;
     c->envDir = (nrx2 & 8) != 0;
     c->envPer = nrx2 & 7;
-    /* Envelope timer is reset on trigger (Pan Docs trigger list);
-       the reload is the pace itself. The former A1 "+1 when the
-       next step clocks the envelope" and period-0-as-8 rules had
-       no primary literal and are removed (unknown). */
+    /* Initial flag initializes the default envelope value (manual
+       ch.3); timer reload = pace is the naive form. Phase of the
+       first step is UNKNOWN. */
     c->envTimer = c->envPer;
 }
 
-static int waveAccessIdx(uint16_t a) {
-    /* While channel 3 plays, wave RAM accesses hit the byte it is reading.
-       CGB: always. DMG: only on the exact cycle the channel fetches, otherwise blocked. */
-    if (!g.ch[2].on) return a - 0xFF30;
-    if (g.cgb) return g.ch[2].pos >> 1;
-    /* Pan Docs Wave RAM: on monochrome consoles wave RAM can only
-       be accessed on the same cycle CH3 accesses it; otherwise
-       reads return $FF and writes are ignored. On other consoles
-       the byte accessed is the one CH3 is currently reading (the
-       CGB branch above). AGB behaviour is not implemented. */
-    if (g.waveFetchCyc == g.cycles) return g.ch[2].pos >> 1;
-    return -1;
-}
+/* Wave RAM access while sound 3 plays: the manual states only
+   that setting the initial flag during operation may destroy wave
+   RAM contents (pattern not stated, NOT implemented). Access
+   redirection/blocking during playback is not in the manual:
+   naive direct access to the addressed byte; true behaviour
+   UNKNOWN. waveFetchCyc is layout-only; waveFetchOff is reused
+   as the naive sequencer remainder (see apuTick). */
 
-/* CH4 LFSR: Pan Docs AUD4POLY gives only the width selection
-   (15/7-bit), the clock formula, that the bit shifted out selects
-   0 or the envelope volume, and that retriggering resets the LFSR.
-   The feedback taps, shift direction, output inversion, width-mode
-   tap position, reset value and lockup state set have no primary
-   literal: the polynomial below is a naive placeholder for an
-   UNKNOWN mechanism, kept only so the channel produces noise. */
+/* CH4 polynomial counter: manual ch.3 gives only the step-count
+   selection (15/7 steps) and the shift-clock dividing ratios.
+   Feedback taps, shift direction, output bit/inversion, width
+   tap position, reset value and lockup states are not stated:
+   the polynomial below is a naive placeholder for an UNKNOWN
+   mechanism, kept only so the channel produces noise. */
 static void ch4StepLfsr(void) {
     Chan *c = &g.ch[3];
     int x = (c->lfsr ^ (c->lfsr >> 1)) & 1;
@@ -2602,20 +2585,22 @@ static void ch4StepLfsr(void) {
 }
 
 static void apuWrite(uint16_t a, uint8_t v) {
-    if (a >= 0xFF30) { int i = waveAccessIdx(a); if (i >= 0) g.wave[i] = v; return; }
+    if (a >= 0xFF30) { g.wave[a - 0xFF30] = v; return; }
     int r = a - 0xFF10;
     if (a == 0xFF26) {
         int p = (v & 0x80) != 0;
         if (!p && g.power) {
-            int lens[4];
-            for (int i = 0; i < 4; i++) lens[i] = g.ch[i].len;
+            /* Manual ch.3: NR52 bit7=0 resets all mode registers
+               and halts output. No DMG length exception and no
+               wave-RAM statement: lengths reset with the rest,
+               wave RAM is naively preserved (UNKNOWN). */
             for (uint16_t x = 0xFF10; x <= 0xFF25; x++) apuWrite(x, 0);
-            for (int i = 0; i < 4; i++) { g.ch[i].on = 0; g.ch[i].len = g.cgb ? 0 : lens[i]; g.ch[i].lenEn = 0; }
+            for (int i = 0; i < 4; i++) { g.ch[i].on = 0; g.ch[i].len = 0; g.ch[i].lenEn = 0; }
         }
         if (p && !g.power) {
-            /* DIV-APU origin and duty phase on power-on are UNKNOWN
-               (no primary literal); 0 is the naive placeholder. */
-            g.fsStep = 0;
+            /* Sequencer origin and duty phase on power-on are
+               UNKNOWN (manual silent); 0 is the naive placeholder. */
+            g.fsStep = 0; g.waveFetchOff = 0;
             for (int i = 0; i < 4; i++) { g.ch[i].dutyPos = 0; g.ch[i].pendDuty = g.ch[i].duty; }
             /* Dead borrowed-model fields (CH4 counter / trigger-delay
                phase) are cleared for state hygiene only; nothing reads
@@ -2624,23 +2609,12 @@ static void apuWrite(uint16_t a, uint8_t v) {
             g.ch4DmgDelay = 0; g.ch4BgActive = 0; g.ch4CntActive = 0;
             g.ch4DidStep = 0; g.ch4StartedDacDis = 0;
             g.apuOnCyc = g.cycles;
-            /* Last wave sample is reset to 0 when the APU is off
-               (Pan Docs AUD3HIGH playback delay). */
-            g.ch[2].sample = 0;
             g.chSupp = 0; /* dead field, kept zero */
         }
         g.power = p;
         return;
     }
-    if (!g.power) {
-        if (g.cgb) return;
-        /* DMG: length counters stay writable while powered off */
-        if (a == 0xFF11) g.ch[0].len = 64 - (v & 63);
-        else if (a == 0xFF16) g.ch[1].len = 64 - (v & 63);
-        else if (a == 0xFF1B) g.ch[2].len = 256 - v;
-        else if (a == 0xFF20) g.ch[3].len = 64 - (v & 63);
-        return;
-    }
+    if (!g.power) return; /* manual: mode registers cannot be set in All Sounds OFF mode; no length exception stated */
     if (r < 0 || r >= 0x20) return;
     uint8_t oldv = g.aregs[r]; /* H1: the NRx2 write glitch needs the previous value */
     g.aregs[r] = v;
@@ -2648,15 +2622,12 @@ static void apuWrite(uint16_t a, uint8_t v) {
     switch (a) {
     case 0xFF10:
         c = &g.ch[0];
-        /* Pace latch (Pan Docs AUD1SWEEP): writing 0 disables
-           iterations instantly; writing non-zero after 0 reloads
-           the pace at once. The sweep timer reload on that write
-           and shift/direction immediacy are UNKNOWN (naive: timer
-           = pace, shift/direction immediate). Clearing negate
-           after a negate calculation disabling CH1 has no primary
-           literal and is NOT implemented. */
-        if (((v >> 4) & 7) == 0) c->sweepPer = 0;
-        else if (((oldv >> 4) & 7) == 0) { c->sweepPer = (v >> 4) & 7; c->sweepTimer = c->sweepPer; }
+        /* Manual: mode data can be specified while outputting.
+           Naive: pace/shift/direction take effect at once, timer
+           not reloaded on write (UNKNOWN). Clearing negate after
+           a negate calculation disabling CH1 is not in the
+           manual: NOT implemented. */
+        c->sweepPer = (v >> 4) & 7;
         c->sweepShift = v & 7;
         c->sweepNeg = (v & 8) != 0;
         break;
@@ -2666,7 +2637,10 @@ static void apuWrite(uint16_t a, uint8_t v) {
         break;
     case 0xFF12: case 0xFF17: case 0xFF21:
         c = &g.ch[a == 0xFF12 ? 0 : a == 0xFF17 ? 1 : 3];
-        c->dac = (v & 0xF8) != 0;
+        /* OFF mode (manual): default level 0000 with envelope
+           DOWN, initialization not required. Pace is irrelevant
+           in the manual wording. */
+        c->dac = !((v & 0xF0) == 0 && !(v & 8));
         if (!c->dac) {
             c->on = 0;
             if (a == 0xFF21) { g.ch4CntActive = 0; g.ch4BgActive = 0; } /* dead fields */
@@ -2683,31 +2657,29 @@ static void apuWrite(uint16_t a, uint8_t v) {
         int i = a == 0xFF14 ? 0 : 1;
         c = &g.ch[i];
         c->freq = (c->freq & 0xFF) | ((v & 7) << 8);
-        lengthEnableWrite(c, v, 64);
+        lengthEnableWrite(c, v, 64 - (g.aregs[i == 0 ? 1 : 6] & 63));
         if (v & 0x80) {
             c->on = c->dac;
-            /* Period divider is set to the period value on trigger
-               and clocked at 1048576 Hz (Pan Docs AUD1LOW/AUD1HIGH),
-               i.e. (2048-freq)*4 T per duty step. The former
-               low-two-bits-preserved residue and first-trigger
-               duty suppression had no primary literal and are
-               removed. Whether trigger resets dutyPos is UNKNOWN;
-               naive choice: it does not. Absolute landing phase
-               remains unresolved (evaluation quantization). */
+            /* Manual f = 4194304/(8*(2048-X)) Hz over 8 duty
+               steps, i.e. (2048-X)*4 T per step (arithmetic).
+               Initial flag restarts the sound; naive: timer
+               reload and dutyPos reset to 0. Absolute phase
+               UNKNOWN. */
             c->timer = (2048 - c->freq) * 4;
+            c->dutyPos = 0;
             envTrigger(c, g.aregs[i == 0 ? 2 : 7]);
             if (i == 0) {
-                /* Sweep on trigger: Pan Docs AUD1HIGH only says it
-                   does "several things" (the detail chapter is not
-                   a primary ground here). Naive form from the
-                   AUD1SWEEP literal: shadow starts at the current
-                   period, pace is re-read, timer reloads to pace.
-                   No immediate calculation on trigger (the former
-                   overflow check there is removed; overflow is
-                   checked on iterations, AUD1SWEEP). */
+                /* Sweep restart is not detailed in the manual.
+                   Naive: shadow = current frequency data, timer =
+                   pace. One calculation is made at restart because
+                   the manual warns sound may not be produced with
+                   addition mode, shift != 0 and sweep OFF
+                   (NR10=01h), and overflow stops sound 1; the
+                   exact restart procedure is UNKNOWN. */
                 c->shadow = c->freq;
                 c->sweepPer = (g.aregs[0] >> 4) & 7;
                 c->sweepTimer = c->sweepPer;
+                sweepCalc();
             }
         }
         break;
@@ -2723,19 +2695,17 @@ static void apuWrite(uint16_t a, uint8_t v) {
     case 0xFF1E:
         c = &g.ch[2];
         c->freq = (c->freq & 0xFF) | ((v & 7) << 8);
-        lengthEnableWrite(c, v, 256);
+        lengthEnableWrite(c, v, 256 - g.aregs[0x0B]);
         if (v & 0x80) {
-            /* Retriggering CH3 on monochrome consoles while it is
-               about to read wave RAM corrupts wave RAM "in a
-               generally unpredictable manner" (Pan Docs AUD3HIGH
-               caution). No primary literal gives a pattern, so
-               corruption is NOT implemented (unknown); the former
-               specific copy pattern is removed.
-               Trigger: period divider set to the period value
-               (clocked at 2097152 Hz, AUD3LOW), wave index reset
-               but buffer not refilled, first sample read is index
-               1 (Pan Docs Wave RAM access order). */
-            c->on = c->dac; c->timer = (2048 - c->freq) * 2; c->pos = 0;
+            /* Manual: initial flag during operation may destroy
+               wave RAM (no pattern stated: NOT implemented).
+               Length/frequency settings are "the same as Sound
+               1"; naive literal reading: same f formula over 32
+               steps, i.e. (2048-X) T per step. Restart naive:
+               pos=0 and sample = step 0 (no held buffer, no
+               index-1 first sample; both UNKNOWN). */
+            c->on = c->dac; c->timer = (2048 - c->freq); c->pos = 0;
+            c->sample = g.wave[0] >> 4;
         }
         break;
     case 0xFF20: g.ch[3].len = 64 - (v & 63); break;
@@ -2743,24 +2713,24 @@ static void apuWrite(uint16_t a, uint8_t v) {
         c = &g.ch[3];
         int div = v & 7, sh = v >> 4;
         c->width = (v & 8) != 0;
-        /* Period T = 4194304 / (262144/(div*2^shift)) with div 0 as
-           0.5 (Pan Docs AUD4POLY). Immediate effect of AUD4POLY
-           rewrites is UNKNOWN (naive: period changes at once). */
+        /* Manual NR43 table: dividing ratio f/8 x (2,1,1/2..1/7)
+           for div 0..7 (f=4.194304 MHz), shift clock x1/2^(s+1);
+           period T below is that arithmetic. Rewrite immediacy
+           UNKNOWN (naive: at once). */
         c->period = (div ? div * 16 : 8) << sh;
         break;
     }
     case 0xFF23:
         c = &g.ch[3];
-        lengthEnableWrite(c, v, 64);
+        lengthEnableWrite(c, v, 64 - (g.aregs[0x10] & 63));
         if (v & 0x80) {
-            int wasActive = c->on; /* prepare reads the pre-trigger state */
             c->on = c->dac;
-            (void)wasActive;
-            /* LFSR bits are reset on trigger (Pan Docs AUD4GO);
-               the reset value, trigger phase and divider reset
-               scope are UNKNOWN. 0x7FFF and the plain period reload
-               are naive placeholders (period==0 fallback 8 is host
-               safety; an AUD4POLY write sets period >= 8). */
+            /* Initial flag restarts sound 4 (manual). LFSR reset
+               value/phase are UNKNOWN; 0x7FFF and period reload
+               are naive placeholders (period==0 fallback 8 is
+               host safety). */
+            c->lfsr = 0x7FFF;
+            c->timer = c->period > 0 ? c->period : 8;
             envTrigger(c, g.aregs[0x11]);
         }
         break;
@@ -2768,15 +2738,17 @@ static void apuWrite(uint16_t a, uint8_t v) {
 }
 
 static uint8_t apuRead(uint16_t a) {
-    if (a >= 0xFF30) { int i = waveAccessIdx(a); return i >= 0 ? g.wave[i] : 0xFF; }
+    if (a >= 0xFF30) return g.wave[a - 0xFF30];
     int r = a - 0xFF10;
     if (a == 0xFF26) {
-        uint8_t v = 0x70 | (g.power ? 0x80 : 0);
+        /* Manual: bit7 all-sound, bits0-3 ON flags. Unused bits
+           are not stated; naive 0 (UNKNOWN). */
+        uint8_t v = g.power ? 0x80 : 0;
         for (int i = 0; i < 4; i++) if (g.ch[i].on) v |= (uint8_t)(1 << i);
         return v;
     }
-    if (r >= 0x17) return 0xFF;
-    return g.aregs[r] | AMASK[r];
+    if (r >= 0x17) return 0xFF; /* $FF27-$FF2F: no sound register in manual; bus naive */
+    return g.aregs[r]; /* naive stored value; true masks UNKNOWN (see DUTY) */
 }
 
 /* Analog stage (DAC mapping, mixer gain curve, high-pass filter)
@@ -2787,6 +2759,16 @@ static uint8_t apuRead(uint16_t a) {
 static void apuTick(void) {
     float l = 0, rr = 0;
     if (g.power) {
+        /* Independent naive 512 Hz sequencer (see frameSeq): the
+           manual states the 256/128/64 Hz rates but no DIV
+           coupling, so DIV writes do not move it. sampleAcc is
+           the host output accumulator; fsAccT reuses waveFetchOff
+           (layout field) as the T-cycle remainder. Phase UNKNOWN.
+           Double speed: manual ch.1 says DIV/TIMA double; sound
+           rates are stated in Hz, so real-time here (rt is
+           real-time T). */
+        g.waveFetchOff += rt;
+        while (g.waveFetchOff >= 8192) { g.waveFetchOff -= 8192; frameSeq(); }
         for (int i = 0; i < 2; i++) {
             Chan *c = &g.ch[i];
             if (!c->on) continue;
@@ -2799,21 +2781,18 @@ static void apuTick(void) {
         }
         if (g.ch[2].on) {
             Chan *c = &g.ch[2];
-            int t0 = c->timer;
             c->timer -= rt;
             while (c->timer <= 0) {
-                g.waveFetchCyc = g.cycles;
-                g.waveFetchOff = t0;
-                t0 += (2048 - c->freq) * 2;
-                c->timer += (2048 - c->freq) * 2;
+                c->timer += (2048 - c->freq);
                 c->pos = (c->pos + 1) & 31;
                 uint8_t b = g.wave[c->pos >> 1];
                 c->sample = (c->pos & 1) ? (b & 0xF) : (b >> 4);
             }
         }
         {
-            /* audit 18b: naive CH4 period timer; LFSR steps every
-               period T-cycles while on; shift>=14 never clocks (Pan Docs). */
+            /* Naive CH4 period timer. Shift 14/15 are prohibited
+               codes in the manual; behaviour UNKNOWN, naive:
+               never clocks. */
             Chan *c = &g.ch[3];
             if (c->on && ((g.aregs[0x12] >> 4) & 0xF) < 14) {
                 int per = c->period > 0 ? c->period : 8;
@@ -2842,9 +2821,10 @@ static void apuTick(void) {
             if (nr51 & (0x10 << i)) l += out[i];
             if (nr51 & (0x01 << i)) rr += out[i];
         }
-        /* NR50 volume 0..7 treated as 1..8, amplifier never mutes
-           (Pan Docs AUDTERM/NR50); the linear /8 gain curve and
-           ignoring VIN are host/analog choices (unknown). */
+        /* Manual NR50: output level 0=minimum, 7=maximum, VIN
+           on/off bits. Naive (level+1)/8 curve; true gain curve,
+           SO1/SO2-to-left/right assignment and VIN are UNKNOWN /
+           unimplemented. NR51 routing bits are manual ch.3. */
         l *= (((nr50 >> 4) & 7) + 1) / 8.0f;
         rr *= ((nr50 & 7) + 1) / 8.0f;
     }
@@ -2878,19 +2858,9 @@ static void divChange(uint16_t old, uint16_t neu) {
         uint16_t bit = TACB[g.tac & 3];
         if ((old & bit) && !(neu & bit)) incTima();
     }
-    {
-        /* DIV-APU counter exists and is unaffected by APU power
-           (Pan Docs AUDENA); sweep pace is in 128 Hz ticks as long
-           as DIV is not written (AUD1SWEEP footnote). The exact
-           DIV bit whose falling edge clocks it is not in the
-           primary literal used here: bit 4 (bit 5 in double speed,
-           so 512 Hz in both speeds, consistent with the official
-           manual's sound circuit not doubling while DIV does) is
-           kept as the naive structural choice, and its absolute
-           phase / speed-switch edge generation are UNKNOWN. */
-        uint16_t fsb = g.dbl ? 0x2000 : 0x1000;
-        if ((old & fsb) && !(neu & fsb)) frameSeq();
-    }
+    /* No APU sequencer coupling here: the manual states sound
+       rates in Hz and no DIV bit; the naive sequencer is
+       independent in apuTick (phase UNKNOWN). */
 }
 
 /* ------------------------------------------------------------------ bus */
@@ -2909,18 +2879,9 @@ static uint8_t joypRead(void) {
     return r;
 }
 
-/* CGB PCM registers ($FF76/$FF77): Pan Docs Hardware Registers list
-   (PCM12/PCM34, read-only, CGB; low nibble CH1/CH3, high CH2/CH4).
-   Digital generator output before DAC. Compat-mode readability on
-   CGB hardware is kept from prior code; its source is not primary
-   (see audit doc). Read landing phase is the evaluation quantum. */
-static int chanDigital(int i) {
-    Chan *c = &g.ch[i];
-    if (!g.power || !c->on) return 0;
-    if (i < 2) return ((DUTY[c->duty] >> c->dutyPos) & 1) ? c->vol : 0;
-    if (i == 2) return c->volCode ? (c->sample >> (c->volCode - 1)) : 0;
-    return (~c->lfsr & 1) ? c->vol : 0;
-}
+/* $FF76/$FF77: no register in the manual ch.3 sound map and no
+   other primary ground used here; PCM nibble registers are NOT
+   implemented (UNKNOWN) and read as unmapped. */
 
 /* CGB IR (Chee Chai Alien, Stage 1): is the IR light present right now?
    The remote's light blinks at 38kHz (period ~110 clocks at the 4.19MHz
@@ -2990,8 +2951,6 @@ static uint8_t ioRead(uint16_t a) {
         case 0xFF73: return g.cgb73;
         case 0xFF74: return g.cgb74; /* [A] Pan Docs CGB Registers: $FF74 fully R/W in CGB Mode, init $00, reads $FF in Non-CGB Mode */
         case 0xFF75: return (uint8_t)((g.cgb75 & 0x70) | 0x8F);
-        case 0xFF76: return (uint8_t)((chanDigital(1) << 4) | chanDigital(0));
-        case 0xFF77: return (uint8_t)((chanDigital(3) << 4) | chanDigital(2));
         }
     }
     /* DMG cartridge on CGB hardware (DMG-compatibility mode),
@@ -3002,9 +2961,6 @@ static uint8_t ioRead(uint16_t a) {
        in Non-CGB Mode. VDMA: FF55 reads $FF. Palettes: BGPI
        always reads $FF in Non-CGB Mode, BGPD behaves normally
        with auto-increment disabled (OBPI/OBPD likewise).
-       Audio Details: PCM12/PCM34 are "(CGB only)", the same
-       wording Pan Docs uses for registers that stay accessible
-       in Non-CGB Mode (cf. $FF72), so they stay readable.
        Everything else CGB-only falls through to $FF. */
     if (cgbHwSel()) {
         switch (a) {
@@ -3014,8 +2970,6 @@ static uint8_t ioRead(uint16_t a) {
         case 0xFF72: return g.cgb72;
         case 0xFF73: return g.cgb73;
         case 0xFF75: return (uint8_t)((g.cgb75 & 0x70) | 0x8F);
-        case 0xFF76: return (uint8_t)((chanDigital(1) << 4) | chanDigital(0));
-        case 0xFF77: return (uint8_t)((chanDigital(3) << 4) | chanDigital(2));
         }
     }
     if (a >= 0xFF10 && a < 0xFF40) return apuRead(a);
@@ -4431,7 +4385,7 @@ static void bootLogoVram(void) {
    leave both lines deselected (JOYP=$FF) even though it otherwise ran
    the DMG post-boot state, which was the JOYP half of the
    boot_hwio-dmgABCmgb mismatch (the other half was the boot chime,
-   see hwPlaysBootSound). SGB/SGB2, explicit CGB, AUTO+CGB and
+   SGB/SGB2, explicit CGB, AUTO+CGB and
    AUTO+SGB-flagged keep both lines deselected (JOYP=$FF), unchanged. */
 static uint8_t hwJoypSel(void) {
     return 0x00; /* [A] Pan Docs Power-Up: JOYP $CF (DMG0/DMG/MGB),
@@ -4460,30 +4414,6 @@ static uint16_t hwDivc0(void) {
         return 0x0000;
     if (hwSelect == HW_AUTO && g.cgb) return 0x0000;
     return 0xAB00; /* audit8d: DMG upper $AB retained, lower naive 0 */
-}
-
-/* Core Phase 7: per-hardware boot chime. HW_SGB/HW_SGB2 play no sound
-   (NR52=$F0, the SGB boot ROM plays no sound). DMG0/DMG/MGB/CGB trigger
-   CH1 (NR52=$F1, the DMG/CGB boot ROMs play the "ba-ding", Pan Docs
-   Power-Up Sequence AUDENA=$F1). HW_AUTO does the same except for an
-   SGB-flagged cartridge, which keeps NR52=$F0 so boot_hwio-S stays
-   PASS; AUTO+DMG used to skip the chime ($F0), which was the NR52
-   half of the boot_hwio-dmgABCmgb mismatch. */
-static int hwPlaysBootSound(void) {
-    switch (hwSelect) {
-    case HW_SGB:
-    case HW_SGB2:
-        return 0;
-    case HW_DMG0:
-    case HW_DMG:
-    case HW_MGB:
-    case HW_CGB:
-    case HW_CGB_C:
-    case HW_CGB_D:
-        return 1;
-    default: /* HW_AUTO */
-        return !sgbActive();
-    }
 }
 
 /* src-cpu literal: per-hardware PPU phase at $0100 from the Pan Docs
@@ -4581,38 +4511,15 @@ EXPORT void emu_reset(void) {
     g.lycCoinc = 4; /* LY=0 == LYC=0 at reset */
     g.dmaReg = g.cgb ? 0x00 : 0xFF; /* Pan Docs Power-Up: DMA $FF (DMG/SGB), $00 (CGB) */
     g.sc = (g.cgb || cgbHwSel()) ? 0x03 : 0x00; /* SC reads $7F (CGB) / $7E (DMG) */
-    g.power = 1;
+    /* APU initial state: the manual ch.3 states no power-on
+       register values, no wave-RAM contents and no boot chime.
+       Naive: all sound registers 0, All Sounds OFF (power=0),
+       wave RAM 0, LFSR placeholder. True initial state UNKNOWN.
+       Software must enable NR52 as the manual describes. */
+    g.power = 0;
     g.chSupp = 0; /* dead field, kept zero */
-    /* Wave RAM initial contents: Pan Docs Power-Up Sequence says
-       the boot ROM initialises wave RAM (except CGB0) but the
-       pattern is not in the literal used here, so the former
-       00FF-repeat pattern is removed. Zero is the naive
-       placeholder; the true initial contents are UNKNOWN. */
     for (int i = 0; i < 16; i++) g.wave[i] = 0;
     for (int i = 0; i < 4; i++) g.ch[i].lfsr = 0x7FFF;
-    static const uint8_t init[][2] = {
-        {0x10, 0x80}, {0x11, 0xBF}, {0x12, 0xF3}, {0x13, 0xFF}, {0x14, 0x3F}, {0x16, 0x3F}, {0x17, 0x00},
-        {0x18, 0xFF}, {0x19, 0x3F}, {0x1A, 0x7F}, {0x1B, 0xFF}, {0x1C, 0x9F}, {0x1D, 0xFF}, {0x1E, 0x3F},
-        {0x20, 0xFF}, {0x21, 0x00}, {0x22, 0x00}, {0x23, 0x3F}, {0x24, 0x77}, {0x25, 0xF3}};
-    for (unsigned i = 0; i < sizeof init / sizeof init[0]; i++) apuWrite((uint16_t)(0xFF00 | init[i][0]), init[i][1]);
-    g.aregs[0x04] = 0xBF; g.aregs[0x09] = 0xBF; g.aregs[0x0E] = 0xBF; g.aregs[0x13] = 0xBF;
-    /* Boot ROM "ba-ding" leaves CH1 on at $0100 (NR52=$F1, Pan Docs).
-     * Trigger CH1 with the boot ROM's parameters (NR11=$80, NR13=$C1,
-     * NR14=$87, freq $7C1) so the post-boot state matches real hardware.
-     * Read-back values stay correct via AMASK (NR11=$BF, NR13=$FF,
-     * NR14=$BF). Per-hardware (Core Phase 7): the SGB boot ROM plays no
-     * sound (NR52=$F0), and HW_AUTO triggers it too except for an
-     * SGB-flagged cartridge (boot_hwio-S stays PASS). Placed before
-     * the boot-sequence block so a real boot ROM (which triggers the
-     * sound itself) undoes it via apuWrite($FF26, $00). */
-    if (hwPlaysBootSound()) {
-        apuWrite(0xFF11, 0x80);
-        apuWrite(0xFF13, 0xC1);
-        apuWrite(0xFF14, 0x87);
-        /* CH1 duty phase at $0100 after the boot chime is UNKNOWN
-           (no primary literal); naive reset 0 on CGB hardware. */
-        if (cgbHwSel()) g.ch[0].dutyPos = 0;
-    }
     g.frameTarget = 0;
     apos = 0;
     /* power-on boot sequence (fix25, 0.8.7.2: the animation runs for
@@ -5153,12 +5060,9 @@ EXPORT int emu_debug_cpu(void) { return (g.ime ? 1 : 0) | (g.halted ? 2 : 0); }
    on (bit 11), current envelope volume (bits 12-15), length counter
    (bits 16-24), DAC on (bit 25), CH3 volume code (bits 26-27).
    Reads g.ch[] only; no state is modified, and the timing path /
-   step() is never touched. The host needs this because the frequency
-   cannot be derived from the NR register read-back values alone:
-   NR13/NR23/NR33 are write-only on real hardware (read $FF) and
-   NR14/NR24/NR34/NR44 read their frequency-high bits as 1 (AMASK),
-   so only the internal g.ch[].freq -- set at trigger time from the
-   values the game wrote to NR13/NR14 -- gives the true frequency.
+   step() is never touched. Read-back masks are UNKNOWN in this
+   branch (naive stored values), so only the internal
+   g.ch[].freq gives the frequency the channel is using.
    For CH3, vol is unused (volume comes from volCode, NR32 bits 5-6);
    for CH1/2/4, volCode is 0 (volume is the envelope volume). */
 EXPORT uint64_t emu_debug_apu(int ch) {
