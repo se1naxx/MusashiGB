@@ -321,14 +321,17 @@ typedef struct {
                    [C] $FF75 other bits reading 1 is not stated there. */
     uint8_t hasRumble; /* MBC5 rumble cart (0x1C/0x1D/0x1E): bit 3 of the RAM bank register drives the motor */
     uint8_t rumble;    /* MBC5 rumble: motor state from bit 3 of the last RAM bank write (1 = on) */
-    /* TAMA5 (BANDAI TAMA5, header $0147 = 0xFD; the Tamagotchi cart).
+    /* PUPPY-UNSUPPORTED / UNREACHABLE: TAMA5 (header $0147 = 0xFD).
+       The borrowed wrapper model below is not implemented in this
+       branch: cartInit never selects it, the extension path is blocked
+       for $FD, and old states for $FD are refused. Fields remain only
+       to preserve the save-state layout. Historical description:
        Carved from the START of reserved[]; the last 20 bytes of the
        reserved region are left untouched (Riko's MBC7 plugin keeps its
        state there). Step 1 (title screen) + 32-byte internal RAM.
        MAME reference: src/mess/machine/gb_rom.c (gb_rom_tama5_device).
        BORROWED MODEL: no primary source records this wrapper
-       protocol (Pan Docs lists only header $FD). Kept and labelled
-       as borrowed, not as independent derivation. See
+       protocol. Not used in Puppy. See
        docs/PUPPY143-CART-SGB-HOST-PROVENANCE.md.
        Register protocol ($A000-$BFFF): odd address ($A001) = control,
        selects the register (low 4 bits); even address ($A000) = data,
@@ -366,7 +369,10 @@ typedef struct {
                    command kind = (tama5_unk >> 5) & 7, address = tama5_unk & 0x1F.
                    Read it with the debugger (or probe_tama5_run) to see which
                    0x06 command the game stopped at. */
-    /* HuC1 (Hudson Soft, header $0147 = 0xFF; Pokemon Card GB JP etc.).
+    /* PUPPY-UNSUPPORTED / UNREACHABLE: HuC1 (header $0147 = 0xFF).
+       Secondary-only register map; cartInit never selects it, the
+       extension path is blocked for $FF, and old states are refused.
+       Fields remain only for save-state layout. Historical description:
        g.mbc = 9 (10 is reserved for HuC3). State is 2 bytes carved right
        after the TAMA5 state, in the same start-of-reserved region; only
        one cartridge runs at a time, so sharing the region with TAMA5 is
@@ -520,8 +526,9 @@ static int sgbActive(void) {
     if (hwSelect == HW_AUTO && rom[0x146] == 0x03 && !g.cgb) return 1;
     return 0;
 }
-/* SGB function unlock (Pan Docs SGB_Unlocking / header $0146+$014B):
-   command packets are ignored unless $0146 == $03 AND $014B == $33.
+/* SGB function unlock (Game Boy Programming Manual v1.1, Appendix 3
+   sec.10.7: using SGB functions requires $0146 == $03 AND $014B == $33):
+   command packets are ignored unless both registration bytes match.
    sgbActive() above is the host's machine selection (which hardware
    the cartridge is inserted into -- a user choice with no cartridge
    counterpart); this is the cartridge-side unlock the BIOS checks.
@@ -618,7 +625,8 @@ static void hwPostBootRegs(void) {
     }
 }
 
-/* SGB command packet receiver (JOYP bit-banging, Pan Docs). A packet is
+/* SGB command packet receiver (JOYP bit-banging; Programming Manual
+   v1.1 ch.6 sec.2.1). A packet is
    a start pulse ($00) + 16 bytes (128 bits, LSB first) + a stop bit (0).
    The first packet's byte 0 is the header (command<<3 | packet count
    1-7); continuation packets carry 16 data bytes each. The receiver
@@ -630,9 +638,9 @@ static void hwPostBootRegs(void) {
    a start pulse begins a new command and drops a partial one (except
    a continuation packet, which keeps the command buffer).
    Pulse/space timing, rejection below 2 M-cycles, and any receive
-   timeout are not recorded in Pan Docs (only: sender practice
-   5/15 M-cycles, hardware receives down to 2 M-cycles, wait 60 ms
-   between packets). No timeout is implemented here; that is an
+   timeout are not recorded in the manual (it specifies sender pulse
+   widths of 5 us / 15 us minimum and about 60 ms between packets, not
+   the receiver's rejection boundary). No timeout is implemented here; that is an
    unrecorded complement, not a hardware claim. (A 1024-cycle
    timeout once dropped a real game's interrupted CHR_TRN packet,
    so a short timeout is known to be wrong; the true boundary, if
@@ -655,8 +663,8 @@ static void sgbPktClear(void) {
 }
 
 /* SGB palettes and attributes (Stage 2). sgbPal holds 4 palettes x 4
-   RGB555 colors. Color 0 is shared across all four palettes (Pan Docs
-   PAL01 / Game Boy Programming Manual): the most recent color-0 write
+   RGB555 colors. Color 0 is shared across all four palettes
+   (Programming Manual v1.1 ch.6): the most recent color-0 write
    wins, so every color-0 write updates all four palettes' [0].
    sgbAttr is the 20x18 tile attribute map (2 bits per tile = palette
    0-3). Defaults are set in sgbReset: shared color 0 = white, colors
@@ -690,12 +698,13 @@ static void sgbPalCmd(int palA, int palB) {
    [control, palSpec, X1, Y1, X2, Y2] starting at byte 2. Control bits:
    0 = change inside, 1 = change surrounding line, 2 = change outside.
    palSpec bits 0-1 = inside palette, 2-3 = line palette, 4-5 = outside
-   palette. Exception (Pan Docs): when only the inside or only the
-   outside is changed, the surrounding line is changed to the same
-   palette as well. Coordinates are clamped to the 20x18 screen. */
+   palette. The manual's control-code table states whether the CHR
+   border is included for each code. Out-of-range coordinates are not
+   documented; clamping to the 20x18 screen is a host safety complement. */
 static void sgbAttrBlk(void) {
     int count = sgbPkt[1];
     int avail = (sgbPktLen - 2) / 6; /* complete 6-byte datasets present */
+    if (count > 0x12) count = 0x12; /* manual: data groups 1h-12h max; excess is invalid/unknown */
     if (count > avail) count = avail;
     for (int s = 0; s < count; s++) {
         const uint8_t *d = &sgbPkt[2 + s * 6];
@@ -728,6 +737,7 @@ static void sgbAttrBlk(void) {
 static void sgbAttrLin(void) {
     int count = sgbPkt[1];
     int avail = sgbPktLen - 2;
+    if (count > 0x6E) count = 0x6E; /* manual: data groups 1h-6Eh max; excess is invalid/unknown */
     if (count > avail) count = avail;
     for (int s = 0; s < count; s++) {
         uint8_t d = sgbPkt[2 + s];
@@ -775,7 +785,7 @@ static void sgbAttrChr(void) {
     int count = sgbPkt[3] | (sgbPkt[4] << 8);
     int dir = sgbPkt[5];
     int avail = (sgbPktLen - 6) * 4; /* 4 tiles per data byte */
-    if (count > 360) count = 360; /* documented dataset range is 1-360 */
+    if (count > 360) count = 360; /* manual: maximum data items required is 360; larger is invalid/unknown, clamped for host safety */
     if (count > avail) count = avail;
     if (x > 19) x = 19;
     if (y > 17) y = 17;
@@ -808,7 +818,7 @@ static uint8_t sgbBorderChr[256 * 32];
 static uint16_t sgbBorderMap[32 * 28];
 static uint16_t sgbBorderPal[3][16];
 static int sgbMask;                     /* MASK_EN: 0=off, 1=freeze, 2=blank black, 3=blank color 0 */
-static int sgbIconSuppress;             /* ICON_EN bit 2: suppress all further packets (Pan Docs) */
+static int sgbIconSuppress;             /* ICON_EN bit 2: register-file transfer do-not-receive (manual ch.6) */
 static uint32_t sgbFreezeFb[160 * 144]; /* frozen GB frame (RGB32), updated while mask == 0 */
 /* MusashiGB original SGB border (fix25, 0.8.7.2): 11 tiles (4bpp SNES), 32x28 map, 3x16 RGB555 palettes. Generated by tests/make_musashi_border.py; the kanji are the author's hand-drawn 14-dot 武/蔵. */
 static const uint8_t musashiBorderChr[352] = {
@@ -912,19 +922,18 @@ static int sgbBorderMode = 0;
 #define MUSASHI_BORDER_TILES 11
 
 
-/* VRAM transfer data (fix27): the SNES reads the transfer data from
-   the displayed screen, not from VRAM directly. The game sets up a
-   transfer display: the BG map shows tiles $00-$FF in order (20 per
-   row, Pan Docs), BGP=$E4, LCDC on. Tile T is at $8000+T*16 with
-   unsigned addressing (LCDC bit 4 = 1) or $9000+(int8)T*16 with
-   signed addressing (bit 4 = 0). Commercial games (DQM Terry,
-   Tamagotchi) use signed addressing, so their data sits at
-   $8800-$97FF; reading VRAM $8000-$8FFF directly gets zeros for the
-   border map and the wrong window for palettes/attributes (solid
-   border, orange/brown, noise). When the BG map is a proper transfer
-   display, reconstruct the 4KiB from the displayed tiles; otherwise
-   (test ROMs write the data straight to $8000-$8FFF with no transfer
-   display) fall back to the direct VRAM snapshot. */
+/* VRAM transfer data: the manual (ch.6 sec.2.2 and the CHR_TRN /
+   PCT_TRN / PAL_TRN / ATTR_TRN entries) says the 4 KiB immediately
+   following the command is taken from SGB RAM, which is filled from
+   the displayed image signal, with OBJ/window OFF, the correct DMG
+   palette, and the BG correctly transferred. It does not give this
+   host a tile-sequence detector, a BGP=$E4 test, a signed-addressing
+   rule, or a transfer phase. The sequence reconstruction below is
+   therefore an unknown host complement used only to implement the
+   cited transfer function. The former direct-VRAM fallback for
+   displays that do not look like a transfer display was secondary
+   test convenience and is not used: such a transfer now yields zeros
+   (unknown data placeholder) instead of inventing a second path. */
 static void sgbVramTransfer(uint8_t *dst) {
     int mapBase = (g.lcdc & 8) ? 0x1C00 : 0x1800;
     int rowWidth = 0;
@@ -945,7 +954,7 @@ static void sgbVramTransfer(uint8_t *dst) {
         }
     }
     if (!rowWidth) {
-        memcpy(dst, g.vram, 0x1000);
+        memset(dst, 0, 0x1000);
         return;
     }
     for (int i = 0; i < 256; i++) {
@@ -1022,9 +1031,9 @@ static void sgbApplyAtf(int n) {
 /* PAL_SET ($0A): bytes 1-8 are four LE16 system-palette IDs, byte 9
    is the flag: bit 7 = apply the ATF named in bits 0-5, bit 6 =
    cancel the mask (MASK_EN = 0). Palette IDs are 0-511; out-of-range
-   IDs are ignored (unrecorded complement). Shared color 0: Pan Docs
-   says the backdrop is the color most recently assigned to color 0,
-   but does not record the copy order inside one PAL_SET. The naive
+   IDs are ignored (unrecorded complement). Shared color 0: the manual
+   (ch.6) says bit 00 of palettes 0-3 has the same color and the most
+   recent setting is in effect, but does not record the copy order inside one PAL_SET. The naive
    sequential reading (copy palettes 0..3 in order, each color 0
    overwriting the shared backdrop) makes palette 3's color 0 win;
    the previous first-wins form was a borrowed model. The true
@@ -1057,8 +1066,8 @@ static void sgbAttrSet(void) {
 static int sgbMltCount = 1;
 static int sgbMltCur;
 static int sgbMltIdOn; /* JOYP player-ID display latch: follows MLT_REQ
-   bit 0 (set by modes 1/3, cleared by modes 0/2). Mode 2 is not in
-   the Pan Docs table (0/1/3 only); treating it as 1-player with the
+   bit 0 (set by modes 1/3, cleared by modes 0/2). Mode 2 is not a
+   documented valid MLT_REQ combination; treating it as 1-player with the
    ID display off is the naive bit reading, ununderstood. */
 static uint8_t sgbMltKeys[4];
 
@@ -1066,10 +1075,11 @@ static uint8_t sgbMltKeys[4];
    (0 = 1 player, 1 = 2 players, 3 = 4 players). On a count change,
    the current player is remapped: from 1-player mode always player 1;
    otherwise (current) & (new count - 1) (e.g. 4-player P4 -> 2-player
-   gives 3 & 1 = 1, player 2). The remap formula and the P15
-   low-to-high advance to the next player are documented in Pan Docs
-   (SGB_Command_Multiplayer, MLT_REQ).
-   Mode 2 (byte 1 = $02) is not documented (table is 0/1/3); the
+   gives 3 & 1 = 1, player 2). The manual (ch.6 MLT_REQ) records only
+   bit 0 request/no-request and bit 1 2/4 players; the remap formula,
+   P15 advance, and JOYP ID feedback below are secondary-derived
+   complements retained in the controller area, not primary-derived.
+   Mode 2 (byte 1 = $02) is not a documented valid combination; the
    naive bit reading below treats bit 0 clear as 1-player. Upper
    bits of byte 1 are ignored, and re-sending the same count leaves
    the current player untouched; both are unrecorded complements. */
@@ -1134,7 +1144,7 @@ static void sgbDispatch(void) {
     case 0x15: sgbAttrTrn(); break;  /* ATTR_TRN (Stage 4) */
     case 0x16: sgbAttrSet(); break;  /* ATTR_SET (Stage 4) */
     case 0x17: sgbMaskEn(); break;    /* MASK_EN (Stage 3) */
-    case 0x0E: /* ICON_EN: bit 2 suppresses all further packets (Pan Docs);
+    case 0x0E: /* ICON_EN: bit 2 = do not receive register-file transfers (manual ch.6);
                   bits 0/1 (built-in palettes / controller setup screen)
                   have no counterpart here and are ignored */
         if (sgbPkt[1] & 0x04) sgbIconSuppress = 1;
@@ -1162,9 +1172,9 @@ static void sgbJoypWrite(uint8_t v) {
         /* S1: accept STOP=1 ($10) the same as STOP=0 ($20). The test
            reference image (sgb-ext-test pass.png, a test reference
            value, not confirmed real-hardware behaviour) shows
-           CorruptStop accepted for both 4P and 1P. Pan Docs only
-           specifies the sender side (a 0 stop bit must be sent) and
-           is silent about the receiver side. */
+           CorruptStop accepted for both 4P and 1P. The manual only
+           specifies the sender side (bit 129 is 0) and is silent about
+           the receiver side; invalid stop handling is unknown. */
         if (sel == 0x20) { /* no-magic: S1 STOP=1 acceptance removed */
             sgbPktState = 0;
             if (sgbPktTotal > 0 && sgbPktLen >= sgbPktTotal) {
@@ -1174,7 +1184,7 @@ static void sgbJoypWrite(uint8_t v) {
         } else sgbPktClear(); /* invalid stop-bit selection */
         return;
     }
-    /* receiving bits: P15=0 ($10) is a 1 bit, P14=0 ($20) is a 0 bit (Pan Docs) */
+    /* receiving bits: P15 low pulse is a 1 bit, P14 low pulse is a 0 bit (manual ch.6) */
     if (sel == 0x10) sgbPktByte |= (uint8_t)(1u << sgbPktBit);
     if (++sgbPktBit == 8) {
         sgbPktBit = 0;
@@ -1336,42 +1346,40 @@ static void tick(void);
 #define MBC_TAMA5 8
 #define MBC_HUC1 9
 #define MBC_HUC3 10
-/* ROM bank wrap: Pan Docs (MBC1) says an out-of-range bank number is
-   masked to the required number of bits; for a power-of-two cart (every
-   header-declared ROM size) masking and this modulo agree. The modulo
-   also keeps a truncated/non-power-of-two file in bounds, which is a
-   host-side safety rule, not a hardware claim. RAM accesses likewise
-   wrap with % ramSize, the formula Pan Docs (MBCs, "MBC Unmapped RAM
-   Bank Access") gives for unmapped RAM banks. */
+/* Bank wrap is a host-side safety rule, not a hardware claim. The
+   Programming Manual describes a memory image for MBC5 when a smaller
+   device is fitted, and specific unusable MBC1 banks, but it does not
+   give a general out-of-range formula for every mapper/configuration.
+   Modulo keeps truncated or mismatched files in bounds; the true
+   out-of-range behaviour outside the manual's stated cases is unknown. */
 static uint32_t bankOff(int b) { return (uint32_t)(b % g.romBanks) * 0x4000u; }
 
-/* MBC30 (Pan Docs MBC3): like MBC3 but addressing twice the ROM and
-   RAM (64 KiB RAM, banks 4-7 real). No separate detection is needed:
-   RAM banks 0-7 always select RAM and the access wraps within the
-   fitted RAM size, so a 32 KiB MBC3 mirrors banks 4-7 onto 0-3 while
-   a 64 KiB MBC30 reaches them directly. RTC registers stay 8-C. */
+/* Puppy primary-only scope: MBC30, MBC1M, TAMA5, HuC1 and HuC3 are not
+   implemented in the core. The manual's MBC3 table lists RAM banks
+   0-3 and RTC selections 8-C, with 4-7 not used; no secondary mirror
+   or 64 KiB MBC30 extension is used. TAMA5/HuC header types fall back
+   to ROM-only and are also blocked from the cartridge-extension path
+   in this branch, so borrowed/secondary mapper models are not used.
+   Their old state fields and clock code remain only for layout/HOLD
+   reasons and are unreachable from ROM load; old states for those
+   header types are refused rather than reactivating them. */
 
 static void cartUpdate(void) {
     switch (g.mbc) {
     case 1: {
-        int sh = g.mbc1m ? 4 : 5;
-        /* Pan Docs MBC1: the 00->01 translation tests the full 5-bit
-           register, while bank selection uses only the bits the ROM
-           size needs (MBC1M: low 4). Writing $10 on a <=256 KiB cart
-           therefore maps bank $00 at $4000. bank1 stores the raw
-           5-bit value; translation happens here, not at write time. */
-        int b1 = g.bank1 == 0 ? 1 : (g.mbc1m ? (g.bank1 & 0x0F) : g.bank1);
-        g.lo = g.mode1 ? bankOff(g.bank2 << sh) : 0;
-        g.hi = bankOff((g.bank2 << sh) | b1);
+        /* Manual ch.8 MBC1: register 2 is the upper ROM bank code when
+           register 3 is 0, or the RAM bank code when register 3 is 1.
+           It is not used for both at once in this literal reading.
+           Register 1 valid data is 01h-1Fh; the secondary $10-on-small-
+           ROM bank-0 trick and MBC1M wiring are not used. */
+        g.lo = g.mode1 ? 0 : bankOff(g.bank2 << 5);
+        g.hi = bankOff(((g.mode1 ? 0 : g.bank2) << 5) | g.bank1);
         g.ramOff = g.mode1 ? (uint32_t)g.bank2 * 0x2000u : 0;
         break;
     }
     case 2: g.lo = 0; g.hi = bankOff(g.romBank); g.ramOff = 0; break;
-    case 3: g.lo = 0; g.hi = bankOff(g.romBank); g.ramOff = (uint32_t)(g.ramBank & 7) * 0x2000u; break;
+    case 3: g.lo = 0; g.hi = bankOff(g.romBank); g.ramOff = (uint32_t)(g.ramBank & 3) * 0x2000u; break;
     case 5: g.lo = 0; g.hi = bankOff(g.romBank); g.ramOff = (uint32_t)(g.ramBank & 0xF) * 0x2000u; break;
-    case MBC_TAMA5: g.lo = 0; g.hi = bankOff(g.tama5_rom_bank); g.ramOff = 0; break;
-    case MBC_HUC1: g.lo = 0; g.hi = bankOff(g.romBank); g.ramOff = (uint32_t)g.ramBank * 0x2000u; break;
-    case MBC_HUC3: g.lo = 0; g.hi = bankOff(g.romBank); g.ramOff = (uint32_t)(g.ramBank & 3) * 0x2000u; break;
     default: g.lo = 0; g.hi = 0x4000; g.ramOff = 0;
     }
 }
@@ -1419,7 +1427,11 @@ static void rtcCatchUp(void) {
 }
 
 /* ------------------------------------------------------------------ TAMA5 RTC (TC8521) */
-/* The TC8521 real-time clock on the TAMA5 cartridge (mGBA reference:
+/* PUPPY-UNSUPPORTED / UNREACHABLE clock code. It is retained only
+   because the clock HOLD forbids touching rtcRun/trailer code in this
+   review; cartInit never selects TAMA5 and old $FD states are refused,
+   so this borrowed model is not used. Historical description:
+   The TC8521 real-time clock on the TAMA5 cartridge (mGBA reference:
    src/mgba/internal/gb/mbc/tama5.c, _latchTAMA6Rtc / _GBTAMA5).
    The TC8521 page layout/masks/mode bits match the Ricoh RP/RF5C01A
    datasheet (EK-086-9804); TC8521 == RP5C01-family equivalence is
@@ -1515,7 +1527,10 @@ static void tama5_rtc_catchup(void) {
 }
 
 /* ------------------------------------------------------------------ HuC3 (Hudson, header $0147 = 0xFE; Robot Ponkotts) */
-/* Pan Docs "HuC-3". g.mbc = 10. State lives in g.ram beyond the 32 KiB
+/* PUPPY-UNSUPPORTED / UNREACHABLE: HuC3 (secondary-only model).
+   Retained only for state layout and clock-HOLD reasons; cartInit
+   never selects it, the extension path is blocked for $FE, and old
+   $FE states are refused. Historical description: g.mbc = 10. State lives in g.ram beyond the 32 KiB
    cartridge RAM (g.ram is 128 KiB), TAMA5-style, so reserved[] is untouched
    and sizeof(GB) stays 274888:
      g.ram[0x8000..0x80FF]  RTC nibble memory, 256 nibbles one byte each:
@@ -1660,18 +1675,18 @@ EXPORT int emu_cart_attach(const EmuCartApi *api) {
 }
 EXPORT int emu_cart_builtin(uint8_t t) {
     /* Types the core handles itself (an extension may not override them).
-       ROM / ROM+RAM run as ROM-only with RAM; MBC1/2/3/5, TAMA5, HuC1,
-       HuC3 have a mapper in cartInit. Anything else (MMM01, MBC4, MBC6,
-       MBC7 (0x22), Pocket Camera, unknown) returns 0 so an extension
-       may provide it. */
+       ROM / ROM+RAM run as ROM-only with RAM; MBC1/2/3/5 have a mapper
+       in cartInit. TAMA5/HuC3/HuC1 ($FD/$FE/$FF) also return 1 in this
+       Puppy branch, but as core-owned unsupported types: no borrowed or
+       secondary mapper model is implemented and an extension may not
+       supply one here. Anything else returns 0 so an extension may
+       provide it. */
     if (t == 0x00 || t == 0x08 || t == 0x09) return 1;
     if (t >= 1 && t <= 3) return 1;   /* MBC1 */
     if (t == 5 || t == 6) return 1;   /* MBC2 */
     if (t >= 0x0F && t <= 0x13) return 1; /* MBC3 */
     if (t >= 0x19 && t <= 0x1E) return 1; /* MBC5 (+RUMBLE) */
-    if (t == 0xFD) return 1;          /* TAMA5 */
-    if (t == 0xFE) return 1;          /* HuC3 */
-    if (t == 0xFF) return 1;          /* HuC1 */
+    if (t == 0xFD || t == 0xFE || t == 0xFF) return 1; /* unsupported in Puppy; extension blocked */
     return 0;
 }
 EXPORT void emu_cart_input(int kind, int x, int y) {
@@ -1680,306 +1695,103 @@ EXPORT void emu_cart_input(int kind, int x, int y) {
 
 static void cartWrite(uint16_t a, uint8_t v) {
     if (g.mbc == MBC_EXT && cartExt) { EmuCartCtx c = extCtx(); cartExt->write(&c, a, v); return; }
-    /* TAMA5 never bank-switches on ROM-area writes (it uses $A000/$A001);
-       ignore the write explicitly so it cannot fall into another mapper's case. */
-    if (g.mbc == MBC_TAMA5) return;
+    /* Primary-only literal scope (Programming Manual v1.1 ch.8):
+       only documented register addresses change state. Data is masked
+       to the register width implied by the manual's code ranges
+       (MBC1 5/2/1 bits, MBC2 4 bits, MBC3 7/4/1 bits): upper data bits
+       have no register bit to land in. Selections the manual calls
+       not used remain unknown and are ignored. RAM gate: the manual states
+       writing 0Ah enables access; MBC5 explicitly states any other
+       value disables. The same exact-0Ah gate is used for MBC1/2/3. */
     switch (g.mbc) {
     case 1:
-        if (a < 0x2000) g.ramEn = (v & 0xF) == 0xA;
-        else if (a < 0x4000) g.bank1 = v & 0x1F; /* raw 5 bits; 00->01 in cartUpdate */
+        if (a < 0x2000) g.ramEn = (v == 0x0A);
+        else if (a < 0x4000) { int b = v & 0x1F; g.bank1 = b ? b : 1; } /* manual: banks 20h/40h/60h appear as 21h/41h/61h, so low code 0 selects bank 1 */
         else if (a < 0x6000) g.bank2 = v & 3;
         else g.mode1 = v & 1;
         break;
     case 2:
-        if (a < 0x4000) {
-            if (a & 0x100) { g.romBank = v & 0xF; if (!g.romBank) g.romBank = 1; }
-            else g.ramEn = (v & 0xF) == 0xA;
-        }
+        /* Manual addresses are narrow: RAM gate 0000h-0FFFh, ROM bank
+           2100h-21FFh, data 01h-0Fh. The secondary A8 stripe pattern
+           over the whole 0000h-3FFFh range is not used. */
+        if (a < 0x1000) g.ramEn = (v == 0x0A);
+        else if (a >= 0x2100 && a < 0x2200) { int b = v & 0x0F; if (b) g.romBank = b; } /* code 0 is outside 01h-0Fh and unknown; ignored */
         break;
     case 3:
-        if (a < 0x2000) g.ramEn = (v & 0xF) == 0xA;
-        else if (a < 0x4000) { g.romBank = v & 0x7F; if (!g.romBank) g.romBank = 1; }
-        /* RAM bank / RTC select is a 4-bit register ($00-$07 RAM,
-           $08-$0C RTC, Pan Docs MBC3); unconnected data bits are
-           ignored (Pan Docs MBCs, address and data masking). */
-        else if (a < 0x6000) g.ramBank = v & 0x0F;
-        else {
-            /* MBC3 RTC latch ($6000-7FFF): only the $00 then $01
-               transition latches the current time into the RTC
-               registers, as Pan Docs documents. The cartridge
-               hardware holds the previous write and copies the clock
-               on that rising edge; a lone $01, a repeated $01, or
-               any other value does not latch. This matches how
-               Pokemon Crystal drives the latch: in a local trace of
-               1,116 writes to $6000 it wrote only $00/$01, every
-               $01 was preceded by $00 ($01->$01 never occurred),
-               and one routine writes $00 after reading to re-arm
-               the next transition. The latch-rtc-test reference
-               screen instead matches an any-write form, but that
-               reference's provenance is not established, so it is
-               not treated as hardware evidence here; a
-               hardware-derived record showing a non-$00->$01 write
-               latching would refute this form. This is the MBC3
-               mapper's latch trigger only; it does not touch the
-               RTC timekeeping (rtcTick1/rtcAdvance/rtcCatchUp/
-               rtcRun are unchanged), so the clock HOLD is
-               respected. */
-            if (g.hasRtc && g.latchPrev == 0x00 && v == 0x01) {
+        if (a < 0x2000) g.ramEn = (v == 0x0A);
+        else if (a < 0x4000) { int b = v & 0x7F; g.romBank = b ? b : 1; } /* manual: register 1 default 0 selects ROM bank 1 */
+        else if (a < 0x6000) {
+            /* Manual table: 00h-03h RAM banks, 08h-0Ch clock counters;
+               04h-07h and 0Dh-0Fh are not used. Unknown selections are
+               ignored instead of mirroring RAM banks 4-7. */
+            int sel = v & 0x0F;
+            if (sel <= 3 || (sel >= 8 && sel <= 0x0C)) g.ramBank = sel;
+        } else {
+            /* Manual: register 3 default 0; writing 0 -> 1 latches.
+               The register is 1 bit, so only bit 0 lands. This is only the
+               latch trigger; rtcTick1/rtcAdvance/rtcCatchUp/rtcRun and
+               the trailer format are unchanged (clock HOLD). */
+            if (g.hasRtc && g.latchPrev == 0x00 && (v & 1) == 0x01) {
                 for (int i = 0; i < 5; i++) g.rtcL[i] = g.rtc[i];
             }
-            g.latchPrev = v;
+            g.latchPrev = v & 1;
         }
         break;
     case 5:
-        if (a < 0x2000) g.ramEn = (v & 0xF) == 0xA;
+        if (a < 0x2000) g.ramEn = (v == 0x0A);
         else if (a < 0x3000) g.romBank = (g.romBank & 0x100) | v;
         else if (a < 0x4000) g.romBank = (g.romBank & 0xFF) | ((v & 1) << 8);
         else if (a < 0x6000) {
-            /* MBC5 rumble cart: bit 3 drives the motor, RAM bank is bits 0-2 only.
-               Non-rumble MBC5: all 4 bits are the RAM bank (0-15, up to 128 KiB). */
-            if (g.hasRumble) { g.ramBank = v & 7; g.rumble = (v >> 3) & 1; }
+            /* Manual MBC5+rumble: RAMB bits 0-1 select the RAM bank and
+               bit 3 is motor control. Non-rumble MBC5: bits 0-3. */
+            if (g.hasRumble) { g.ramBank = v & 3; g.rumble = (v >> 3) & 1; }
             else g.ramBank = v & 0xF;
         }
+        /* 6000h-7FFFh writes are ignored (manual migration note). */
         break;
-    case MBC_HUC1:
-        /* HuC1: $0000-1FFF selects RAM vs IR mode (0x0E = IR, anything
-           else = RAM). This is NOT a RAM enable: the RAM stays readable
-           and writable (games write 0x0A/0x00 here as if enabling/disabling
-           the RAM; treat those as RAM mode). $2000-3FFF is the ROM bank,
-           direct 6-8 bits, 0 stays 0 (no MBC1-style 0 -> 1 fixup: the
-           docs do not say it happens, so verify on hardware first).
-           $4000-5FFF is the RAM bank, direct 2-8 bits. $6000-7FFF is
-           unused and ignored. */
-        if (a < 0x2000) g.huc1_ir = (v == 0x0E);
-        else if (a < 0x4000) g.romBank = v;
-        else if (a < 0x6000) g.ramBank = v;
-        break;
-    case MBC_HUC3:
-        /* HuC3: $0000-1FFF is the mode register (only the lower 4 bits
-           are significant, Pan Docs). $2000-3FFF is the ROM bank, 7 bits,
-           0 stays 0 (no MBC1-style 0 -> 1 fixup, like MBC5). $4000-5FFF
-           is the RAM bank (2 bits used). $6000-7FFF is ignored (games
-           write $01 here on startup, no observable effect). */
-        if (a < 0x2000) g.ram[H3_MODE] = (uint8_t)(v & 0x0F);
-        else if (a < 0x4000) g.romBank = v & 0x7F;
-        else if (a < 0x6000) g.ramBank = v;
-        break;
+    default:
+        break; /* ROM-only and Puppy-unsupported TAMA5/HuC types */
     }
     cartUpdate();
 }
 
 static uint8_t cartRamRead(uint16_t a) {
     if (g.mbc == MBC_EXT && cartExt) { EmuCartCtx c = extCtx(); return cartExt->ramRead(&c, a); }
-    /* TAMA5: any address in $A000-$BFFF returns the same reply.
-       Upper 4 bits are open bus (0xF); the low nibble is the last
-       response prepared by the control register (0xFF right after reset). */
-    if (g.mbc == MBC_TAMA5) {
-        return (uint8_t)(0xF0 | (g.tama5_resp & 0x0F));
-    }
-    /* HuC1 IR mode: the IR register reads 0xC1 (received) or 0xC0 (not
-       received). MusashiGB has no IR hardware, so always 0xC0. */
-    if (g.mbc == MBC_HUC1 && g.huc1_ir) return 0xC0;
-    /* HuC3: the $A000-$BFFF window is the RAM bank or an RTC/IR register,
-       selected by the mode register (Pan Docs). Modes 0/A are the RAM
-       (read-only / read-write); C reads the RTC response (command echoed
-       in bits 6-4, result in bits 3-0, bit 7 open bus); D is the RTC
-       semaphore (0x81 = ready); E is IR (0x80, LSB 0 = no light).
-       Other modes (including B, write-only) read open bus ($FF). The
-       register offset is ignored (A12-A0 are not connected to the chip). */
-    if (g.mbc == MBC_HUC3) {
-        switch (g.ram[H3_MODE]) {
-        case 0x00: case 0x0A:
-            if (!g.ramSize) return 0xFF;
-            return g.ram[(g.ramOff + (a & 0x1FFFu)) % (uint32_t)g.ramSize];
-        case 0x0C:
-            return (uint8_t)(0x80 | (g.ram[H3_MAIL] & 0x70) | (g.ram[H3_RESP] & 15));
-        case 0x0D: return 0x81;
-        case 0x0E: return 0x80;
-        default: return 0xFF;
-        }
-    }
+    /* Disabled/no-RAM and not-used-selection read values are not stated
+       in the manual. $FF below is an unknown-value host placeholder,
+       not a primary-derived open-bus claim. */
     if (!g.ramEn && g.mbc) return 0xFF;
-    if (g.mbc == 3 && g.hasRtc) {
-        /* Pan Docs MBC3: $00-$07 select a RAM bank, $08-$0C an RTC
-           register. On a plain MBC3+RTC the RAM chip is at most
-           32 KiB, so banks 4-7 wrap onto banks 0-3 through the
-           % ramSize access below (Pan Docs MBCs unmapped-bank wrap);
-           on MBC30 (64 KiB) they are real banks. $0D-$0F are not
-           documented and stay open bus. */
-        int b = g.ramBank & 0x0F;
-        if (b >= 8 && b <= 0x0C) return g.rtcL[b - 8];
-        if (b >= 0x0D) return 0xFF;
-    } else if (g.mbc == 3 && g.ramBank >= 8) return 0xFF;
-    if (g.mbc == 2) return g.ram[a & 0x1FF] | 0xF0;
+    if (g.mbc == 3 && g.ramBank >= 8) {
+        if (g.hasRtc && g.ramBank <= 0x0C) return g.rtcL[g.ramBank - 8];
+        return 0xFF;
+    }
+    if (g.mbc == 3 && g.ramBank >= 4) return 0xFF; /* unreachable via cartWrite; old-state guard */
+    if (g.mbc == 2) {
+        if (a >= 0xA200) return 0xFF; /* manual backup RAM is A000h-A1FFh; mirrors are secondary and not used */
+        return g.ram[a & 0x1FF] & 0x0F; /* manual allocates D0-D3 only; upper bits unknown, zero-filled */
+    }
     if (!g.ramSize) return 0xFF;
     return g.ram[(g.ramOff + (a & 0x1FFFu)) % (uint32_t)g.ramSize];
 }
 
 static void cartRamWrite(uint16_t a, uint8_t v) {
     if (g.mbc == MBC_EXT && cartExt) { EmuCartCtx c = extCtx(); cartExt->ramWrite(&c, a, v); return; }
-    if (g.mbc == MBC_TAMA5) {
-        /* TAMA5 register protocol (MAME gb_rom_tama5_device::write_ram):
-           address bit 0 selects control (odd, $A001) vs data (even, $A000).
-           The reply nibble (tama5_resp) is prepared on every access so a
-           $A000 read always returns 0xF0 | resp, whatever the address. */
-        if (a & 1) {
-            /* control: select the register, prepare its reply */
-            g.tama5_reg = v & 0x0F;
-            if (g.tama5_reg == 0x0A) g.tama5_resp = 0x01; /* ready for the next command */
-            else if (g.tama5_reg == 0x0C) g.tama5_resp = g.tama5_data & 0x0F;
-            else if (g.tama5_reg == 0x0D) g.tama5_resp = (g.tama5_data >> 4) & 0x0F;
-            else g.tama5_resp = g.tama5_regs[g.tama5_reg] & 0x0F;
-        } else {
-            /* data: store the 4-bit value in the selected register */
-            g.tama5_regs[g.tama5_reg] = v & 0x0F;
-            g.tama5_resp = g.tama5_regs[g.tama5_reg] & 0x0F;
-            if (g.tama5_reg == 0x00 || g.tama5_reg == 0x01) {
-                /* ROM bank, 5 bits (MAME: no 0 -> 1 fixup, unlike MBC1) */
-                g.tama5_rom_bank = (uint8_t)(((g.tama5_regs[0x01] & 1) << 4) | (g.tama5_regs[0x00] & 0x0F));
-                cartUpdate();
-            } else if (g.tama5_reg == 0x07) {
-                /* address low written last: execute the command.
-                   address = ((regs[6] & 1) << 4) | regs[7]; command = (regs[6] >> 1) & 7. */
-                int addr = ((g.tama5_regs[0x06] & 1) << 4) | (g.tama5_regs[0x07] & 0x0F);
-                int cmd = (g.tama5_regs[0x06] >> 1) & 7;
-                if (cmd == 0) {
-                    /* write the 32-byte internal RAM (data from regs 0x04/0x05).
-                       The live copy is g.ram[0..31] (battery-backed via
-                       emu_sram_size/save/load); tama5_ram is unused spare. */
-                    g.ram[addr] = (uint8_t)(((g.tama5_regs[0x05] & 0x0F) << 4) | (g.tama5_regs[0x04] & 0x0F));
-                    sramDirty = 1;
-                } else if (cmd == 1) {
-                    /* read the 32-byte internal RAM into tama5_data (read via 0x0C/0x0D) */
-                    g.tama5_data = g.ram[addr];
-                } else if (cmd == 2) {
-                    /* TC8521 "other" commands (mGBA _GBTAMA5): the data byte
-                       is (regs[5] << 4) | regs[4]. MINUTE_READ / HOUR_READ
-                       put the byte in tama5_data so reg 0x0C/0x0D return
-                       its nibbles; any other address echoes itself (the
-                       $1A19 ready check reads 0x12 and expects != 0x0F).
-                       The mode register (page reg 13) bit 2 is the alarm
-                       enable and bit 3 the clock running flag; they are
-                       mirrored into all four pages. */
-                    uint8_t out = (uint8_t)(((g.tama5_regs[0x05] & 0x0F) << 4) |
-                                            (g.tama5_regs[0x04] & 0x0F));
-                    switch (addr) {
-                    case 0x00: /* DISABLE_TIMER: stop the clock */
-                        g.ram[96] = 1;
-                        for (int p = 0; p < 4; p++) g.ram[32 + p * 16 + 13] &= 0x07;
-                        sramDirty = 1;
-                        break;
-                    case 0x01: /* ENABLE_TIMER: run the clock, seconds to 0 */
-                        g.ram[96] = 0;
-                        g.ram[32] = 0; g.ram[33] = 0;
-                        for (int p = 0; p < 4; p++) g.ram[32 + p * 16 + 13] |= 0x08;
-                        sramDirty = 1;
-                        break;
-                    case 0x04: /* MINUTE_WRITE */
-                        g.ram[32 + 2] = out & 0x0F; g.ram[32 + 3] = (out >> 4) & 0x0F;
-                        sramDirty = 1;
-                        break;
-                    case 0x05: /* HOUR_WRITE */
-                        g.ram[32 + 4] = out & 0x0F; g.ram[32 + 5] = (out >> 4) & 0x0F;
-                        sramDirty = 1;
-                        break;
-                    case 0x06: /* MINUTE_READ */
-                        g.tama5_data = (uint8_t)(((g.ram[32 + 3] & 0x0F) << 4) |
-                                                 (g.ram[32 + 2] & 0x0F));
-                        break;
-                    case 0x07: /* HOUR_READ */
-                        g.tama5_data = (uint8_t)(((g.ram[32 + 5] & 0x0F) << 4) |
-                                                 (g.ram[32 + 4] & 0x0F));
-                        break;
-                    case 0x10: /* DISABLE_ALARM */
-                        for (int p = 0; p < 4; p++) g.ram[32 + p * 16 + 13] &= 0x0B;
-                        sramDirty = 1;
-                        break;
-                    case 0x11: /* ENABLE_ALARM */
-                        for (int p = 0; p < 4; p++) g.ram[32 + p * 16 + 13] |= 0x04;
-                        sramDirty = 1;
-                        break;
-                    default: /* 0x12 (the $1A19 check), 0x13, 0x02, 0x03: echo */
-                        g.tama5_data = (uint8_t)addr;
-                        break;
-                    }
-                } else if (cmd == 4) {
-                    /* TC8521 RTC page access (mGBA _GBTAMA5): the RTC
-                       register number is regs[4], the data nibble is
-                       regs[5]. ADDR_LO selects page and direction:
-                       0 = timer write, 1 = timer read, 2 = alarm write,
-                       3 = alarm read, 4 = free0 write, 5 = free0 read,
-                       6 = free1 write, 7 = free1 read. Reads put the
-                       nibble in tama5_data (reg 0x0C returns it, reg
-                       0x0D returns 0). Timer/alarm writes are masked to
-                       the register's valid bits; free pages take the
-                       nibble whole. Register 13 (mode) is not writable
-                       here (mask 0); a read of 13+ returns 0. Unlike
-                       mGBA, which reads the timer page for all four
-                       ADDR_LO values (a copy-paste slip), each read
-                       returns its own page, as the hardware does. */
-                    int r = g.tama5_regs[0x04] & 0x0F;
-                    int d = g.tama5_regs[0x05] & 0x0F;
-                    int lo = addr & 0x0F;
-                    if (r < 13) {
-                        switch (lo) {
-                        case 0: g.ram[32 + r] = (uint8_t)(d & tama5_rtc_mask[r]); sramDirty = 1; break;
-                        case 2: g.ram[48 + r] = (uint8_t)(d & tama5_rtc_mask[r | 0x10]); sramDirty = 1; break;
-                        case 4: g.ram[64 + r] = (uint8_t)d; sramDirty = 1; break;
-                        case 6: g.ram[80 + r] = (uint8_t)d; sramDirty = 1; break;
-                        case 1: g.tama5_data = g.ram[32 + r]; break;
-                        case 3: g.tama5_data = g.ram[48 + r]; break;
-                        case 5: g.tama5_data = g.ram[64 + r]; break;
-                        case 7: g.tama5_data = g.ram[80 + r]; break;
-                        }
-                    } else if (lo & 1) {
-                        g.tama5_data = 0;
-                    }
-                } else {
-                    /* cmd 3 and anything else: no state change (mGBA
-                       ignores cmd 3 too). Recorded for the debugger. */
-                    g.tama5_unk = (uint8_t)(((g.tama5_regs[0x06] & 0x0F) << 4) | (g.tama5_regs[0x07] & 0x0F));
-                }
-            }
-        }
-        return;
-    }
-    /* HuC1 IR mode: writes control the IR transmitter (0x01 = on,
-       0x00 = off). State only — there is no IR hardware to drive. */
-    if (g.mbc == MBC_HUC1 && g.huc1_ir) { if (v == 0x01) g.huc1_ir_tx = 1; else if (v == 0x00) g.huc1_ir_tx = 0; return; } /* Pan Docs HuC1: $01 on, $00 off; other values unrecorded, state kept */
-    /* HuC3: mode 0 is read-only, A writes the RAM bank, B writes the RTC
-       mailbox (command in bits 6-4, argument in bits 3-0; D7 ignored),
-       D with bit 0 clear executes the mailbox command, E is IR (writes
-       ignored). Other modes ignore writes. */
-    if (g.mbc == MBC_HUC3) {
-        switch (g.ram[H3_MODE]) {
-        case 0x0A:
-            if (!g.ramSize) return;
-            g.ram[(g.ramOff + (a & 0x1FFFu)) % (uint32_t)g.ramSize] = v;
-            sramDirty = 1;
-            return;
-        case 0x0B:
-            g.ram[H3_MAIL] = (uint8_t)(v & 0x7F);
-            return;
-        case 0x0D:
-            if (!(v & 1)) h3exec();
-            return;
-        default:
-            return;
-        }
-    }
     if (!g.ramEn && g.mbc) return;
-    /* Banks 0-7 are RAM (wrapping within the fitted RAM size, see the
-       read path); only banks 8+ take the RTC/open-bus path. */
-    if (g.mbc == 3 && (g.ramBank & 0x0F) >= 8) {
-        static const uint8_t mask[5] = {0x3F, 0x3F, 0x1F, 0xFF, 0xC1};
-        if (g.hasRtc && (g.ramBank & 0x0F) <= 0x0C) {
-            g.rtc[(g.ramBank & 0x0F) - 8] = v & mask[(g.ramBank & 0x0F) - 8];
-            if ((g.ramBank & 0x0F) == 8) g.rtcSub = 0; /* writing the seconds restarts the second */
+    if (g.mbc == 3 && g.ramBank >= 4) {
+        if (g.hasRtc && g.ramBank >= 8 && g.ramBank <= 0x0C) {
+            /* Bit widths are from the manual (S/M 6 bits, H 5 bits,
+               DL 8 bits, DH bits 0/6/7). The manual says out-of-range
+               counter values "will not be correctly written"; masking
+               is the retained interpretation. Clock HOLD: the tick,
+               advance, catch-up, run and trailer code is unchanged. */
+            static const uint8_t mask[5] = {0x3F, 0x3F, 0x1F, 0xFF, 0xC1};
+            g.rtc[g.ramBank - 8] = v & mask[g.ramBank - 8];
+            if (g.ramBank == 8) g.rtcSub = 0; /* sub-second reset: unknown complement, retained under HOLD adjacency */
             sramDirty = 1;
         }
         return;
     }
-    if (g.mbc == 2) { g.ram[a & 0x1FF] = v & 0x0F; sramDirty = 1; return; }
+    if (g.mbc == 2) { if (a < 0xA200) { g.ram[a & 0x1FF] = v & 0x0F; sramDirty = 1; } return; }
     if (!g.ramSize) return;
     g.ram[(g.ramOff + (a & 0x1FFFu)) % (uint32_t)g.ramSize] = v;
     sramDirty = 1;
@@ -1988,95 +1800,52 @@ static void cartRamWrite(uint16_t a, uint8_t v) {
 static void cartInit(void) {
     uint8_t t = rom[0x147];
     int ram = 0;
+    /* Programming Manual v1.1 Appendix 3 sec.10.10 lists external RAM
+       size codes 00h (none/MBC2), 02h (64 Kbit), 03h (256 Kbit) and
+       04h (1 Mbit). Code 01h is blank in the table and 05h is absent;
+       both are unknown here and allocate no RAM, rather than using the
+       secondary 2 KiB / 64 KiB (MBC30) meanings. */
     switch (rom[0x149]) {
-    case 1: ram = 0x800; break;
     case 2: ram = 0x2000; break;
     case 3: ram = 0x8000; break;
     case 4: ram = 0x20000; break;
-    case 5: ram = 0x10000; break;
+    default: ram = 0; break;
     }
+    /* Appendix 3 sec.10.8 parts-configuration table: ROM, MBC1, MBC2,
+       MBC3 and MBC5 (including rumble) types only. TAMA5/HuC1/HuC3 and
+       every other secondary-only mapper are not implemented in Puppy;
+       they fall back to ROM-only below and cannot be supplied through
+       the extension path in this branch. */
     g.mbc = 0;
     if (t >= 1 && t <= 3) g.mbc = 1;
     else if (t == 5 || t == 6) { g.mbc = 2; ram = 512; }
     else if (t >= 0x0F && t <= 0x13) g.mbc = 3;
     else if (t >= 0x19 && t <= 0x1E) g.mbc = 5;
-    if ((t == 8 || t == 9) && !ram) ram = 0x2000;
-    /* TAMA5: the header claims no SRAM ($0149 = 0x00), but the 32-byte
-       internal RAM is battery-backed, so ramSize = 32 and battery = 1.
-       emu_sram_size/save/load add an 80-byte RTC trailer (4 TC8521 pages
-       + rtcTime + control state), so a TAMA5 .sav is 112 bytes; an old 32-byte .sav
-       still loads (fresh RTC). The g.ram-preserving reset in emu_reset
-       keeps the RAM and the RTC pages across reset. */
-    if (t == 0xFD) ram = 32;
-    g.battery = (t == 3 || t == 6 || t == 9 || t == 0x0D || t == 0x0F || t == 0x10 || t == 0x13 || t == 0x1B || t == 0x1E || t == 0xFD || t == 0xFE || t == 0xFF);
-    g.hasRtc = (t == 0x0F || t == 0x10 || t == 0xFD); /* MBC3 RTC, TAMA5 TC8521 */
-    g.hasRumble = (t == 0x1C || t == 0x1D || t == 0x1E); /* MBC5+RUMBLE (0x1C/0x1D/0x1E) */
-    /* MBC1M: a 1 MB MBC1 cartridge whose second 256 KB game also starts with the Nintendo logo */
-    g.mbc1m = 0;
-    if (g.mbc == 1 && romSize == 0x100000) {
-        int same = 1;
-        for (int i = 0; i < 48; i++) if (rom[0x40104 + i] != rom[0x104 + i]) { same = 0; break; }
-        g.mbc1m = same;
-    }
+    g.battery = (t == 3 || t == 6 || t == 9 || t == 0x0F || t == 0x10 || t == 0x13 || t == 0x1B || t == 0x1E);
+    g.hasRtc = (t == 0x0F || t == 0x10);
+    g.hasRumble = (t == 0x1C || t == 0x1D || t == 0x1E);
+    g.mbc1m = 0; /* MBC1M detection/wiring is secondary-only; not used */
     g.ramSize = ram;
     g.romBanks = (int)(romSize / 0x4000);
     if (g.romBanks < 2) g.romBanks = 2;
-    g.ramEn = 0; g.bank1 = 0; g.bank2 = 0; g.mode1 = 0; g.romBank = 1; g.ramBank = 0; g.latchPrev = 0; g.rumble = 0; /* MBC1 regs $00 at power-up (Pan Docs); MBC3 latch reg default 0 (official manual ch.8) */
-    /* TAMA5 (header $0147 = 0xFD): enable at the end of cartInit, next to where
-       the MBC7 hook lives, so both stay re-appliable. State is reset here too:
-       cartInit runs from emu_reset, so reset and ROM load both reinitialise it.
-       regs start at 0 (bank-safe: the first bank write's transient keeps the
-       high nibble 0, as in MAME); resp starts at 0xFF (reads return 0xFF
-       until the first control write). The 32-byte internal RAM (g.ram[0..31])
-       is NOT touched here: emu_reset preserves g.ram across reset, and the
-       $FF empty-state fill happens once in emu_load_rom (filling it here
-       would wipe the save on every reset). */
-    if (t == 0xFD) g.mbc = MBC_TAMA5;
-    /* HuC1 (header $0147 = 0xFF): enable here, next to TAMA5. The RAM
-       is always accessible (the $0000-1FFF register only switches
-       RAM/IR mode, it never disables the RAM), so ramEn is set to 1
-       and never cleared. IR mode and the transmitter start off. */
-    if (t == 0xFF) { g.mbc = MBC_HUC1; g.ramEn = 1; }
-    /* HuC3 (header $0147 = 0xFE): enable here, next to TAMA5/HuC1. The RAM
-       is always accessible (the $0000-1FFF register only switches the
-       mode, it never disables the RAM), so ramEn is set to 1 and never
-       cleared. The RTC nibble memory lives in g.ram beyond the 32 KiB
-       cartridge RAM (see the HuC3 section); the protocol state
-       (mode/mail/resp/addr) is reset here, the clock nibbles and the
-       T-cycle accumulator survive reset (battery-backed, like the
-       TAMA5 RTC pages). Resetting the 4 protocol bytes only for HuC3:
-       a 128 KiB-RAM cart legitimately uses g.ram[0x8100..]. */
-    if (t == 0xFE) {
-        g.mbc = MBC_HUC3; g.ramEn = 1;
-        g.ram[H3_MODE] = 0; g.ram[H3_MAIL] = 0; g.ram[H3_RESP] = 0; g.ram[H3_ADDR] = 0;
-    }
+    /* MBC3 defaults are stated in the manual (registers 0-3 default 0,
+       register 1 default 0 selects ROM bank 1; MBC5 register defaults
+       are likewise 0 with default bank 01h in the memory map). MBC1/MBC2
+       power-on register values are not stated; bank 1 / RAM gate off is
+       a naive host initial state, explicitly unknown, not a claim. */
+    g.ramEn = 0; g.bank1 = 1; g.bank2 = 0; g.mode1 = 0; g.romBank = 1; g.ramBank = 0; g.latchPrev = 0; g.rumble = 0;
     g.huc1_ir = 0; g.huc1_ir_tx = 0;
     g.tama5_reg = 0;
     for (int i = 0; i < 16; i++) g.tama5_regs[i] = 0;
     g.tama5_rom_bank = 1;
     g.tama5_data = 0; g.tama5_resp = 0xFF; g.tama5_unk = 0xFF;
-    /* TAMA5 RTC: the mode register (page reg 13) low 2 bits are the block
-       number (mGBA): timer 0, alarm 1, free0 2, free1 3. Force them here
-       (cartInit runs on every reset, and g.ram survives reset, so only
-       the block bits are forced; bits 2-3, alarm enable and clock
-       running, are the game's and are left alone). This also covers a
-       fresh cart, where emu_sram_load never runs to set them. */
-    if (t == 0xFD) {
-        g.ram[32 + 13] &= 0x0C;
-        g.ram[48 + 13] = (uint8_t)((g.ram[48 + 13] & 0x0C) | 1);
-        g.ram[64 + 13] = (uint8_t)((g.ram[64 + 13] & 0x0C) | 2);
-        g.ram[80 + 13] = (uint8_t)((g.ram[80 + 13] & 0x0C) | 3);
-    }
     g.rtcTime = nowSec;
     cartUpdate();
     /* Cartridge extension (cart API v1): if the host attached a table
        and this ROM's type is not built-in, the extension owns the
-       cartridge. Built-in wins even if the host attached a table by
-       mistake. g.mbc = 7 (MBC_EXT) so a saved etc_ver state (which has
-       g.mbc = 7) reconnects to the extension. ramSize/battery come from
-       the extension's .sav size. init runs on ROM load (resetOnly = 0)
-       and on reset (resetOnly = 1); cartLoading tells them apart
-       (emu_load_rom sets it around emu_reset). */
+       cartridge. Built-in wins, including the Puppy-unsupported
+       $FD/$FE/$FF types, so a borrowed/secondary model cannot be
+       reintroduced through a plugin in this branch. */
     if (cartExt && !emu_cart_builtin(t)) {
         EmuCartCtx c = extCtx();
         g.mbc = MBC_EXT; g.ramSize = (int)cartExt->sramSize(&c); g.battery = g.ramSize > 0;
@@ -4887,13 +4656,6 @@ EXPORT int emu_load_rom(const uint8_t *data, uint32_t size) {
     if (s < 0x8000) s = 0x8000;
     romSize = s;
     memset(g.ram, 0, sizeof g.ram);
-    /* TAMA5: the 32-byte internal RAM starts at $FF when the cart is empty
-       (MAME initialises it to 0xFF). Fill it here, right after zeroing
-       g.ram: emu_load_rom runs once per ROM load, before emu_reset, so the
-       fill survives reset (emu_reset preserves g.ram) and a later
-       emu_sram_load overwrites it with the saved data. Filling it in
-       cartInit instead would wipe the save on every reset. */
-    if (rom[0x147] == 0xFD) memset(g.ram, 0xFF, 32);
     memset(g.rtc, 0, sizeof g.rtc);
     g.rtcTime = 0;
     romLoaded = 1;
@@ -5036,7 +4798,7 @@ EXPORT const uint32_t *emu_framebuffer(void) {
                 }
                 entry = sgbBorderMap[(y / 8) * 32 + (x / 8)];
                 tileNum = entry & 0xFF; /* entry bits 8-9: sender must keep
-                   them zero (Pan Docs PCT_TRN, tiles $00-$FF only);
+                   them zero (manual ch.6 PCT_TRN: character-name high bits 00b);
                    masking is a host safety rule, not a hardware claim */
                 bp = ((entry >> 10) & 7) - 4; /* border palettes are 4-6 */
                 if (bp < 0) bp = 0; if (bp > 2) bp = 2;
@@ -5287,6 +5049,10 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
     if (magic != STATE_MAGIC || hdrSize != size) return 0;
     if (version < STATE_MIN_VERSION || version > STATE_VERSION) return 0;
     if (hdrRom != romCheck()) return 0;
+    /* Puppy does not implement TAMA5/HuC1/HuC3. Refuse their old states
+       instead of reactivating the unreachable borrowed/secondary code
+       through a saved g.mbc value; the file itself is not modified. */
+    if (rom[0x147] == 0xFD || rom[0x147] == 0xFE || rom[0x147] == 0xFF) return 0;
     if (size == sizeof(GB)) {
         memcpy(&g, buf, sizeof(GB));
     } else {
