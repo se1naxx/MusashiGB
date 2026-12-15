@@ -1,5 +1,21 @@
 # MusashiGB
 
+> **MusashiGB-Puppy143（このブランチ）**
+>
+> 一次資料とクリーンルーム、Noマジックワードでの環境下で
+> GBエミュレータがかろうじて動くシステムです。
+> 一次資料とクリーンルームでの測定のみでGBエミュレータの動く
+> 最低ラインシステムとして、mainとは別に置きます。
+>
+> Shoot Out全264行の再測定（公式判定のheadless再現）は
+> **official 143/264、strict 140/261、PASS140/FAIL121/INFO3**でした。
+> 数字の143は、この実測値です。詳しくは
+> [docs/MUSASHIGB-PUPPY143.md](docs/MUSASHIGB-PUPPY143.md) を参照してください。
+>
+> これはmainの置き換えではありません。マージ、タグ、Releaseは
+> 作者の決定待ちです。関連プロジェクトでは、MusashiRipperの
+> 後ろにMusashiGB-Puppy143を置きます。
+
 **性格悪く、正確に。**
 *Honest to the hardware's quirks.*
 
