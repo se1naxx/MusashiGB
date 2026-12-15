@@ -117,8 +117,20 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #ifndef WIN_T0
 #define WIN_T0 0
 #endif
+#ifndef FIX_P5
+#define FIX_P5 1
+#endif
+#ifndef FIX_P6
+#define FIX_P6 1
+#endif
+#ifndef FIX_P9
+#define FIX_P9 1
+#endif
+#ifndef FIX_P12
+#define FIX_P12 1
+#endif
 #ifndef VBL_OAM_IRQ
-#define VBL_OAM_IRQ 1
+#define VBL_OAM_IRQ 0 /* FIX P4 */
 #endif
 #ifndef INSERT_COND
 #define INSERT_COND 0
@@ -145,7 +157,7 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #define LINE0_DELAY 0
 #endif
 #ifndef MODE0_EARLY
-#define MODE0_EARLY 6
+#define MODE0_EARLY 0 /* FIX P2 */
 #endif
 #ifndef LCD_ON_DOT
 #define LCD_ON_DOT 4
@@ -390,7 +402,12 @@ typedef struct {
        a hardware-derived record showing $FF74 reads $FF or does not
        retain writes in CGB mode. */
     uint8_t cgb74;
-    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1];
+    /* fix-cpu N10: HDMA CPU pause (M-cycles remaining) and a block
+       deferred while HALT/STOP. Carved from reserved[]; sizeof(GB)
+       unchanged (verified by harness sizeof print). */
+    int hdmaStall;
+    uint8_t hdmaPendBlock;
+    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 8];
 } GB;
 
 /* The host reads g.mbc out of save states at a fixed offset (cart.go
@@ -413,9 +430,11 @@ static uint32_t outfb[256 * 224]; /* 160x144 normally, 256x224 in SGB mode */
 static uint8_t lineBg[160], lineObj[160], linePri[160];
 static int rt = 4;              /* real-time T-cycles per M-cycle (2 in CGB double speed) */
 static int colorCorrection = 1;
-static int popReduction = 1;
+static int popReduction = 0; /* fix-apu F8: hardware DAC mapping by default (gbdev wiki) */
 static int bootAnim = 1;       /* show the boot logo animation before the game */
 static void bootLogoVram(void); /* forward: called from the FF50 handover (0.8.4) */
+static uint16_t hwDivc0(void); /* forward: FF50 handover phase (fix-cpu N11) */
+static void hwPpuPhase(uint8_t *ly, int *dot, int *mode);
 static uint8_t dmgBoot[0x100], cgbBoot[0x900];
 static int haveDmgBoot, haveCgbBoot;
 /* Original re-implementation of the DMG power-on sequence (not Nintendo's code): the logo tiles
@@ -525,7 +544,21 @@ static void hwPostBootRegs(void) {
     if (g.cgb) {
         g.a = 0x11; g.f = 0x80; g.b = 0x00; g.c = 0x00; g.d = 0xFF; g.e = 0x56; g.h = 0x00; g.l = 0x0D;
     } else if (cgbHwSel()) {
+#if !defined(FIX_OFF_BOOT)
+        /* Pan Docs Power-Up Sequence footnotes 3/4: B is the title
+           checksum for Nintendo-licensee headers, else $00; HL is
+           $991A when B is $43/$58, else $007C. */
+        int nintendo = rom[0x14B] == 0x01 ||
+            (rom[0x14B] == 0x33 && rom[0x144] == '0' && rom[0x145] == '1');
+        int tsum = 0;
+        if (nintendo) for (int i = 0x134; i < 0x144; i++) tsum += rom[i];
+        g.a = 0x11; g.f = 0x80; g.b = nintendo ? (uint8_t)tsum : 0x00;
+        g.c = 0x00; g.d = 0x00; g.e = 0x08;
+        if (g.b == 0x43 || g.b == 0x58) { g.h = 0x99; g.l = 0x1A; }
+        else { g.h = 0x00; g.l = 0x7C; }
+#else
         g.a = 0x11; g.f = 0x80; g.b = 0x00; g.c = 0x00; g.d = 0x00; g.e = 0x08; g.h = 0x00; g.l = 0x7C;
+#endif
         /* The CGB boot ROM's colorization leaves BCPS=$C8 / OCPS=$D0
            (Mooneye misc/boot_hwio-C). bgpi/obpi hold bit 7 (auto-inc)
            + index bits 0-5; rd() adds the $40 bit on read. */
@@ -985,7 +1018,9 @@ static uint8_t sgbMltKeys[4];
    (0 = 1 player, 1 = 2 players, 3 = 4 players). On a count change,
    the current player is remapped: from 1-player mode always player 1;
    otherwise (current) & (new count - 1) (e.g. 4-player P4 -> 2-player
-   gives 3 & 1 = 1, player 2).
+   gives 3 & 1 = 1, player 2). The remap formula and the P15
+   low-to-high advance to the next player are documented in Pan Docs
+   (SGB_Command_Multiplayer, MLT_REQ).
    Invalid mode 2 (byte 1 = $02, enable bit clear but 2/4 bit set) is a
    real-hardware glitch (SameSuite command_mlt_req, "glitched player
    3"): the count drops to 1, so later Increments do nothing, but the
@@ -1230,14 +1265,20 @@ static void tick(void);
 #define MBC_TAMA5 8
 #define MBC_HUC1 9
 #define MBC_HUC3 10
+/* ROM bank wrap: Pan Docs (MBC1) says an out-of-range bank number is
+   masked to the required number of bits; for a power-of-two cart (every
+   header-declared ROM size) masking and this modulo agree. The modulo
+   also keeps a truncated/non-power-of-two file in bounds, which is a
+   host-side safety rule, not a hardware claim. RAM accesses likewise
+   wrap with % ramSize, the formula Pan Docs (MBCs, "MBC Unmapped RAM
+   Bank Access") gives for unmapped RAM banks. */
 static uint32_t bankOff(int b) { return (uint32_t)(b % g.romBanks) * 0x4000u; }
 
-/* MBC30: an MBC3 with a 64 KiB RAM (header $0149 = 0x05, e.g. Pokemon
-   Crystal JP). The extra RAM banks 4-7 are real RAM on MBC30, while on a
-   plain MBC3+RTC they are open bus. No new mbc number: the detection is
-   MBC3 + RTC + 64 KiB RAM, so a 32 KiB MBC3+RTC cart is untouched. The
-   RTC registers (banks 8-C) stay RTC on MBC30. */
-static int isMbc30(void) { return g.mbc == 3 && g.hasRtc && g.ramSize == 0x10000; }
+/* MBC30 (Pan Docs MBC3): like MBC3 but addressing twice the ROM and
+   RAM (64 KiB RAM, banks 4-7 real). No separate detection is needed:
+   RAM banks 0-7 always select RAM and the access wraps within the
+   fitted RAM size, so a 32 KiB MBC3 mirrors banks 4-7 onto 0-3 while
+   a 64 KiB MBC30 reaches them directly. RTC registers stay 8-C. */
 
 static void cartUpdate(void) {
     switch (g.mbc) {
@@ -1250,7 +1291,7 @@ static void cartUpdate(void) {
         break;
     }
     case 2: g.lo = 0; g.hi = bankOff(g.romBank); g.ramOff = 0; break;
-    case 3: g.lo = 0; g.hi = bankOff(g.romBank); g.ramOff = (uint32_t)(g.ramBank & (isMbc30() ? 7 : 3)) * 0x2000u; break;
+    case 3: g.lo = 0; g.hi = bankOff(g.romBank); g.ramOff = (uint32_t)(g.ramBank & 7) * 0x2000u; break;
     case 5: g.lo = 0; g.hi = bankOff(g.romBank); g.ramOff = (uint32_t)(g.ramBank & 0xF) * 0x2000u; break;
     case MBC_TAMA5: g.lo = 0; g.hi = bankOff(g.tama5_rom_bank); g.ramOff = 0; break;
     case MBC_HUC1: g.lo = 0; g.hi = bankOff(g.romBank); g.ramOff = (uint32_t)g.ramBank * 0x2000u; break;
@@ -1578,7 +1619,10 @@ static void cartWrite(uint16_t a, uint8_t v) {
     case 3:
         if (a < 0x2000) g.ramEn = (v & 0xF) == 0xA;
         else if (a < 0x4000) { g.romBank = v & 0x7F; if (!g.romBank) g.romBank = 1; }
-        else if (a < 0x6000) g.ramBank = v;
+        /* RAM bank / RTC select is a 4-bit register ($00-$07 RAM,
+           $08-$0C RTC, Pan Docs MBC3); unconnected data bits are
+           ignored (Pan Docs MBCs, address and data masking). */
+        else if (a < 0x6000) g.ramBank = v & 0x0F;
         else {
             /* MBC3 RTC latch ($6000-7FFF): only the $00 then $01
                transition latches the current time into the RTC
@@ -1676,11 +1720,14 @@ static uint8_t cartRamRead(uint16_t a) {
     }
     if (!g.ramEn && g.mbc) return 0xFF;
     if (g.mbc == 3 && g.hasRtc) {
-        /* with an RTC all 4 bank bits count: 0-3 RAM, 8-C clock, 4-7 and D-F nothing (open bus);
-           on MBC30 banks 4-7 are RAM instead (only D-F stay open bus) */
+        /* Pan Docs MBC3: $00-$07 select a RAM bank, $08-$0C an RTC
+           register. On a plain MBC3+RTC the RAM chip is at most
+           32 KiB, so banks 4-7 wrap onto banks 0-3 through the
+           % ramSize access below (Pan Docs MBCs unmapped-bank wrap);
+           on MBC30 (64 KiB) they are real banks. $0D-$0F are not
+           documented and stay open bus. */
         int b = g.ramBank & 0x0F;
         if (b >= 8 && b <= 0x0C) return g.rtcL[b - 8];
-        if (b >= 4 && !isMbc30()) return 0xFF;
         if (b >= 0x0D) return 0xFF;
     } else if (g.mbc == 3 && g.ramBank >= 8) return 0xFF;
     if (g.mbc == 2) return g.ram[a & 0x1FF] | 0xF0;
@@ -1841,14 +1888,13 @@ static void cartRamWrite(uint16_t a, uint8_t v) {
         }
     }
     if (!g.ramEn && g.mbc) return;
-    /* MBC30: banks 4-7 are RAM, so only banks 8+ take the RTC/open-bus path;
-       on a plain MBC3+RTC banks 4-7 are open bus (threshold 4). */
-    if (g.mbc == 3 && (g.ramBank & 0x0F) >= (g.hasRtc && !isMbc30() ? 4 : 8)) {
+    /* Banks 0-7 are RAM (wrapping within the fitted RAM size, see the
+       read path); only banks 8+ take the RTC/open-bus path. */
+    if (g.mbc == 3 && (g.ramBank & 0x0F) >= 8) {
         static const uint8_t mask[5] = {0x3F, 0x3F, 0x1F, 0xFF, 0xC1};
-        if (g.hasRtc && (g.ramBank & 0x0F) >= 8 && (g.ramBank & 0x0F) <= 0x0C) {
-            g.ramBank &= 0x0F;
-            g.rtc[g.ramBank - 8] = v & mask[g.ramBank - 8];
-            if (g.ramBank == 8) g.rtcSub = 0; /* writing the seconds restarts the second */
+        if (g.hasRtc && (g.ramBank & 0x0F) <= 0x0C) {
+            g.rtc[(g.ramBank & 0x0F) - 8] = v & mask[(g.ramBank & 0x0F) - 8];
+            if ((g.ramBank & 0x0F) == 8) g.rtcSub = 0; /* writing the seconds restarts the second */
             sramDirty = 1;
         }
         return;
@@ -2198,7 +2244,7 @@ static int fetchY(void) { return g.winMode ? (g.winLine & 255) : ((g.ly + (cgbRe
      so the two views are kept separate; the physical mechanism
      (same-T-cycle collision vs. rise/fall sampling) is not yet
      pinned down on hardware. DMG: live register, unchanged. */
-static int lcdcFetchB(void) { return cgbHw() ? g.lcdcPrev : g.lcdc; }
+static int lcdcFetchB(void) { return FIX_P5 ? g.lcdc : (cgbHw() ? g.lcdcPrev : g.lcdc); } /* FIX P5 */
 static int lcdcFetchD(void) { return g.lcdc; } /* AUDIT13 */
 
 
@@ -2441,7 +2487,7 @@ static void ppuDot(void) {
         updateStat();
     }
     int wxJustPrev = g.wxJust;
-    if (g.ly < 144 && g.dot <= 80 && !cgbHw()) {
+    if (g.ly < 144 && g.dot <= 80 && (FIX_P9 || !cgbHw())) { /* FIX P9 */
         if (g.dot == 1) { g.sprN = 0; g.scanIdx = 0; g.scanLine = g.ly + 1; }
         if (g.scanLine == g.ly + 1 && !(g.dot & 1) && g.dot >= SCAN_D0 && g.scanIdx < 40) scanObj();
     }
@@ -2503,7 +2549,16 @@ static void ppuDot(void) {
                 ppuProbeMode(0);
 #endif
                 updateStat();
-                if (g.hdmaActive) hdmaBlock();
+                if (g.hdmaActive) {
+#if !defined(FIX_OFF_HDMA)
+                    /* Pan Docs VDMA: no transfer while halted; CPU
+                       paused 8/16 M-cycles per block copy. */
+                    if (g.halted || g.stopMode) g.hdmaPendBlock = 1;
+                    else { hdmaBlock(); g.hdmaStall += g.dbl ? 16 : 8; }
+#else
+                    hdmaBlock();
+#endif
+                }
             }
         }
 #ifndef GB_SCANLINE
@@ -2582,16 +2637,10 @@ static int sweepCalc(void) {
     return nf;
 }
 
-/* NRx2 write while the channel is active and DAC stays on.
-   No-magic branch: the borrowed H1 envelope-zombie glitch is removed;
-   only direction/period are updated, volume changes at the classic
-   frame-sequencer step-7 envelope tick. */
-static void envZombieGlitch(Chan *c, uint8_t newv, uint8_t oldv) {
-    (void)oldv; /* audit 19: no zombie glitch; NRx2 write only updates
-                   direction/period, volume unchanged until envelope tick */
-    c->envDir = (newv & 8) != 0;
-    c->envPer = newv & 7;
-}
+/* fix-apu F7 (N10): NRx2 writes while a channel is on do not update the
+   envelope direction/pace cache; Pan Docs says such writes require
+   retriggering afterwards, and the trigger re-reads NRx2 from aregs.
+   Only the DAC gate follows the write immediately. No zombie glitch. */
 
 static void frameSeq(void) {
     if (!g.power) return;
@@ -2605,11 +2654,18 @@ static void frameSeq(void) {
     if (s == 2 || s == 6) {
         Chan *c = &g.ch[0];
         if (--c->sweepTimer <= 0) {
-            c->sweepTimer = c->sweepPer ? c->sweepPer : 8;
+            /* fix-apu F5 (N5): sweepPer is the pace the hardware has
+               read; NR10 pace writes are not re-read until a sweep
+               iteration completes or the channel is retriggered
+               (Pan Docs NR10). The iteration below uses the latched
+               pace, then the register pace is re-read for the reload.
+               Period 0 is treated as 8 by the timer (gbdev wiki). */
             if (c->sweepEn && c->sweepPer) {
                 int nf = sweepCalc();
                 if (nf <= 2047 && c->sweepShift) { c->shadow = nf; c->freq = nf; sweepCalc(); }
             }
+            c->sweepPer = (g.aregs[0] >> 4) & 7;
+            c->sweepTimer = c->sweepPer ? c->sweepPer : 8;
         }
     }
     if (s == 7) {
@@ -2618,10 +2674,15 @@ static void frameSeq(void) {
         static const int envCh[3] = {0, 1, 3};
         for (int k = 0; k < 3; k++) {
             Chan *c = &g.ch[envCh[k]];
-            if (c->envPer && --c->envTimer <= 0) {
-                c->envTimer = c->envPer;
-                if (c->envDir && c->vol < 15) c->vol++;
-                else if (!c->envDir && c->vol > 0) c->vol--;
+            /* fix-apu F4 (N5): the envelope timer treats period 0 as
+               8 (gbdev wiki), like the sweep timer; pace 0 still
+               disables volume steps (Pan Docs NRx2). */
+            if (--c->envTimer <= 0) {
+                c->envTimer = c->envPer ? c->envPer : 8;
+                if (c->envPer) {
+                    if (c->envDir && c->vol < 15) c->vol++;
+                    else if (!c->envDir && c->vol > 0) c->vol--;
+                }
             }
         }
     }
@@ -2646,7 +2707,7 @@ static void envTrigger(Chan *c, uint8_t nrx2) {
     c->vol = nrx2 >> 4;
     c->envDir = (nrx2 & 8) != 0;
     c->envPer = nrx2 & 7;
-    c->envTimer = c->envPer;
+    c->envTimer = c->envPer ? c->envPer : 8; /* fix-apu F4: period 0 as 8 */
     /* H1: trigger resets the envelope clock and lock (SameBoy). */
     c->envClock = 0;
     c->envLocked = 0;
@@ -2658,7 +2719,11 @@ static int waveAccessIdx(uint16_t a) {
        CGB: always. DMG: only on the exact cycle the channel fetches, otherwise blocked. */
     if (!g.ch[2].on) return a - 0xFF30;
     if (g.cgb) return g.ch[2].pos >> 1;
-    if (g.waveFetchCyc == g.cycles && g.waveFetchOff >= WAVE_OFF_MIN) return g.ch[2].pos >> 1;
+    /* fix-apu F2 (N2): Pan Docs allows DMG wave RAM access only on the
+       same cycle CH3 accesses it; the WAVE_OFF_MIN=3 restriction had
+       no source. (gbdev wiki says "within a couple of clocks" and
+       leaves the exact timing undetermined.) */
+    if (g.waveFetchCyc == g.cycles) return g.ch[2].pos >> 1;
     return -1;
 }
 
@@ -2693,6 +2758,9 @@ static void apuWrite(uint16_t a, uint8_t v) {
             /* H3 (0.8.9): record APU enable time for the trigger-delay
                phase (see apuOnCyc). */
             g.apuOnCyc = g.cycles; g.ch[2].sample = 0;
+            /* fix-apu F6 (N6): arm first-trigger duty suppression for
+               CH1/CH2 (bits 4/5 = pending, bits 0/1 = active). */
+            g.chSupp = 0x30;
         }
         g.power = p;
         return;
@@ -2713,7 +2781,12 @@ static void apuWrite(uint16_t a, uint8_t v) {
     switch (a) {
     case 0xFF10:
         c = &g.ch[0];
-        c->sweepPer = (v >> 4) & 7; c->sweepShift = v & 7;
+        /* fix-apu F5 (N5): pace is latched (see frameSeq); writing 0
+           disables iterations immediately, writing non-zero after 0
+           re-reads it (Pan Docs NR10). Shift/direction stay immediate. */
+        if (((v >> 4) & 7) == 0) c->sweepPer = 0;
+        else if (((oldv >> 4) & 7) == 0) c->sweepPer = (v >> 4) & 7;
+        c->sweepShift = v & 7;
         { int neg = (v & 8) != 0; if (!neg && c->negUsed) c->on = 0; c->sweepNeg = neg; }
         break;
     case 0xFF11: case 0xFF16:
@@ -2727,13 +2800,10 @@ static void apuWrite(uint16_t a, uint8_t v) {
             c->on = 0;
             /* CH4: DAC off stops the counter (SameBoy GB_IO_NR42). */
             if (a == 0xFF21) { g.ch4CntActive = 0; g.ch4BgActive = 0; }
-        } else if (c->on) {
-            /* H1: envelope zombie mode (CGB-E). SameBoy runs the glitch
-               only for an active channel with DAC on; DAC off (above)
-               turns the channel off with no glitch, and an inactive
-               channel ignores the write. */
-            envZombieGlitch(c, v, oldv);
         }
+        /* fix-apu F7 (N10): no envelope cache update on NRx2 write;
+           new direction/pace take effect at the next trigger. */
+        (void)oldv;
         break;
     case 0xFF13: case 0xFF18:
         c = &g.ch[a == 0xFF13 ? 0 : 1];
@@ -2778,11 +2848,21 @@ static void apuWrite(uint16_t a, uint8_t v) {
                across retrigger, DAC-off, or power-off. The hardware
                mechanism is not yet identified. */
             c->timer = (2048 - c->freq) * 4 + dly;
-            g.chSupp &= ~(1 << i); /* audit 20: no startup suppression */
+            /* fix-apu F6 (N6): just after power-on, the first duty
+               step after the first trigger is played as 0 (gbdev
+               wiki). Pending bit i+4 arms it at power-on; an
+               effective trigger (DAC on) activates suppression
+               until the first timer expiry. Later triggers do not
+               suppress (Phase 5 remains removed). */
+            if ((g.chSupp & (1 << (i + 4))) && c->on) {
+                g.chSupp &= ~(1 << (i + 4));
+                g.chSupp |= (1 << i);
+            }
             g.chSupp &= ~(1 << (i + 2));
             envTrigger(c, g.aregs[i == 0 ? 2 : 7]);
             if (i == 0) {
                 c->shadow = c->freq;
+                c->sweepPer = (g.aregs[0] >> 4) & 7; /* fix-apu F5: trigger re-reads pace */
                 c->sweepTimer = c->sweepPer ? c->sweepPer : 8;
                 c->sweepEn = c->sweepPer || c->sweepShift;
                 c->negUsed = 0;
@@ -2810,7 +2890,11 @@ static void apuWrite(uint16_t a, uint8_t v) {
                 if (off < 4) g.wave[0] = g.wave[off];
                 else for (int k = 0; k < 4; k++) g.wave[k] = g.wave[(off & ~3) + k];
             }
-            c->on = c->dac; c->timer = (2048 - c->freq) * 2 + 6; c->pos = 0;
+            /* fix-apu F1 (N1): trigger reloads the timer with the
+               period (gbdev wiki); the unsourced +6 is removed.
+               Position resets to 0 and the sample buffer is not
+               refilled, so the first read is index 1 (Pan Docs). */
+            c->on = c->dac; c->timer = (2048 - c->freq) * 2; c->pos = 0;
         }
         break;
     case 0xFF20: g.ch[3].len = 64 - (v & 63); break;
@@ -2848,6 +2932,28 @@ static uint8_t apuRead(uint16_t a) {
     }
     if (r >= 0x17) return 0xFF;
     return g.aregs[r] | AMASK[r];
+}
+
+/* fix-apu F8 (N9, outside the 264 rows): HPF charge factor from the
+   gbdev wiki formula base^(4194304/rate), base 0.999958 on DMG and
+   0.998943 on MGB/CGB. Computed as exp(ln(base)*4194304/rate) with a
+   small freestanding exp approximation (no libm in the DLL build).
+   ln(0.999958) = -4.200088e-5, ln(0.998943) = -1.057559e-3. */
+static float hpfCharge(void) {
+    static int cachedRate = -1, cachedModel = -1;
+    static float cached = 0.996f;
+    int model = (cgbHw() || hwSelect == HW_MGB) ? 1 : 0;
+    if (cachedRate == sampleRate && cachedModel == model) return cached;
+    float x = (model ? -1.057559e-3f : -4.200088e-5f) * (4194304.0f / (float)sampleRate);
+    int k = (int)(x * 1.442695f - 0.5f); /* nearest power of two */
+    float r = x - (float)k * 0.6931472f;
+    float e = 1.0f + r * (1.0f + r * (0.5f + r * (1.0f / 6 + r * (1.0f / 24 +
+              r * (1.0f / 120 + r * (1.0f / 720 + r * (1.0f / 5040)))))));
+    uint32_t bits = (uint32_t)(k + 127) << 23;
+    float scale; memcpy(&scale, &bits, 4);
+    cachedRate = sampleRate; cachedModel = model;
+    cached = e * scale;
+    return cached;
 }
 
 static void apuTick(void) {
@@ -2918,8 +3024,14 @@ static void apuTick(void) {
         g.sampleAcc -= 4194304;
         float L = g.accL / g.accN / 4.0f, R = g.accR / g.accN / 4.0f;
         g.accL = g.accR = 0; g.accN = 0;
-        float oL = L - g.capL; g.capL = L - oL * 0.996f;
-        float oR = R - g.capR; g.capR = R - oR * 0.996f;
+        /* fix-apu F8: with all DACs off the output is 0 and the HPF
+           capacitor is held, not discharged (gbdev wiki). */
+        float oL = 0, oR = 0;
+        if (g.ch[0].dac || g.ch[1].dac || g.ch[2].dac || g.ch[3].dac) {
+            float charge = hpfCharge();
+            oL = L - g.capL; g.capL = L - oL * charge;
+            oR = R - g.capR; g.capR = R - oR * charge;
+        }
         int sl = (int)(oL * 24000.0f), sr = (int)(oR * 24000.0f);
         if (sl > 32767) sl = 32767;
         if (sl < -32768) sl = -32768;
@@ -2993,11 +3105,16 @@ static int irLight(void) {
     return (g.cycles % 110) < 33;
 }
 
+static int blocked(uint16_t a, int isWrite);
 static uint8_t ioRead(uint16_t a) {
     switch (a) {
     case 0xFF00: return joypRead();
     case 0xFF01: return g.sb;
+#if !defined(FIX_OFF_BOOT)
+    case 0xFF02: return (uint8_t)(g.sc | 0x7C | (g.cgb ? 0 : 0x02)); /* Pan Docs Serial: clock-speed bit reads 1 only in Non-CGB Mode; boot sc=$03 on CGB gives the table's $7F */
+#else
     case 0xFF02: return g.sc | 0x7E; /* SC bit 1 reads 1 in CGB too (Mooneye hwio-C, hw-verified) */
+#endif
     case 0xFF04: return (uint8_t)(g.divc >> 8);
     case 0xFF05: {
         return g.tima;
@@ -3048,10 +3165,13 @@ static uint8_t ioRead(uint16_t a) {
             return r;
         }
         case 0xFF68: return (uint8_t)(0x40 | g.bgpi);
-        case 0xFF69: return g.bgpal[g.bgpi & 0x3F];
+        case 0xFF69: return blocked(a,0) ? 0xFF : g.bgpal[g.bgpi & 0x3F];
         case 0xFF6A: return (uint8_t)(0x40 | g.obpi);
-        case 0xFF6B: return g.obpal[g.obpi & 0x3F];
+        case 0xFF6B: return blocked(a,0) ? 0xFF : g.obpal[g.obpi & 0x3F];
         case 0xFF70: return (uint8_t)(0xF8 | g.svbk);
+#if !defined(FIX_OFF_BOOT)
+        case 0xFF6C: return (uint8_t)(0xFE | g.spare0); /* gbdev wiki: undocumented, bit 0 R/W, CGB mode only, initial $FE */
+#endif
         case 0xFF72: return g.cgb72; /* Phase 5: CGB undocumented R/W (unused_hwio-C) */
         case 0xFF73: return g.cgb73;
         case 0xFF74: return g.cgb74; /* CGB mode only; compat reads $FF (see field) */
@@ -3235,6 +3355,16 @@ static void ioWrite(uint16_t a, uint8_t v) {
                 }
                 hwPostBootRegs();
                 g.sp = 0xFFFE; g.pc = 0x0100;
+#if !defined(FIX_OFF_BOOT)
+                /* N11: same handover phase as the boot_anim=0 path
+                   (divc/IF/LY/dot/mode), not the animation length.
+                   The phase values themselves stay underived (N6). */
+                g.divc = hwDivc0(); g.IF = 0x01;
+                hwPpuPhase(&g.ly, &g.dot, &g.mode);
+                g.statMode = g.mode; g.regMode = g.mode;
+                g.statModeDelay = 0; g.regModeDelay = 0;
+                g.lycCoinc = (g.ly == g.lyc) ? 4 : 0;
+#endif
             }
             g.bootMode = 0;
         }
@@ -3244,6 +3374,9 @@ static void ioWrite(uint16_t a, uint8_t v) {
         switch (a) {
         case 0xFF4D: g.key1prep = v & 1; return;
         case 0xFF4F: g.vbk = v & 1; return;
+#if !defined(FIX_OFF_BOOT)
+        case 0xFF6C: g.spare0 = v & 1; return;
+#endif
         case 0xFF72: g.cgb72 = v; return; /* Phase 5: CGB undocumented R/W (unused_hwio-C) */
         case 0xFF73: g.cgb73 = v; return;
         case 0xFF74: g.cgb74 = v; return; /* CGB mode only; compat drops writes */
@@ -3253,11 +3386,20 @@ static void ioWrite(uint16_t a, uint8_t v) {
         case 0xFF53: g.hdmaDst = (uint16_t)((g.hdmaDst & 0x00F0) | ((v & 0x1F) << 8)); return;
         case 0xFF54: g.hdmaDst = (uint16_t)((g.hdmaDst & 0x1F00) | (v & 0xF0)); return;
         case 0xFF55:
+#if !defined(FIX_OFF_HDMA)
+            if (g.hdmaActive && !(v & 0x80)) { g.hdmaActive = 0; return; } /* Pan Docs VDMA: cancel reports blocks REMAINING; keep hdmaRemain */
+#else
             if (g.hdmaActive && !(v & 0x80)) { g.hdmaActive = 0; g.hdmaRemain = (v & 0x7F) + 1; return; } /* cancel HBlank DMA: the write loads the length counter, so the readback after cancel-with-$00 is $80, not the stale remaining count */
+#endif
             g.hdmaRemain = (v & 0x7F) + 1;
             if (v & 0x80) {
                 g.hdmaActive = 1;
-                if (!(g.lcdc & 0x80) || (g.mode == 0 && g.ly < 144)) hdmaBlock();
+                if (!(g.lcdc & 0x80) || (g.mode == 0 && g.ly < 144)) {
+                    hdmaBlock();
+#if !defined(FIX_OFF_HDMA)
+                    g.hdmaStall += g.dbl ? 16 : 8; /* Pan Docs VDMA: CPU paused during each copy */
+#endif
+                }
             } else {
                 /* general-purpose DMA: CPU stalls 8 M-cycles (16 in double speed) per 16 bytes */
                 while (g.hdmaRemain > 0) {
@@ -3270,11 +3412,13 @@ static void ioWrite(uint16_t a, uint8_t v) {
         case 0xFF56: g.ir_rp = v; return; /* CGB IR port (RP): store for the readback echo */
         case 0xFF68: g.bgpi = v & 0xBF; return;
         case 0xFF69:
+            if (blocked(a,1)) return;
             g.bgpal[g.bgpi & 0x3F] = v;
             if (g.bgpi & 0x80) g.bgpi = (uint8_t)(0x80 | ((g.bgpi + 1) & 0x3F));
             return;
         case 0xFF6A: g.obpi = v & 0xBF; return;
         case 0xFF6B:
+            if (blocked(a,1)) return;
             g.obpal[g.obpi & 0x3F] = v;
             if (g.obpi & 0x80) g.obpi = (uint8_t)(0x80 | ((g.obpi + 1) & 0x3F));
             return;
@@ -3477,6 +3621,15 @@ static void tickPost(void) { tickCorePost(); ppuTickN(rt / 2); }
    grace -- it was a misreading; the lcdon read passes expect dots
    0/4 of mode 2 blocked.) */
 static int blocked(uint16_t a, int isWrite) {
+    if (FIX_P12) { /* FIX P12: literal mode table */
+        if (a >= 0xFE00 && a < 0xFEA0) {
+            if (g.dmaActive && (g.dmaIdx != 0 || g.dmaRestart)) return 1;
+            return (g.lcdc & 0x80) && g.ly < 144 && (g.mode == 2 || g.mode == 3);
+        }
+        if (a >= 0x8000 && a < 0xA000) return (g.lcdc & 0x80) && g.mode == 3;
+        if ((a == 0xFF69 || a == 0xFF6B) && g.cgb) return (g.lcdc & 0x80) && g.mode == 3;
+        return 0;
+    }
     if (a >= 0xFE00 && a < 0xFEA0) {
         if (g.dmaActive && (g.dmaIdx != 0 || g.dmaRestart)) return 1;
         if (!(g.lcdc & 0x80) || g.ly >= 144) return 0;
@@ -3505,6 +3658,27 @@ static int blocked(uint16_t a, int isWrite) {
 /* OAM DMA bus conflicts: while a transfer runs, the CPU shares the DMA's bus (external bus:
    ROM, cart RAM and, on DMG, WRAM; or the VRAM bus). A CPU access on that bus sees the byte the
    DMA just read; only HRAM, I/O and OAM-area addresses are free. */
+#if !defined(FIX_OFF_DMA)
+/* fix-cpu N3: Pan Docs OAM DMA access rule, literally. DMG: CPU can
+   access only HRAM during DMA (I/O kept free here as an underived
+   exception so FF46 restart writes still land). CGB hardware:
+   cartridge and WRAM are separate buses; same-bus access is blocked.
+   VRAM kept as its own bus (Pan Docs silent, underived). Blocked
+   reads return $FF and blocked writes are dropped: the value is
+   underived, the borrowed src-1/AND/zero/mirror model is removed.
+   Transfer schedule (warm-up/restart/tail, source >= $E000) is
+   unchanged and remains underived. */
+static int dmaBus(uint16_t a) {
+    if (a >= 0x8000 && a < 0xA000) return 1; /* VRAM */
+    if (a >= 0xC000) return 2;               /* WRAM + echo */
+    return 0;                                /* cartridge ROM/SRAM */
+}
+static int dmaConflict(uint16_t a) {
+    if (!g.dmaActive || g.dmaIdx <= 0 || a >= 0xFF00) return 0;
+    if (!cgbHw()) return 1;
+    return dmaBus(a) == dmaBus(g.dmaSrc);
+}
+#else
 static int busOf(uint16_t a) { return (a >= 0x8000 && a < 0xA000) ? 1 : (g.cgb && a >= 0xC000) ? 2 : 0; }
 static int dmaConflict(uint16_t a) {
     if (!g.dmaActive || g.dmaIdx <= 0 || a >= 0xFE00) return 0;
@@ -3523,11 +3697,15 @@ static uint16_t dmaConflictAddr(uint16_t a) {
     uint16_t r = (uint16_t)(s - 1);
     return r >= 0xE000 ? (uint16_t)(r & ~0x2000) : r;
 }
+#endif
 static uint8_t rd(uint16_t a) {
     tickPre();
     uint8_t v;
     if (blocked(a, 0)) v = 0xFF;
     else if (dmaConflict(a)) {
+#if !defined(FIX_OFF_DMA)
+        v = 0xFF; /* blocked access (value underived) */
+#else
         /* Bus-match model, DMG included: a CPU read on the bus the DMA is
            using sees the byte the DMA just read (dmaSrc - 1), including
            instruction fetches. Public bus models agree on this shape
@@ -3542,6 +3720,7 @@ static uint8_t rd(uint16_t a) {
         if (!g.cgb) v = 0xFF;
         else if (busOf(a) == 0 && g.dmaSrc >= 0xE000) v = 0xFF;
         else v = busRead(dmaConflictAddr(a));
+#endif
     } else v = busRead(a);
     /* Phase 8: watchpoint (read). The read already happened; the stop
        is reported after the current instruction, like gb-from-scratch
@@ -3586,7 +3765,7 @@ static void wr(uint16_t a, uint8_t v) {
                the palette takes the new value in a single write (the DMG
                glitch does not apply on CGB; Mealybug m3_bgp_change and
                m3_bgp_change_sprites pass against CGB-D with this). */
-            if (cgbHw()) { ppuDots(&done, T_PAL); ioWrite(a, v); break; }
+            if (FIX_P6 || cgbHw()) { ppuDots(&done, T_PAL); ioWrite(a, v); break; } /* FIX P6 */
             ppuDots(&done, T_PAL); ioWrite(a, (uint8_t)(old | v));
             ppuDots(&done, T_PAL + 1); ioWrite(a, v);
             break;
@@ -3608,7 +3787,7 @@ static void wr(uint16_t a, uint8_t v) {
                    keep displaying when LCDC.1 is turned off mid-scanline). The
                    disable lands at the final write instead (delayed on CGB hw). */
                 if (!cgbHw() && g.mode == 3 && (curPos() == 0 || objFetching())) mid &= (uint8_t)(v | ~3);
-                ioWrite(a, mid); ppuDots(&done, T_LCDC + 1);
+                if (!FIX_P6) { ioWrite(a, mid); ppuDots(&done, T_LCDC + 1); } /* FIX P6 */ else ppuDots(&done, T_LCDC + 1);
             }
             /* CGB hardware: the final LCDC value lands LCDC_CGB_DELAY
                dots later than on DMG (pending-write mechanism). */
@@ -3630,6 +3809,9 @@ static void wr(uint16_t a, uint8_t v) {
     if ((a >= 0xFE00 && a < 0xFEA0) || (a >= 0x8000 && a < 0xA000)) ppuProbeWrite(a, v, blocked(a, 1));
 #endif
     if (dmaConflict(a)) {
+#if !defined(FIX_OFF_DMA)
+        /* blocked access: write dropped (value underived) */
+#else
         if (g.cgb && busOf(a) == 0 && g.dmaSrc >= 0xE000) {
             /* drop the write */
         } else {
@@ -3643,6 +3825,7 @@ static void wr(uint16_t a, uint8_t v) {
                 busWrite(r, v); /* DMG: the write lands on the address the DMA is reading */
             }
         }
+#endif
     } else if (!blocked(a, 1)) busWrite(a, v);
     tickPost();
 }
@@ -4032,6 +4215,14 @@ static void step(void) {
         }
         else { tick(); return; }
     }
+#if !defined(FIX_OFF_HDMA)
+    if (g.hdmaPendBlock && g.hdmaActive) {
+        g.hdmaPendBlock = 0;
+        hdmaBlock();
+        g.hdmaStall += g.dbl ? 16 : 8;
+    }
+    if (g.hdmaStall > 0) { g.hdmaStall--; tick(); return; }
+#endif
     if (g.ime && (g.IE & g.IF & 0x1F)) { dispatch(); return; }
     /* EI delay (Phase 3, HLT): EI sets IME only AFTER the next instruction
        completes. Capture eiPending before exec so an EI executed by this
@@ -4103,7 +4294,9 @@ EXPORT void emu_set_sgb_border_mode(int mode) {
     if (mode == 0 || mode == 1) sgbBorderMode = mode;
 }
 EXPORT int emu_get_sgb_border_mode(void) { return sgbBorderMode; }
-EXPORT int emu_fps_milli(void) { return 59727; }
+/* 4194304 T-cycles/s over 70224 T-cycles/frame = 59.72750057... fps;
+   in milli-fps that is 59727.5006, which rounds to 59728. */
+EXPORT int emu_fps_milli(void) { return 59728; }
 
 /* MusashiGB boot logo variant E: kanji "Musashi" + "GB" as 24 tiles
    (12x2, 96x16px), 2bpp, color 1 = dark. Shown during the built-in
@@ -4503,6 +4696,9 @@ static void bootLogoVram(void) {
    see hwPlaysBootSound). SGB/SGB2, explicit CGB, AUTO+CGB and
    AUTO+SGB-flagged keep both lines deselected (JOYP=$FF), unchanged. */
 static uint8_t hwJoypSel(void) {
+#if !defined(FIX_OFF_BOOT)
+    return 0x00; /* Pan Docs Power-Up: JOYP $CF (DMG) / $C7 or $CF (SGB/CGB); $CF = no button */
+#else
     switch (hwSelect) {
     case HW_DMG0:
     case HW_DMG:
@@ -4513,6 +4709,7 @@ static uint8_t hwJoypSel(void) {
     default:
         return 0x30;
     }
+#endif
 }
 
 /* Per-hardware DIV power-on value, no-magic branch. Pan Docs gives
@@ -4623,7 +4820,12 @@ EXPORT void emu_reset(void) {
     if (cgbHwSel()) g.cgb = (rom[0x143] & 0x80) != 0 && !(forceDmg && rom[0x143] != 0xC0);
     else if (hwSelect != HW_AUTO) g.cgb = 0;
     else g.cgb = (rom[0x143] & 0x80) != 0 && !(forceDmg && rom[0x143] != 0xC0);
-    g.svbk = 1; rt = 4;
+#if !defined(FIX_OFF_BOOT)
+    g.svbk = 0; /* Pan Docs Power-Up: WBK reads $F8; wramIdx maps 0->bank 1 */
+#else
+    g.svbk = 1;
+#endif
+    rt = 4;
     if (g.cgb) {
         /* post-boot-ROM CGB state */
         for (int i = 0; i < 64; i++) g.bgpal[i] = 0xFF;
@@ -4641,8 +4843,17 @@ EXPORT void emu_reset(void) {
     g.lcdc = 0x91; g.lcdcPrev = 0x91; g.stat = 0x00; g.bgp = 0xFC; g.obp0 = 0xFF; g.obp1 = 0xFF;
     g.ly = 0; g.dot = 0; g.mode = 2; g.statMode = 2; g.statModeDelay = 0; g.regMode = 2; g.regModeDelay = 0; g.statLine = 1; g.m3len = 172;
     g.lycCoinc = 4; /* LY=0 == LYC=0 at reset */
+#if !defined(FIX_OFF_BOOT)
+    g.dmaReg = g.cgb ? 0x00 : 0xFF; /* Pan Docs Power-Up: DMA $FF (DMG/SGB), $00 (CGB) */
+    g.sc = (g.cgb || cgbHwSel()) ? 0x03 : 0x00; /* SC reads $7F (CGB) / $7E (DMG) */
+#else
     g.dmaReg = 0xFF;
+#endif
     g.power = 1;
+    g.chSupp = 0x30; /* fix-apu F6: first-trigger duty suppression pending */
+    /* fix-apu F3 (N3): CGB wave RAM powers on as 00 FF repeated
+       (gbdev wiki). DMG values are per-unit random; left as-is. */
+    if (cgbHw()) for (int i = 0; i < 16; i++) g.wave[i] = (i & 1) ? 0xFF : 0x00;
     for (int i = 0; i < 4; i++) g.ch[i].lfsr = 0x7FFF;
     static const uint8_t init[][2] = {
         {0x10, 0x80}, {0x11, 0xBF}, {0x12, 0xF3}, {0x13, 0xFF}, {0x14, 0x3F}, {0x16, 0x3F}, {0x17, 0x00},

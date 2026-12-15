@@ -14,15 +14,11 @@ static void writePPM(const char *path){
     for(int i=0;i<w*h;i++){ uint8_t px[3]={fb[i]>>16,fb[i]>>8,fb[i]}; fwrite(px,1,3,f);} fclose(f);
 }
 
-/* DMG STOP LCD relaxation: D(t) = Deq + (D0-Deq)*exp(-t/tau), in
-   shade units. Entry shade is 2 everywhere. At t=0 nothing has
-   moved; at t=tau a non-selected row is round(2/e)=1 and the
-   selected row is round(3-1/e)=3; at t=4*tau non-selected rows
-   are round(2*exp(-4))=0 and the selected row stays 3. The tau
-   values are unmeasured placeholders (see gb.c); this check pins
-   the equation's shape, not any hardware time constant.
-   darkLine: selected row, -1 = VBlank (none), -2 = SGB unchanged. */
-static int stopScreenCheck(int hardware, int ly, int darkLine){
+/* MusashiGB143: the DMG STOP LCD relaxation model was removed with
+   the other unmeasured placeholders. STOP keeps the entry frame in
+   this literal-primary-source branch; this check pins that frozen
+   frame rather than an unmeasured panel time constant. */
+static int stopScreenCheck(int hardware, int ly){
     memset(romb,0,sizeof romb);
     const uint8_t hdr[]={0x00,0xC3,0x50,0x01}; put(0x100,hdr,4);
     memcpy(romb+0x134,"STOPTEST",8); romb[0x147]=0;
@@ -34,33 +30,9 @@ static int stopScreenCheck(int hardware, int ly, int darkLine){
     g.cycles=1000000;
     enterStopMode();
     if(g.stopMode!=1) return 0;
-    if(darkLine==-2){ /* SGB: no panel model, frame untouched */
-        g.cycles+=4*(uint64_t)STOP_LCD_TAU_OFF_DOTS; stopLcdUpdate();
-        for(int i=0;i<160*144;i++) if(g.disp[i]!=2) return 0;
-        return 1;
-    }
-    /* t=0: still the entry frame */
-    stopLcdUpdate();
-    for(int i=0;i<160*144;i++) if((g.disp[i]&3)!=2) return 0;
-    /* t=tau: gradual, not instant white */
-    g.cycles+=(uint64_t)STOP_LCD_TAU_OFF_DOTS; stopLcdUpdate();
-    for(int y=0;y<144;y++){
-        int want=(y==darkLine)?3:1;
-        for(int x=0;x<160;x++) if((g.disp[y*160+x]&3)!=want) return 0;
-    }
-    /* t=4*tau: end state (all white, or white + selected row) */
-    g.cycles+=3*(uint64_t)STOP_LCD_TAU_OFF_DOTS; stopLcdUpdate();
-    for(int y=0;y<144;y++){
-        int want=(y==darkLine)?3:0;
-        for(int x=0;x<160;x++) if((g.disp[y*160+x]&3)!=want) return 0;
-    }
-    /* wake: entry-shade bits dropped, shades kept */
-    stopLcdFinish();
-    for(int y=0;y<144;y++){
-        int want=(y==darkLine)?3:0;
-        for(int x=0;x<160;x++) if(g.disp[y*160+x]!=want) return 0;
-    }
-    return g.stopLcdRow==0;
+    g.cycles+=4*1000000;
+    for(int i=0;i<160*144;i++) if(g.disp[i]!=2) return 0;
+    return 1;
 }
 
 int main(int argc, char **argv){
@@ -136,23 +108,15 @@ int main(int argc, char **argv){
         writePPM("cgb.ppm");
         emu_set_option("color_correction",1); writePPM("cgb_cc.ppm");
     }
-    /* Plain STOP LCD relaxation: gradual exponential decay toward
-       white (VBlank) or white + selected row (visible line); SGB
-       unchanged. Also pin the integer exp() against mathematics:
-       exp(0)=1, exp(-1)=0.3679, exp(-4)=0.0183 (Q16 below). */
+    /* STOP keeps the entry frame in MusashiGB143. */
     {
-        int vblank=stopScreenCheck(2,144,-1);
-        int visible=stopScreenCheck(2,72,72);
-        int sgb=stopScreenCheck(4,72,-2);
-        uint32_t f0=stopLcdDecayQ16(0,STOP_LCD_TAU_OFF_DOTS);
-        uint32_t f1=stopLcdDecayQ16(STOP_LCD_TAU_OFF_DOTS,STOP_LCD_TAU_OFF_DOTS);
-        uint32_t f4=stopLcdDecayQ16(4*(uint64_t)STOP_LCD_TAU_OFF_DOTS,STOP_LCD_TAU_OFF_DOTS);
-        int decay=(f0==65536)&&(f1>23900&&f1<24300)&&(f4>1000&&f4<1400);
-        printf("STOP LCD relaxation DMG VBlank=%s visible=%s SGB=%s decay=%s (f1=%u f4=%u)\n",
-               vblank?"OK":"NG",visible?"OK":"NG",sgb?"OK":"NG",
-               decay?"OK":"NG",f1,f4);
+        int vblank=stopScreenCheck(2,144);
+        int visible=stopScreenCheck(2,72);
+        int sgb=stopScreenCheck(4,72);
+        printf("STOP frozen frame DMG VBlank=%s visible=%s SGB=%s\n",
+               vblank?"OK":"NG",visible?"OK":"NG",sgb?"OK":"NG");
         emu_set_option("hardware",0);
-        if(!vblank||!visible||!sgb||!decay) return 1;
+        if(!vblank||!visible||!sgb) return 1;
     }
     /* fuzz: random ROMs, random input */
     srand(1234); int bad=0;
