@@ -3946,9 +3946,10 @@ static void cbOp(void) {
    Two different stops share the opcode:
    - Plain STOP (no KEY1 switch): STOP mode. The CPU executes nothing
      until a selected joypad line (P10-P13) goes low. DIV is reset on
-     entry and frozen while stopped; the DMG PPU is frozen; on CGB
-     hardware the screen goes black (VRAM locked) except when STOP runs
-     in mode 3, where the current frame is kept. The APU keeps running
+     entry and frozen while stopped; the DMG PPU is frozen and its LCD
+     returns to white, apart from the row selected when STOP began; on
+     CGB hardware the screen goes black (VRAM locked) except when STOP
+     runs in mode 3, where the current frame is kept. The APU keeps running
      and the RTC keeps real time. Waking is by the joypad LINE, not by
      an interrupt (so IE=0 does not block it, and a pending interrupt
      does not wake it either).
@@ -4008,8 +4009,16 @@ static void stopPause(void) {
 }
 
 /* Enter plain STOP mode. On CGB hardware the screen goes black unless
-   STOP ran in mode 3 (VRAM accessible, current frame kept). DMG keeps
-   the current frame (BGP already makes the daid screen blank white). */
+   STOP ran in mode 3 (VRAM accessible, current frame kept).
+
+   On DMG/MGB hardware the LCD drive stops with the PPU. The panel
+   returns to white as a whole rather than being repainted line by
+   line; the row selected at entry can remain dark. Thus a STOP begun
+   in VBlank (LY 144-153) leaves an all-white screen, while one begun
+   on a visible line leaves that one dark row. This is the behaviour
+   daid's stop_instr DMG row records: it enters STOP just after the
+   third VBlank HALT and its reference image is uniformly white.
+   SGB has no such LCD panel, so its displayed frame is left alone. */
 static void enterStopMode(void) {
     g.stopMode = 1;
     if (cgbHw() && g.regMode != 3) {
@@ -4019,6 +4028,10 @@ static void enterStopMode(void) {
            shade 3 is black there. */
         uint32_t v = g.cgb ? 0 : 3;
         for (int i = 0; i < 160 * 144; i++) g.disp[i] = v;
+    } else if (!cgbHw() && !sgbActive() && (g.lcdc & 0x80)) {
+        for (int i = 0; i < 160 * 144; i++) g.disp[i] = 0;
+        if (g.ly < 144)
+            for (int x = 0; x < 160; x++) g.disp[g.ly * 160 + x] = 3;
     }
 }
 

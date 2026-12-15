@@ -14,6 +14,23 @@ static void writePPM(const char *path){
     for(int i=0;i<w*h;i++){ uint8_t px[3]={fb[i]>>16,fb[i]>>8,fb[i]}; fwrite(px,1,3,f);} fclose(f);
 }
 
+static int stopScreenCheck(int hardware, int ly, int darkLine){
+    memset(romb,0,sizeof romb);
+    const uint8_t hdr[]={0x00,0xC3,0x50,0x01}; put(0x100,hdr,4);
+    memcpy(romb+0x134,"STOPTEST",8); romb[0x147]=0;
+    romb[0x150]=0x18; romb[0x151]=0xFE;
+    emu_set_option("hardware",hardware);
+    if(!emu_load_rom(romb,sizeof romb)) return 0;
+    g.lcdc=0x91; g.ly=ly; g.dot=10; g.mode=(ly<144)?3:1; g.regMode=g.mode;
+    for(int i=0;i<160*144;i++) g.disp[i]=2;
+    enterStopMode();
+    for(int y=0;y<144;y++) for(int x=0;x<160;x++){
+        uint16_t want=(y==darkLine)?3:(darkLine==-2?2:0);
+        if(g.disp[y*160+x]!=want) return 0;
+    }
+    return g.stopMode==1;
+}
+
 int main(int argc, char **argv){
     emu_set_option("boot_anim", 0);
     if(argc>1){ /* run a real ROM: test <rom> <frames> */
@@ -86,6 +103,17 @@ int main(int argc, char **argv){
         printf("CGB: color=%d dbl=%d KEY1 via serial=%02X pc=%04X\n", emu_is_color(), g.dbl, (unsigned char)emu_serial_log()[0], g.pc);
         writePPM("cgb.ppm");
         emu_set_option("color_correction",1); writePPM("cgb_cc.ppm");
+    }
+    /* Plain STOP screen: DMG VBlank is all white, a visible DMG line
+       leaves only the selected row dark, and SGB is unchanged. */
+    {
+        int vblank=stopScreenCheck(2,144,-1);
+        int visible=stopScreenCheck(2,72,72);
+        int sgb=stopScreenCheck(4,72,-2);
+        printf("STOP screen DMG VBlank=%s visible=%s SGB=%s\n",
+               vblank?"OK":"NG",visible?"OK":"NG",sgb?"OK":"NG");
+        emu_set_option("hardware",0);
+        if(!vblank||!visible||!sgb) return 1;
     }
     /* fuzz: random ROMs, random input */
     srand(1234); int bad=0;
