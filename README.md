@@ -10,7 +10,11 @@
 > Shoot Out全264行の再測定（公式判定のheadless再現）は
 > **official 143/264、strict 140/261、PASS140/FAIL121/INFO3**でした。
 > 数字の143は、この実測値です。詳しくは
-> [docs/MUSASHIGB-PUPPY143.md](docs/MUSASHIGB-PUPPY143.md) を参照してください。
+> [docs/MUSASHIGB-PUPPY143.md](docs/MUSASHIGB-PUPPY143.md) と
+> 証明台帳 [docs/PUPPY143-PROOF-LEDGER.md](docs/PUPPY143-PROOF-LEDGER.md)
+> を参照してください。台帳が出来るまでは143（仮）と扱い、
+> 台帳完成をもって数字143を実測値として確定しました。
+> 全ソース証明済みという意味ではありません。
 >
 > これはmainの置き換えではありません。マージ、タグ、Releaseは
 > 作者の決定待ちです。関連プロジェクトでは、MusashiRipperの
