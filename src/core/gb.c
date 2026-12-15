@@ -235,17 +235,17 @@ typedef struct {
     /* cartridge */
     int mbc1m; /* MBC1 multi-game cartridge: BANK2 shifted by 4 instead of 5 */
     int mbc, romBanks, battery, hasRtc, ramSize, ramEn, bank1, bank2, mode1, romBank, ramBank, latchPrev;
-    /* STAT-visible mode lags the internal mode by 4 dots (1 M-cycle):
-       the STAT interrupt line reflects the mode as of 4 dots ago
-       (SameBoy model). This is what hblank_ly_scx_timing-GS measures
-       (mode-0 IRQ at dot 256, not 252). The STAT register's mode bits
-       lag by only 1 dot (regMode): lcdon_timing-GS pass 2 reads mode 3
-       just 2 dots after the 2->3 transition, so a 4-dot register lag
-       is too long. The LYC coincidence flag also lags by 4 dots after
-       an LY increment (lcdon_timing-GS STAT LYC=0 pass 2 read 4: the
-       flag is still 0 at dot 0 of the LYC line, 1 by dot 80).
-       statModeDelay/regModeDelay/lycCoincDelay count down in ppuDot.
-       (Placed after mbc: offsetof(GB, mbc) must stay 141920, cart API.) */
+    /* STAT-visible mode (statMode/regMode) and the LYC coincidence
+       latch. Puppy143 PPU provenance audit (2026-12-15): Pan Docs
+       STAT/Interrupt_Sources state the mode bits report the current
+       mode (0 while disabled), LY==LYC is constantly compared, and
+       the STAT line is the OR of enabled sources with rising-edge
+       IRQ. No primary wording gives a 1-dot register lag or a 4-dot
+       coincidence lag, so both lags are removed (delay fields kept
+       for state layout, always 0). The exact dot at which LY starts
+       reporting 0 during line 153 is only "a few dots" in Pan Docs;
+       visibleLy() uses 4 as an underived placeholder, not a derived
+       hardware value. (Placed after mbc: offsetof must stay.) */
     int statMode, statModeDelay, regMode, regModeDelay;
     int lycCoincNext, lycCoincDelay;
     /* Serial clock phase. [A] Pan Docs Serial Data Transfer:
@@ -2048,46 +2048,29 @@ static void cartInit(void) {
 }
 
 /* ------------------------------------------------------------------ PPU */
-/* Set the internal PPU mode; the STAT-visible modes lag behind.
-   The STAT interrupt line (statMode) follows the internal mode
-   immediately: delaying the mode-0 IRQ breaks intr_2_0_timing, and
-   delay 2/3 fixed neither hblank nor intr_2_0_timing. The hblank
-   fix is the LY register updating 2 dots early instead (see ioRead
-   0xFF44). The STAT register's mode bits (regMode) lag by 1 dot on
-   every transition (lcdon_timing-GS). statModeDelay is retained (0)
-   so a future interrupt lag can be reintroduced without restructuring;
-   do NOT set it without re-checking intr_2_0_timing. */
+/* Set the internal PPU mode. STAT-visible modes follow immediately
+   (Pan Docs STAT: mode bits indicate the current status). */
+static int visibleLy(void) {
+    /* Pan Docs STAT/Rendering: line 153 lasts 456 dots but LY starts
+       reporting $00 a few dots into it; LYC=0 therefore matches early
+       in line 153. Exact dot underived; 4 is a placeholder. */
+    return (g.ly == 153 && g.dot >= 4) ? 0 : g.ly;
+}
+static void updateLycCoinc(void) { g.lycCoinc = (visibleLy() == g.lyc) ? 4 : 0; }
 static void ppuSetMode(int m) {
     if (m == g.mode) return;
-    /* The STAT interrupt line follows the internal mode immediately
-       (delaying the mode-0 IRQ breaks intr_2_0_timing). The hblank
-       fix is the LY register updating 4 dots early (see ioRead
-       0xFF44). The STAT register's mode bits (regMode) lag by 1 dot
-       on every transition (lcdon_timing-GS). */
-    if (m == 0 && g.mode == 3) {
-        /* (was: delay the mode-0 IRQ by 4 dots for hblank; that broke
-           intr_2_0_timing, and delay 2/3 fixed neither test. The
-           hblank fix is the LY register updating 4 dots early instead,
-           see ioRead 0xFF44. Do NOT reintroduce a statMode delay here
-           without also re-checking intr_2_0_timing.) */
-        g.statMode = m;
-        g.statModeDelay = 0;
-    } else {
-        g.statMode = m;
-        g.statModeDelay = 0;
-    }
-    g.regMode = g.mode;
-    g.regModeDelay = 1;
+    g.statMode = m; g.statModeDelay = 0;
+    g.regMode = m; g.regModeDelay = 0;
     g.mode = m;
 }
 
 static void updateStat(void) {
     int line = 0;
-    /* LYC coincidence is a latch (lycCoinc), tracked even when the LCD is
-       off, so LCD-on with the flag already set is NOT a rising edge, while
-       a 0->1 change on LCD-on IS (stat_lyc_onoff rounds 2/4). */
-    if (g.lycCoinc && (g.stat & 0x40)) line = 1;
+    /* Pan Docs Accessing_VRAM_and_OAM: LCD-bound interrupts (VBlank
+       and STAT) do not trigger while the LCD is off. The coincidence
+       flag itself is constantly updated (STAT page), separately. */
     if (g.lcdc & 0x80) {
+        if (g.lycCoinc && (g.stat & 0x40)) line = 1;
         if (g.statMode == 0 && (g.stat & 0x08) && !g.lcdOnFirst) line = 1;
         if (g.statMode == 2 && (g.stat & 0x20)) line = 1;
         if (g.statMode == 1 && (g.stat & 0x10)) line = 1;
@@ -2528,18 +2511,9 @@ static void ppuDot(void) {
         if (g.pendAddr == 0xFF4B) g.wxJust = 1; /* the WX+6 window match is ignored on the dot WX changes */
     }
     g.dot++;
-    /* STAT-visible state lags: 4 dots after a mode change the interrupt
-       line catches up (updateStat), 1 dot after the register does, and
-       4 dots after an LY increment the LYC coincidence flag does. */
-    if (g.statModeDelay > 0 && --g.statModeDelay == 0) {
-        g.statMode = g.mode;
-        updateStat();
-    }
-    if (g.regModeDelay > 0 && --g.regModeDelay == 0) g.regMode = g.mode;
-    if (g.lycCoincDelay > 0 && --g.lycCoincDelay == 0) {
-        g.lycCoinc = g.lycCoincNext;
-        updateStat();
-    }
+    /* LY reports 0 a few dots into line 153 (visibleLy placeholder
+       dot 4): re-evaluate coincidence there so LYC=0 matches early. */
+    if (g.ly == 153 && g.dot == 4) { updateLycCoinc(); updateStat(); }
     int wxJustPrev = g.wxJust;
     if (g.ly < 144 && g.dot <= 80 && (FIX_P9 || !cgbHw())) { /* FIX P9 */
         if (g.dot == 1) { g.sprN = 0; g.scanIdx = 0; g.scanLine = g.ly + 1; }
@@ -2645,20 +2619,8 @@ static void ppuDot(void) {
         } else if (g.ly < 144) {
             lineStart();
         }
-        /* LYC coincidence is re-evaluated when LY changes (LCD is on here);
-           the flag is a latch, not a live LY==LYC comparison. The update
-           is asymmetric (lcdon_timing-GS): clearing the flag when LY
-           moves away from LYC is immediate (LY group, LYC=0: the flag
-           is already 0 at dot 0 of the new line), but setting it when LY
-           reaches LYC lags by 4 dots (STAT LYC=0 group, LYC=1: still 0
-           at dot 0 of the LYC line, 1 by dot 80). */
-        if (g.ly == g.lyc) {
-            g.lycCoincNext = 4;
-            g.lycCoincDelay = 4;
-        } else {
-            g.lycCoinc = 0;
-            g.lycCoincDelay = 0;
-        }
+        /* Pan Docs STAT: LY/LYC are constantly compared. */
+        updateLycCoinc();
         if (g.ly != 0) g.lcdOnFirst = 0;
         if (g.ly != 0) g.lcdOnLine = 0;
         updateStat();
@@ -3145,17 +3107,7 @@ static uint8_t ioRead(uint16_t a) {
     }
     case 0xFF42: return g.scy;
     case 0xFF43: return g.scx;
-    case 0xFF44: {
-        /* The LY register as seen by the CPU updates 2 dots before the
-           line ends (hblank_ly_scx_timing-GS: a read at dot 454 already
-           sees the next line, a read at dot 450 still sees the current
-           one). The threshold is 454, not 452: at 452 the lcdon
-           LY-group read (cycle $6E) still expects the current line.
-           The internal LY, mode transitions and VBlank still change at
-           dot 456; only the CPU-visible LY register is early. */
-        if ((g.lcdc & 0x80) && g.dot >= 454) return (g.ly == 153) ? 0 : (uint8_t)(g.ly + 1);
-        return g.ly;
-    }
+    case 0xFF44: return (uint8_t)visibleLy(); /* line-153 early 0; no general early LY in Pan Docs */
     case 0xFF45: return g.lyc;
     case 0xFF46: return g.dmaReg;
     case 0xFF47: return g.bgp;
@@ -3300,7 +3252,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
             g.skipFrame = 1;
             /* LCD-on restarts the comparison clock: re-evaluate the
                coincidence flag against LY=0 (stat_lyc_onoff). */
-            g.lycCoinc = (g.ly == g.lyc) ? 4 : 0;
+            updateLycCoinc();
             if (g.ly == g.wy) g.wyTrig = 1;
             /* First line after LCD-on skips mode 2: STAT reads mode 0
                (stat_lyc_onoff, lcdon_timing), but mode 3 still starts
@@ -3314,11 +3266,21 @@ static void ioWrite(uint16_t a, uint8_t v) {
         }
         return;
     }
-    case 0xFF41: g.stat = v & 0x78; updateStat(); return;
+    case 0xFF41: {
+        /* Pan Docs STAT: monochrome quirk -- writing STAT (even $00)
+           during OAM scan/HBlank/VBlank or LY=LYC behaves as if $FF
+           were written for one M-cycle, then the written value.
+           GBC in DMG mode does not have it (!cgbHw). The one-M-cycle
+           spacing is collapsed here; only the rising edge is kept. */
+        if (!cgbHw() && (g.lcdc & 0x80) && (g.mode != 3 || visibleLy() == g.lyc)) {
+            g.stat = 0x78; updateStat();
+        }
+        g.stat = v & 0x78; updateStat(); return;
+    }
     case 0xFF42: g.scy = v; return;
     case 0xFF43: g.scx = v; return;
     case 0xFF44: return;
-    case 0xFF45: g.lyc = v; if (g.lcdc & 0x80) g.lycCoinc = (g.ly == g.lyc) ? 4 : 0; updateStat(); return;
+    case 0xFF45: g.lyc = v; updateLycCoinc(); updateStat(); return; /* constantly compared, also while LCD off */
     case 0xFF46:
         g.dmaReg = v;
         /* [A] Pan Docs OAM DMA Transfer: writing FF46 starts a
@@ -3380,7 +3342,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
                 hwPpuPhase(&g.ly, &g.dot, &g.mode);
                 g.statMode = g.mode; g.regMode = g.mode;
                 g.statModeDelay = 0; g.regModeDelay = 0;
-                g.lycCoinc = (g.ly == g.lyc) ? 4 : 0;
+                updateLycCoinc();
             }
             g.bootMode = 0;
         }
@@ -4916,7 +4878,7 @@ EXPORT void emu_reset(void) {
        STAT edge behaviour. lycCoinc follows (ly == lyc). */
     if (g.bootMode == 0) {
         hwPpuPhase(&g.ly, &g.dot, &g.mode);
-        g.lycCoinc = (g.ly == g.lyc) ? 4 : 0;
+        updateLycCoinc();
     }
 }
 
@@ -5363,7 +5325,7 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
     /* Re-derive the latched LYC flag for old states (their reserved bytes
        hold 0): when the LCD is on the flag always equals LY==LYC. When
        the LCD is off the flag is frozen; keep the loaded value. */
-    if (g.lcdc & 0x80) g.lycCoinc = (g.ly == g.lyc) ? 4 : 0;
+    if (g.lcdc & 0x80) updateLycCoinc();
     apos = 0;
     sramDirty = 1;
     return 1;
