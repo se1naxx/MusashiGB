@@ -1,138 +1,141 @@
 # Puppy143 APU出所付与監査（2026-12-15）
 
-リコ指示: 出所未記録部分は必ずソースを見つけて付与し、スコアが下がっても
-問題ない。一次資料で直接付与できない項目でも使える資料は全て使ってよいが、
-出所と独立性は分けて記録する。コントローラ/UI/ランブルは対象外。
+## 一次資料のみ訂正（2026-12-15 23:53 JST、リコ訂正）
+
+Puppy環境は一次資料とクリーンルームのみで固定する。一次資料で
+根拠確認できるものだけを実装し、裏付けられない挙動は不明と明記
+するか実装しない。他エミュレータ・二次資料の知識を実装根拠に
+持ち込まない。スコア低下は可。コントローラ/UI/ランブルは対象外。
 APU HOLD維持。実機測定・測定ROM作成なし。push/PR/マージなし。
-対象: `muse/musashigb-puppy143-2026-12-15` 先頭 `872a380`（143/264）。
-隔離worktreeで作業し、この文書と `src/core/gb.c` の変更をコミットする。
 
-## 資料の格付け（独立性を二重に数えない）
+この訂正により、前回監査（コミット `f57f529`）で gbdev wiki の
+測定記録（W）を根拠に実装・保持した項目は、一次資料の字面で
+裏付けられない限り戻す／未実装／不明明記へ変更した。以下の
+項目表が現行であり、末尾の「前回監査の記録」は履歴である。
 
-- **P（一次資料寄り）**: Pan Docs Audio Registers / Hardware Registers /
-  Power-Up Sequence。ただしPan Docs自体は実機測定・ブートROM解析等の集約で
-  完全独立ではない。Audio Details章はSameBoy作者出典のため**非独立**として
-  根拠に数えない（同趣旨の字面があっても二重裏付けにしない）。
-- **W（測定記録）**: gbdev wiki「Gameboy sound hardware」。検証機種
-  （DMG-CPU-03/05/06、MGB-LCPU-01、CGB-CPU-02/04/05）明記の実機測定ノート。
-  To Doに未確定が明記された項目は未確定のまま扱う。
-- **O（公式）**: 公式Programming Manual。意図された動作のみで、サイクル単位
-  タイミング・frame sequencer step表・A1相当記述はない（既存記録で確認済み）。
-  「sound circuitは倍速にならない」「DIV/TIMAは倍速」のみ使う。
-- **未理解**: どの資料にも字面がない。字面置換（素朴値）は導出値ではない。
-- 開いていない: 他エミュレータ実装（SameBoy等）、CartReader、
-  GBxCart/insideGadgets、WriteBoy、sanni投稿。既存コメント中の言及は
-  分類対象として読んだだけで根拠にしていない。
+### 資料の格付け（訂正後）
+
+- **一次資料として使う**: 公式Programming Manual（意図された動作。
+  サイクル単位タイミング・frame sequencer step表・A1相当記述は
+  ない。「sound circuitは倍速にならない」「DIV/TIMAは倍速」のみ）、
+  Pan Docs **Audio**（概要）／**Audio Registers**／**Hardware
+  Registers**／**Power-Up Sequence** の字面。
+  - 留保: Pan Docs自体は実機測定・ブートROM解析等の集約であり、
+    完全独立ではない。「一次資料寄り」として扱い、独立性を
+    二重に数えない。
+- **根拠に数えない**: Pan Docs **Audio Details**（SameBoy作者出典、
+  非独立）、gbdev wiki「Gameboy sound hardware」測定記録、
+  他エミュレータ実装、CartReader、GBxCart/insideGadgets、
+  WriteBoy、sanni投稿。これら由来の表・規則は今回見直した。
+  既存コメント中の言及は分類対象として読んだだけで根拠にしていない。
 
 出典URL:
+- https://gbdev.io/pandocs/Audio.html
 - https://gbdev.io/pandocs/Audio_Registers.html
-- https://gbdev.gg8.se/wiki/index.php?title=Gameboy_sound_hardware&oldid=125
 - Pan Docs Hardware Registers / Power-Up Sequence（PCM12/34、初期値表）
 
-## 今回コードを変えた項目（字面へ寄せた／死んだ借用を除去）
+### 今回戻した／未実装／不明明記にした項目
 
-| # | 項目 | 変更 | 出所・独立性 | 未理解として残る部分 |
-|---|---|---|---|---|
-| C1 | envelope A1 +1 | trigger時 `fsStep==7` なら envTimer+1 | W Obscure Behavior。P Audio Details同趣旨は非独立で数えない | enableがlevelか抑制か、pace0合成（8+1=9とした）、原点W/E/M1/Pと交絡 |
-| C2 | 矩形波trigger低2ビット | timer再装填時に残量mod4を保持 | W Obscure Behavior「low two bits NOT modified」 | 着地位相φ、off中のtimer凍結（現行はon時のみ進行）との合成 |
-| C3 | CH3波形破壊窓・破壊元 | `timer<=2`・`(pos+1)>>1` を廃止し、同サイクルfetch・現在バイト `pos>>1` へ | 破壊パターンはW、注意喚起はP。窓の正確さはW To Doで未確定 | 実窓幅、読み/書き差、M-cycle量子化との分離 |
-| C4 | WAVE_OFF_MIN=3 / WAVE_TRIG_WIN=2 | define削除 | 出所なし（GBEmu時代） | — |
-| C5 | 死んだ借用分岐 | E2b chSupp bit2分岐、Phase5/H3 lf・dly、CH4 didStep代入を除去。フィールドはレイアウト保持のため残置し死蔵と明記 | 借用モデルは独立証明にしない | フィールド自体の出所は借用由来（動作に効かない） |
+| # | 項目 | 訂正 | 一次資料の字面・残る不明 |
+|---|---|---|---|
+| C1 | envelope A1 +1（trigger時 `fsStep==7` で envTimer+1） | **除去**。envTimerはpaceそのまま | Audio Registersは「envelope timer is reset」のみ。+1規則はAudio Details/wikiのみで根拠に数えない。不明 |
+| C2 | 矩形波trigger低2ビット保持（残量mod4） | **除去**。timerは `(2048-freq)*4` へ素朴再装填 | 「period divider is set to the contents of AUD1LOW/AUD1HIGH」。低2ビット不変はwikiのみ。不明（着地位相φも不明） |
+| C3 | CH3波形破壊パターン（同サイクルfetch・現在バイト複写） | **未実装化**。複写コード自体を削除 | Audio Registersの注意喚起は「generally unpredictable manner」のみ。パターン・窓は不明 |
+| D1 | extra length clocking（enable/trigger時の余分クロック、63/255化） | **除去** | length enable即時・triggerで満了timerリセットのみ字面あり。位相依存の余分クロックは不明 |
+| D2 | envelope/sweepタイマ period0=8 | **除去**。pace0は無効（字面どおり）、タイマはpaceで数える | AUD1ENV「0 disables」、AUD1SWEEP pace0でiteration無効。0を8と数える規則は不明 |
+| D3 | frame sequencer step表（length 0/2/4/6、sweep 2/6、envelope 7） | **表を廃止**。512Hzカウンタの倍数で発火する素朴形（length偶数step、sweep 4の倍数、envelope step0） | レートのみ字面あり（length 256Hz・envelope 64HzはAudio、sweep 128Hz tickはAUD1SWEEP）。相対位相・原点は不明で、素朴形はプレースホルダ |
+| D4 | DIV-APUのDIVビット（bit4／倍速bit5立ち下がり） | 構造は保持し**不明明記** | DIV-APUカウンタの存在と電源OFFで不変（AUDENA）、DIV書込でpace前提が崩れる注記（AUD1SWEEP）のみ字面あり。正確なビットは字面になく、512Hz・両速度同一という構造からの素朴選択。絶対位相・速度切替エッジは不明 |
+| D5 | sweep trigger手順のうち即時計算（overflow事前判定）とenable条件（pace\|\|shift） | **除去**。shadow=現在period、pace再読、timer=paceの素朴形 | AUD1HIGHはsweepが「several things」をするのみ（詳細章は根拠に数えない）。overflow判定はiteration時（AUD1SWEEP）。trigger時手順の詳細は不明 |
+| D6 | negate解除でCH1 off | **除去** | 字面なし。不明 |
+| D7 | 電源投入後初回triggerの初duty step抑制（F6） | **除去**（chSuppは死蔵フィールド） | 字面なし。不明 |
+| D8 | duty波形位相表（wiki表 00000001等） | **比率のみの素朴表へ**（先頭1/2/4/6 stepが高） | 比率12.5/25/50/75%と「dutyで位相も変わる」はAUD1LEN字面。位相列・dutyPos原点は不明 |
+| D9 | CGB波形RAM初期値 00FF繰り返し | **除去**。0埋め素朴値 | Power-Up Sequenceはboot ROMが波形RAMを初期化する（CGB0除く）までで、パターンは字面にない。不明 |
+| D10 | DAC写像 0→-1/15→+1、HPF係数・全DAC OFFでコンデンサ保持 | **除去**。素朴なホスト写像（0..15→0..1）のみ、HPFなし | アナログ段の字面なし。不明・未実装（ホスト設計として明記） |
+| D11 | 電源ON時のfsStep=0・dutyPos=0、CH4 LFSRリセット値$7FFF・trigger位相、LFSRタップ/反転/幅モード位置 | 値は素朴プレースホルダとして**不明明記** | LFSRは幅選択・クロック式・「shifted out bitが0か音量か」・triggerでリセット（AUD4POLY/AUD4GO）のみ字面あり。タップ等は不明 |
+| D12 | 死んだ借用フィールドのコメント（CH4カウンタ、envelope zombie、trigger抑制） | 死蔵と明記（レイアウト保持、動作に効かない） | — |
 
-## 出所を付与した項目（コード変更なし、コメント付与）
+### 一次資料の字面で保持した項目
 
-| 領域 | 項目 | 出所 |
+| 領域 | 項目 | 字面 |
 |---|---|---|
-| CH1/2 | 周期 `(2048-f)*4`、1MHz格子、8step、duty比率 | P AUD1LOW、W Square Wave |
-| CH1/2 | duty波形位相表 DUTY | W Square Wave表（Pは比率のみ） |
-| CH1 | sweep式・overflowでoff・pace再読・pace0即時無効 | P NR10 |
-| CH1 | sweep trigger手順（shadow/timer/enable/即時計算） | W Frequency Sweep |
-| CH1 | negate解除でoff（negUsed） | W Obscure Behavior |
-| CH1/2/4 | envelope pace・方向・初期音量、pace0無効、DAC条件 | P NRx2 |
-| CH1/2/4 | envelope/sweepタイマ period0=8 | W Obscure Behavior（F4/F5既存） |
-| 全ch | length 64/256、NRx1即時再装填、満了でoff | W Length Counter、P |
-| 全ch | extra length clocking（次step述語） | W Obscure Behavior。CGB-02変種は未実装と明記 |
-| 全ch | trigger手順一式、DAC offでも手順後にoff | W Trigger Event、P各NRx4 |
-| CH3 | 周期 `(2048-f)*2`、2MHz、pos0・バッファ非補充、初回index1 | P NR33/NR34/Wave RAM、W Wave Channel |
-| CH3 | volCode shift（0/100/50/25%） | P NR32、W表（code0はshift4相当を0出力で実装） |
-| CH3 | 波形RAMアクセス（DMG同サイクル、CGB現在バイト、他は$FF/無効） | P Wave RAM（F2既存）。AGB扱いは未実装 |
-| CH3 | CGB波形RAM初期値 00FF繰り返し | W Power Control（F3既存） |
-| CH4 | 周期式・div0=0.5・shift14/15停止 | P NR43（divisor表はWと一致） |
-| CH4 | LFSR骨格・幅モードbit6・出力反転・trigger全1 | W Noise Channel |
-| DIV-APU | DIV bit4（倍速bit5）立ち下がり512Hz | P、O（音声非倍速＋DIV倍速から必然） |
-| DIV-APU | step表 length/sweep/envelope相対位相 | W Frame Sequencer |
-| DIV-APU | ON時次step0、dutyリセット、CH3バッファ0 | W Power Control（原点の数え方は未理解） |
-| 電源 | OFFでレジスタ消去・波形RAM/DIV-APU不変、DMG length保持・OFF中書込可、CGB lengthはON時0 | P NR52、W Power Control/Differences |
-| 読み戻し | AMASK表、NR52 $70、$FF27-2F=$FF | W Register Reading |
-| PCM | $FF76/77 nibble順・CGB・読取専用 | P Hardware Registers。互換モード可読性は一次資料なし |
-| DAC | 0→-1、15→+1、off→0 | W Channel DAC。最終ピン極性は未理解 |
-| HPF | 係数0.999958/0.998943、レート換算、全DAC OFFで保持 | W Mixer（F8既存） |
-| NR50/51 | pan、音量0-7を1-8として扱う、never mute | P NR50/NR51。線形/8・VIN無視はホスト/アナログ選択 |
-| 初期値 | NR50=$77、NR51=$F3、NR52=$F1/$F0 | P Power-Up Sequence表 |
-| 初回duty | 電源投入後初回triggerの初stepを0として再生 | W Obscure Behavior（F6既存）。範囲（NR52 ONごと）は未理解 |
-| NRx2 | on中書込はretrigger要、キャッシュ更新停止 | P NR12（F7既存）。ゾンビ規則は機種差で未理解 |
+| CH1/2 | 周期divider up-counter、1MHz（4ドットごと）、8サンプル、`(2048-f)`、period書込は現サンプル終了後に効く | AUD1LOW |
+| CH1/2 | duty比率12.5/25/50/75%、位相も変わる（列は不明、D8） | AUD1LEN |
+| CH1 | sweep式、overflowでoff（pace0でも）、pace再読タイミング、pace0即時無効・非0で即時再読、period0では変化しない | AUD1SWEEP |
+| CH1/2/4 | envelope初期音量・方向・pace、pace0無効、DAC条件（bits3-7全0でDAC off）、on中書込はretrigger要 | AUD1ENV |
+| 全ch | length 256Hz、64/256でoff、enable即時、triggerで満了timerリセット | Audio、AUD1HIGH等 |
+| 全ch | trigger手順（有効化、divider設定、envelope timerリセット、音量設定。DAC offではtrigger無効） | AUD1HIGH/AUD3HIGH/AUD4GO、AUDENA注記 |
+| CH3 | 2MHz、32サンプル、volCode 0/100/50/25%（shift）、indexリセット・バッファ非補充・初回index1、最後のサンプル保持（APU offで0）、波形RAMアクセス（DMG同サイクル、CGB現在バイト、他は$FF/無効。AGB未実装） | AUD3LOW/AUD3LEVEL/AUD3HIGH/Wave RAM |
+| CH4 | 周期式、div0=0.5、shift14/15で停止、幅15/7bit、lockup注意（状態集合は不明） | AUD4POLY |
+| 電源 | OFFでレジスタ消去・読取専用化（AUDENAとDMG length例外）、波形RAM/DIV-APU不変、チャンネルoff条件（length満了/sweep overflow/DAC off、envelope 0ではoffにならない） | AUDENA |
+| 読み戻し | AMASK表は字段レイアウトから導出（write-only字段と未使用ビットは1、読める字段は最終書込値）。未使用ビット=1の慣習自体は字面なしで素朴選択と明記。NR52未使用ビット$70、$FF27-2F=$FF | Audio Registers各字段 |
+| PCM | $FF76/77 nibble順・CGB・読取専用。互換モード可読性は一次資料なし | Hardware Registers |
+| NR50/51 | pan、音量0-7を1-8として扱う、never mute。線形/8・VIN無視はホスト選択 | AUDTERM/NR50 |
+| 初期値 | NR50=$77、NR51=$F3、NR52=$F1/$F0 | Power-Up Sequence表 |
 
-## 未理解として残した項目（字面置換・素朴値・ホスト設計を分ける）
+### 不明として残る項目（字面置換・素朴値・ホスト設計を分ける）
 
-### 位相原点・評価量子化（本丸、264行に直接効く）
-- apuTickはM-cycle一括（通常4T/倍速2T）。書き込みはtickPre後（M-cycle
-  前半終わり）に着地する規約。格子（矩形1MHz/CH3 2MHz/DIV-APU 512Hz）の
-  絶対位相φ、読みと書きの着地差、frameSeqとapuTickの同M-cycle順序は
-  資料にない。F1（CH3+6除去）・F2（窓3除去）の喪失15/2行はこの補償と
-  分離できていない（既存RESULT/CANNOT）。
-- DIV-APU ON時原点W/E/M1/P、OFF中step進行、速度切替瞬間のエッジ生成、
-  STOP中（DIV凍結・APU進行）のframe sequencer凍結は、DIV由来という
-  前提からの推論であって字面ではない。
-- duty書込の即時反映（pendDuty==duty）、freq書込が次サンプルから効く形は
-  PのDELAY注記と整合するが、着地ドットは未理解。
-- CH4 trigger位相・分周器リセット範囲（W To Do明記）、NR43書込即時性、
-  幅モード切替時のLFSR扱い・lockup条件集合。
-- sweep shift/方向の即時性、pace0→非0の再装填有無、period0切替の
-  余分クロック（W To Do）。
-- envelope上下限到達後の自動更新停止フラグとNRx2書込の相互作用、
-  ゾンビ規則の機種差（DMGはWが「crazy」と明記、CGB-05も別）。
-- チャンネルoff中（length満了/DAC off/電源off）の各タイマ・duty・LFSR
-  進行有無。現行はon時のみ周波数タイマ進行、frameSeq系はpower時のみ
-  全ch進行という素朴形で、W「各ユニットは常時動いている」とは未照合。
+- 位相原点・評価量子化: apuTickはM-cycle一括（通常4T/倍速2T）。
+  格子（矩形1MHz/CH3 2MHz/DIV-APU 512Hz）の絶対位相φ、読みと
+  書きの着地差、frameSeqとapuTickの同M-cycle順序、DIV-APU原点、
+  OFF中step進行、速度切替瞬間のエッジ生成、STOP中のframe
+  sequencer挙動は字面にない。
+- duty書込・freq書込・NR43書込・sweep shift/方向の即時性と
+  着地ドット。triggerでdutyPosがリセットされるか。
+- envelope上下限到達後の自動更新停止とNRx2書込の相互作用、
+  ゾンビ規則（未実装）。
+- チャンネルoff中の各タイマ・duty・LFSR進行有無。現行はon時のみ
+  周波数タイマ進行、frameSeq系はpower時のみ全ch進行という素朴形。
+- DMG波形RAM初期値、CGB初期パターン（D9）、init表の副作用
+  （読み値をapuWriteで流し込むため内部状態は読み値からの派生）、
+  ブートチャイム後のduty位相、電源OFF→ONで残る内部状態の列挙。
+- アナログ・ホスト設計（264行外）: DAC最終極性、ミキサー抵抗比、
+  NR50実効利得曲線、VIN利得、HPF（未実装）、popReduction、
+  /4・24000・クランプ・sampleAcc平均化・放出位相。
+- 機種リビジョン差: 波形アクセス/破壊（AGB・SGB未実装）、
+  PCM互換モード可読性、その他リビジョン別規則は単一モデルで
+  名乗れない。
 
-### 初期値・リセット範囲
-- DMG波形RAM初期値（個体差、Wは1個体例のみ。入れていない）。
-- init表の副作用: Pan Docs初期値表の読み値をapuWriteで流し込むため、
-  length/duty/freq等の内部状態は読み値からの派生であり実機内部値の
-  主張ではない。aregs上書き（$BF等）も読み戻し整合のための細工。
-- ブートチャイムtrigger後のduty位相（CGB dutyPos=0は素朴値）、
-  bootAnim経路でaregsだけ消して内部状態が残る形。
-- 電源OFF→ONで残る内部状態の列挙（vol/envTimer/timer/shadow/pos/LFSR等）。
-  現行はレジスタ消去の再帰書込＋dutyPos/sample/fsStepリセットのみ。
-- lfsr初期値$7FFFを全chに入れる形（CH4以外は無意味）、timer/vol等の0初期値。
-
-### アナログ・ホスト設計（264行外、実機機構と主張しない）
-- DAC最終ピン極性、ミキサー抵抗比、NR50実効利得曲線、VIN利得・無視、
-  DAC OFFフェード時定数（現行即時0）、SGB HPF係数・SGBクロック差。
-- popReduction既定OFFは聴感判断（リコ決定事項）、/4・24000・クランプ・
-  sampleAcc平均化・放出位相・バッファ溢れ破棄はホスト設計。
-- hpfChargeのexp近似・キャッシュ初期値0.996は実装都合。
-
-### 機種リビジョン差（単一モデルで名乗れない）
-- CGB-02 extra length変種、ゾンビ規則（CGB-02/04・CGB-05・DMG）、
-  波形アクセス/破壊（DMG/MGB系 vs CGB系は実装、AGB・SGBは未実装）、
-  HPF係数（DMG vs MGB/CGBのみ）、PCM互換モード可読性。
-
-## 測定
+### 測定（訂正後）
 
 測定層: 公式判定のheadless再現（harness.c + manifest.tsv 264行）。
-公式ハーネス自体ではない。基準はPuppy143統合版143/264
-（strict140/261、PASS140/FAIL121/INFO3）。
+公式ハーネス自体ではない。基準は訂正前 `f57f529`。
 単独感度は合算しない。
 
-| 版 | official | strict | 獲得 | 喪失 | 判定フレーム変化 |
+| 版 | official | strict | PASS/FAIL/INFO | 獲得 | 喪失 |
 |---|---|---|---|---|---|
-| 基準 Puppy143 | 143/264 | 140/261 | — | — | — |
-| C1+C2+C3同時（C4/C5は死蔵除去） | 143/264 | 140/261 | 0 | 0 | 0 |
-| C1単独（A1 +1） | 143/264 | 140/261 | 0 | 0 | 0 |
-| C2単独（低2ビット保持） | 143/264 | 140/261 | 0 | 0 | 0 |
-| C3単独（波形破壊同サイクル化） | 143/264 | 140/261 | 0 | 0 | 0 |
+| 基準 `f57f529`（訂正前） | 143/264 | 140/261 | 140/121/3 | — | — |
+| 一次資料のみ訂正（C1–C3戻し＋D1–D12） | 127/264 | 124/261 | 124/137/3 | 0 | 16 |
 
-退行しないことは正しいことの証明ではない。C1–C3は264行では
-ほぼ観測されておらず、根拠は資料の字面である。sizeof(GB)=274904、
+喪失16行: blargg dmg_sound/cgb_sound の 03-trigger・04-sweep・
+05-sweep_details・06-overflow_on_trigger・07-len_sweep_period_sync
+（各2行で10行）、samesuite channel_3_stop_div、channel_4_lfsr・
+channel_4_lfsr15・channel_4_lfsr_15_7・channel_4_volume_div、
+div_write_trigger_volume。判定フレームだけ変わった行は0。
+帰属の切り分け（訂正版へ旧規則を1群だけ戻すablation、合算不可）:
+旧step表の位相だけ戻すと130/264（07-len_sweep_period_sync×2と
+div_write_trigger_volumeが回復）、sweep trigger即時計算＋negate解除
+だけ戻すと129/264（06-overflow_on_trigger×2が回復）、extra length
+clocking＋period0=8＋A1だけ戻すと130/264（03-trigger×2と
+channel_3_stop_divが回復）。残り8行（04-sweep・05-sweep_details各2行、
+channel_4系4行）は単群では回復せず、群の相互作用として未帰属。
+
+退行しないことは正しいことの証明ではない。sizeof(GB)=274904、
 offsetof(mbc)=141920は不変。
+
+---
+
+## 前回監査の記録（履歴、訂正で supersede）
+
+以下は `f57f529` 時点の記録。W（gbdev wiki測定記録）を根拠として
+使った判断は上記訂正で置き換えられた。測定値も訂正前のものである。
+
+リコ指示（当時）: 出所未記録部分は必ずソースを見つけて付与し、
+スコアが下がっても問題ない。一次資料で直接付与できない項目でも
+使える資料は全て使ってよいが、出所と独立性は分けて記録する。
+対象: `muse/musashigb-puppy143-2026-12-15` 先頭 `872a380`（143/264）。
+
+当時の変更: C1 envelope A1 +1、C2 矩形波trigger低2ビット保持、
+C3 CH3波形破壊を同サイクルfetch・現在バイトへ字面化、C4
+WAVE_OFF_MIN/WAVE_TRIG_WIN削除、C5 死んだ借用分岐除去。
+測定（当時）: 基準143/264、同時143/264、C1/C2/C3単独各143/264
+（獲得0・喪失0、strict140/261）。
