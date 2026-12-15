@@ -139,7 +139,7 @@ func attachCartExtForROM(core cartCore, exts []*cartExt, data []byte) (*cartExt,
 const cartMBCExternal = 7
 
 // stateMBCOffset is the byte offset of g.mbc in a state file. A state
-// file is the raw GB struct (274808 bytes; emu_state_save memcpy's the
+// file is the raw GB struct (274904 bytes; emu_state_save memcpy's the
 // whole struct), and offsetof(GB, mbc) in src/core/gb.c is 141920
 // (verified with a C probe, 2026-12-05). The offset is stable as long
 // as no field is added before mbc in the struct — new core fields are
@@ -151,13 +151,22 @@ const stateMBCOffset = 141920
 // first 4 bytes of a state file.
 const stateMagic = 0x53424754
 
+// oldStateSizes are the save-state sizes of older formats that the
+// core converts on load (see convertOldState in src/core/gb.c):
+// 274840 = v0.8.8, 274888 = 0.8.9a candidate. g.mbc sits before the
+// APU channel array, so its offset is the same in all three layouts.
+var oldStateSizes = map[int]bool{274840: true, 274888: true}
+
+func isOldStateSize(n int) bool { return oldStateSizes[n] }
+
 // stateMBC reads the cartridge mapper id (g.mbc) stored in a state
-// file. size is the core's state size (emu_state_size); the buffer must
-// be exactly that long and start with the state magic, so a garbage
-// file is never mistaken for an extension state. It returns false when
-// the buffer is not a plausible state.
+// file. size is the core's current state size (emu_state_size); the
+// buffer must be that long, or a known older format the core converts,
+// and start with the state magic, so a garbage file is never mistaken
+// for an extension state. It returns false when the buffer is not a
+// plausible state.
 func stateMBC(b []byte, size uintptr) (int, bool) {
-	if size == 0 || len(b) != int(size) {
+	if size == 0 || (len(b) != int(size) && !isOldStateSize(len(b))) {
 		return 0, false
 	}
 	if len(b) < stateMBCOffset+4 {

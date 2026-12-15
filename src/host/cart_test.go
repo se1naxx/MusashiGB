@@ -553,7 +553,7 @@ func TestAttachCartExtForROMSwitchExt(t *testing.T) {
 }
 
 // testStateSize is the state file size (sizeof(GB) in src/core/gb.c).
-const testStateSize = 274808
+const testStateSize = 274904
 
 // fakeState builds a state file buffer with the given g.mbc.
 func fakeState(mbc int32) []byte {
@@ -597,6 +597,22 @@ func TestStateMBC(t *testing.T) {
 	}
 	if _, ok := stateMBC(nil, testStateSize); ok {
 		t.Fatalf("nil buffer: want ok=false")
+	}
+	// Older formats the core converts: g.mbc is readable at the same
+	// offset, so the extension guard still applies to them.
+	for _, oldSize := range []int{274840, 274888} {
+		old := make([]byte, oldSize)
+		binary.LittleEndian.PutUint32(old[0:4], stateMagic)
+		binary.LittleEndian.PutUint32(old[stateMBCOffset:], 7)
+		if got, ok := stateMBC(old, testStateSize); !ok || got != 7 {
+			t.Fatalf("old size %d: got (%d, %v), want (7, true)", oldSize, got, ok)
+		}
+		if !isOldStateSize(oldSize) {
+			t.Fatalf("isOldStateSize(%d) = false, want true", oldSize)
+		}
+	}
+	if isOldStateSize(testStateSize) || isOldStateSize(12345) {
+		t.Fatalf("isOldStateSize must be false for current/unknown sizes")
 	}
 }
 

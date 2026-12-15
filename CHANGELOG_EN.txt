@@ -1,6 +1,45 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.8.9c (state-clock fix, dumper to front, old-state conversion, accuracy; 248/264)
+  We planned to release v0.8.9b, but during b's development lock we found a save-state clock problem (loading a state did not let the clock catch up with real time), so we are releasing v0.8.9c with that fixed. b was not published; the changes planned for b are included in c.
+  - Fixed the save-state clock. Loading a state now lets the clock
+    catch up with real time (for RPGs such as Pokemon). For raising
+    games such as Tamagotchi and Pocket Family GB / GB2, the clock
+    stays stopped inside a state, so nothing ages while you are away.
+  - The dumper window and its completion dialog now come to the
+    front, so they are less likely to hide behind folders
+    (MusashiGB PR #40).
+  - Save states from older versions are now converted to the new
+    format when loaded, and a message says so. The original file is
+    not modified; the next save uses the new format.
+  - Muppi is not included in this version.
+    Writing to a GB Memory Cartridge is not available yet. Do not
+    attempt to write to a real cartridge.
+  - Fine sound timing, power-on initial values, the clock latch,
+    and reads during DMA are closer to real hardware. In detail:
+    APU envelope and duty boundary timing, the MBC3 RTC latch, the
+    undocumented CGB register $FF74, power-on initial values
+    (JOYP, boot sound, and CGB compatibility DIV), and DMG OAM DMA
+    conflict reads. Measured against the GB Emulator Shootout
+    official manifest (all 264 rows) by reproducing the official
+    verdicts and driving the core headlessly: Official 248/264,
+    Strict 245/261 (2026-12-14, main 1d65070), +46 from
+    v0.8.8's 202/264 with 0 regressions. This was not a run of the
+    official harness itself.
+  - Four of the remaining 16 FAIL rows are oam_bug, intentionally
+    not implemented as a matter of policy. Some APU work (sweep /
+    Group C) remains on hold and is not in this version. One more
+    row toward 249 awaits real-hardware measurement.
+  - Added a notice of non-consent and reservation of rights for AI
+    training, automated collection, and reverse engineering
+    (MusashiGB PR #42; the MIT License is unchanged).
+  - About save states
+    The save state format has changed due to changes in the APU
+    internal state (274840 bytes in v0.8.8 to 274904 bytes). Older
+    formats are converted when loaded. Files in unsupported formats
+    cannot be loaded.
+
 CHANGES IN v0.8.8 (XInput / DS4 button remapping, PPU timing improvements)
   - XInput and DualShock 4 button assignments can now be changed.
     Until now only DirectInput devices could be remapped. In the

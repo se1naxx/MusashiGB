@@ -45,7 +45,7 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #define STATE_MAGIC 0x53424754u /* "TGBS" */
 #define STATE_VERSION 5u      /* v5 = state format (inherited from GBEmu 1.0) */
 #define STATE_MIN_VERSION 5u  /* oldest state version this core can still load */
-#define CORE_VERSION "0.8.9a"
+#define CORE_VERSION "0.8.9c"
 /* PPU-register write landing dots (within the write M-cycle). Phase 1
    retune: the M-cycle split strobe (T1) shifts the dot/cycle phase by 2,
    so PPU-register writes land 2 dots later unless these are reduced by 2
@@ -5333,18 +5333,97 @@ EXPORT uint32_t emu_state_size(void) { return (uint32_t)sizeof(GB); }
 
 EXPORT int emu_state_save(uint8_t *buf, uint32_t max) {
     if (!buf || !romLoaded || max < sizeof(GB)) return 0;
+    /* Record the capture moment, so a later state load counts only the
+       time the game was not running (not the play time again). */
+    if (nowSec > 0) g.rtcTime = nowSec;
     memcpy(buf, &g, sizeof(GB));
     return 1;
 }
 
+/* Old save-state layouts that can be converted to the current one.
+   A state file is the raw GB struct, so a layout change shifts every
+   field after the insertion point; padding the end would corrupt it.
+   The only insertions since v0.8.8 are inside Chan:
+     274840 (v0.8.8): Chan is 25 ints (no pendDuty, no env* fields)
+     274888 (0.8.9a candidate): Chan is 28 ints (env* present,
+       pendDuty absent)
+     274904 (current): Chan is 29 ints
+   Everything before ch[] and after ch[4] kept its layout (later fields
+   were carved from reserved[]), so conversion copies those parts as-is
+   and rebuilds each channel. New fields get neutral values: pendDuty
+   follows the channel's current duty, env* start cleared. The original
+   file is never modified; the next save writes the current format.
+   Unknown sizes are refused, as before. */
+static int convertOldState(const uint8_t *buf, uint32_t size, GB *out) {
+    int oldStride, hasPend, hasEnv;
+    if (size == 274840)      { oldStride = 25 * (int)sizeof(int); hasPend = 0; hasEnv = 0; }
+    else if (size == 274888) { oldStride = 28 * (int)sizeof(int); hasPend = 0; hasEnv = 1; }
+    else return 0;
+    if (sizeof(GB) != 274904 || sizeof(Chan) != 29 * sizeof(int)) return 0;
+    memset(out, 0, sizeof(GB));
+    memcpy(out, buf, offsetof(GB, ch));
+    for (int i = 0; i < 4; i++) {
+        const int *o = (const int *)(buf + offsetof(GB, ch) + i * oldStride);
+        int *n = (int *)&out->ch[i];
+        int oi = 0, ni = 0;
+        for (int k = 0; k < 8; k++) n[ni++] = o[oi++];        /* on..freq */
+        n[ni++] = hasPend ? o[oi++] : o[4];                   /* pendDuty = duty */
+        for (int k = 0; k < 4; k++) n[ni++] = o[oi++];        /* vol..envTimer */
+        for (int k = 0; k < 3; k++) n[ni++] = hasEnv ? o[oi++] : 0; /* env* */
+        for (int k = 0; k < 13; k++) n[ni++] = o[oi++];       /* sweep..period */
+    }
+    size_t tailOff = offsetof(GB, ch) + 4 * sizeof(Chan);
+    memcpy((uint8_t *)out + tailOff,
+           buf + offsetof(GB, ch) + 4 * (size_t)oldStride,
+           sizeof(GB) - tailOff);
+    out->size = (uint32_t)sizeof(GB);
+    if (size == 274840) {
+        /* Fields carved from reserved[] after v0.8.8: the old bytes are
+           reserved zeros. apuOnCyc is unknown for an old state; using
+           the saved cycle count keeps the trigger-delay phase sane. */
+        out->apuOnCyc = out->cycles;
+        out->stopMode = 0;
+    }
+    out->cgb74 = 0; /* carved after both old layouts; initial value */
+    return 1;
+}
+
 EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
-    if (!buf || !romLoaded || size != sizeof(GB)) return 0;
-    const GB *s = (const GB *)buf;
-    if (s->magic != STATE_MAGIC || s->size != sizeof(GB)) return 0;
-    if (s->version < STATE_MIN_VERSION || s->version > STATE_VERSION) return 0;
-    if (s->romCheck != romCheck()) return 0;
-    memcpy(&g, buf, sizeof(GB));
+    if (!buf || !romLoaded) return 0;
+    uint32_t magic, version, hdrSize, hdrRom;
+    if (size < 16) return 0;
+    memcpy(&magic, buf, 4); memcpy(&version, buf + 4, 4);
+    memcpy(&hdrSize, buf + 8, 4); memcpy(&hdrRom, buf + 12, 4);
+    if (magic != STATE_MAGIC || hdrSize != size) return 0;
+    if (version < STATE_MIN_VERSION || version > STATE_VERSION) return 0;
+    if (hdrRom != romCheck()) return 0;
+    if (size == sizeof(GB)) {
+        memcpy(&g, buf, sizeof(GB));
+    } else {
+        static GB converted;
+        if (!convertOldState(buf, size, &converted)) return 0;
+        memcpy(&g, &converted, sizeof(GB));
+    }
     rt = g.dbl ? 2 : 4;
+    /* State load lets a clock catch up with the host clock, like an
+       .sav load does, except where the clock is a life being raised:
+       TAMA5 (Tamagotchi) and Pocket Family GB / GB2 (game codes
+       HFAJ / HF2J) stay stopped in a state, so the pet / household
+       does not age while the state sits unused. Other HuC3 titles
+       (Robot Poncots) do catch up. The capture moment is still
+       refreshed for the stopped titles, so the stopped span is not
+       counted again by a later save. */
+    if (g.mbc == MBC_TAMA5) {
+        if (nowSec > 0) g.rtcTime = nowSec;
+    } else if (g.hasRtc) {
+        rtcCatchUp();
+    } else if (g.mbc == MBC_HUC3 && nowSec > 0 && g.rtcTime > 0) {
+        int pocketFamily = rom[0x13F] == 'H' && rom[0x140] == 'F' &&
+            (rom[0x141] == 'A' || rom[0x141] == '2') && rom[0x142] == 'J';
+        if (!pocketFamily && nowSec > g.rtcTime)
+            h3advance((nowSec - g.rtcTime) / 60);
+        g.rtcTime = nowSec;
+    }
     /* Re-derive the latched LYC flag for old states (their reserved bytes
        hold 0): when the LCD is on the flag always equals LY==LYC. When
        the LCD is off the flag is frozen; keep the loaded value. */
