@@ -69,6 +69,19 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
    structure and numeric value are evaluated separately, per the
    audit ledgers. A lower Shootout score on this branch is the
    expected, honest result. */
+/* Provenance tiers (src-cpu audit, 2026-12-15; CPU/timer/serial/
+   DMA/HDMA/STOP/boot). Every constant, delay and branch in that
+   area is labelled in docs/PUPPY143-SRC-CPU.md as one of:
+   [A] primary-source literal (Pan Docs git 728441a chapter named,
+       or Nintendo Programming Manual). Pan Docs itself aggregates
+       hardware measurement and boot-ROM disassembly, so [A] is
+       "documented literal", not independent proof.
+   [B] traceable hardware-derived record (named Mooneye/daid test
+       expectation, gbdev wiki, TCAGBD): usable, but NOT independent
+       proof and never another emulator's borrowed model.
+   [C] no source found: naive literal value or explicitly
+       not-understood structure, kept only as a marker.
+   Controller/UI/rumble are out of scope. */
 /* PPU-register write landing dots (within the write M-cycle).
    No-magic branch: the Mealybug-calibrated landing dots and CGB
    delays are removed. Writes land at dot 0 of the write M-cycle and
@@ -230,15 +243,19 @@ typedef struct {
        (Placed after mbc: offsetof(GB, mbc) must stay 141920, cart API.) */
     int statMode, statModeDelay, regMode, regModeDelay;
     int lycCoincNext, lycCoincDelay;
-    /* Serial clock divider (boot_sclk_align-dmgABCmgb): the DMG serial
-       clock ticks every 128 M-cycles, aligned to a divider running
-       since reset (not to the SC write). serialDiv counts M-cycles
-       since the last tick (0-127); a transfer completes on the 8th
-       tick after SC is written. serialTimer = (128-serialDiv)+909:
-       896 = 7*128 (seven further bit periods after the first tick)
-       plus 13, the DMG divider reset-phase constant calibrated against
-       the test (a flat 1024 is ~13 M-cycles late; 896 alone is ~13
-       M-cycles early). (After mbc: offsetof(GB, mbc) == 141920.) */
+    /* Serial clock divider. [A] Pan Docs Serial Data Transfer:
+       internal clock 8192 Hz (16384 double-speed; 262144/524288
+       with SC bit 1 on CGB), 8 bits, completion clears SC bit 7
+       and requests the serial interrupt; unconnected input reads
+       as 1 bits ($FF received). Pan Docs does not state how the
+       clock is generated or its phase origin. [B] The divider
+       running since reset (128 M-cycles per bit, transfer ends on
+       the 8th tick after the SC write, serialTimer =
+       (128-serialDiv)+896) is the Mooneye boot_sclk_align-dmgABCmgb
+       record; the former +13 calibration is removed. [C] The
+       origin serialDiv=0 at reset is not derived. Fast clock
+       32 M-cycles/byte is the [A] rate divided out.
+       (After mbc: offsetof(GB, mbc) == 141920.) */
     int serialDiv;
     uint32_t lo, hi, ramOff;
     uint8_t rtc[5], rtcL[5];
@@ -527,8 +544,13 @@ static void hwBootRegs(void) {
     g.f = 0x00; g.b = 0x00; g.c = 0x14; g.d = 0x00; g.e = 0x00; g.h = 0xC0; g.l = 0x60;
 }
 
-/* Post-boot-ROM CPU register state per hardware (Mooneye boot_regs-*,
-   Pan Docs Power-Up Sequence). Called from emu_reset and from the
+/* Post-boot-ROM CPU register state per hardware. [A] Pan Docs
+   Power-Up Sequence CPU-register tables (DMG0/DMG/MGB/SGB/SGB2 and
+   CGB DMG-mode/CGB columns, footnotes 1/3/4), which Pan Docs says
+   came from boot-ROM disassembly analysis confirmed by Mooneye
+   boot_regs-* tests: documented literal, not independent proof.
+   BGPI/OBPI compat leftovers below are [B] (table says "??",
+   compat-dependent; values are the boot_hwio-C record). Called from emu_reset and from the
    $FF50 bootStub handover (bootMode==2) so both paths agree.
    - Native CGB (g.cgb): A=$11, F=$80, D=$FF, E=$56, L=$0D.
    - CGB hardware + DMG cart: the CGB boot ROM takes the DMG-
@@ -559,8 +581,9 @@ static void hwPostBootRegs(void) {
 #else
         g.a = 0x11; g.f = 0x80; g.b = 0x00; g.c = 0x00; g.d = 0x00; g.e = 0x08; g.h = 0x00; g.l = 0x7C;
 #endif
-        /* The CGB boot ROM's colorization leaves BCPS=$C8 / OCPS=$D0
-           (Mooneye misc/boot_hwio-C). bgpi/obpi hold bit 7 (auto-inc)
+        /* [B] The CGB boot ROM's colorization leaves BCPS=$C8 /
+           OCPS=$D0 (Mooneye misc/boot_hwio-C record; Pan Docs table
+           gives BGPI/OBPI as "??", compat-dependent). bgpi/obpi hold bit 7 (auto-inc)
            + index bits 0-5; rd() adds the $40 bit on read. */
         g.bgpi = 0x88; g.obpi = 0x90;
     } else if (sgbActive()) {
@@ -568,9 +591,11 @@ static void hwPostBootRegs(void) {
     } else if (hwSelect == HW_DMG0) {
         g.a = 0x01; g.f = 0x00; g.b = 0xFF; g.c = 0x13; g.d = 0x00; g.e = 0xC1; g.h = 0x84; g.l = 0x03;
     } else if (hwSelect == HW_MGB) {
-        g.a = 0xFF; g.f = 0xB0; g.b = 0x00; g.c = 0x13; g.d = 0x00; g.e = 0xD8; g.h = 0x01; g.l = 0x4D;
+        /* Pan Docs Power-Up footnote 1: F H/C are both clear when the
+           header checksum ($014D) is $00, both set otherwise. */
+        g.a = 0xFF; g.f = rom[0x14D] ? 0xB0 : 0x80; g.b = 0x00; g.c = 0x13; g.d = 0x00; g.e = 0xD8; g.h = 0x01; g.l = 0x4D;
     } else {
-        g.a = 0x01; g.f = 0xB0; g.b = 0x00; g.c = 0x13; g.d = 0x00; g.e = 0xD8; g.h = 0x01; g.l = 0x4D;
+        g.a = 0x01; g.f = rom[0x14D] ? 0xB0 : 0x80; g.b = 0x00; g.c = 0x13; g.d = 0x00; g.e = 0xD8; g.h = 0x01; g.l = 0x4D;
     }
 }
 
@@ -1248,6 +1273,14 @@ static void dbgWpCheck(uint16_t a, int kind) {
         }
 }
 
+/* [A] Pan Docs Timer and Divider Registers: TAC clock select
+   00/01/10/11 = 4096/262144/65536/16384 Hz, i.e. TIMA increments
+   every 256/4/16/64 M-cycles; as falling edges of system-counter
+   bits 9/3/5/7 (divc counts T-cycles, so masks 512/8/32/128).
+   DIV is the counter's upper byte, 16384 Hz, write resets to 0.
+   Timer Obscure Behaviour: the counter increments every M-cycle
+   unless in STOP; DIV/TAC writes that drop the ANDed signal
+   increment TIMA (divChange / TAC write below). */
 static const uint16_t TACB[4] = {512, 8, 32, 128};
 static const uint8_t DUTY[4] = {0x80, 0x81, 0xE1, 0x7E};
 static const uint8_t AMASK[0x30] = {
@@ -2083,6 +2116,17 @@ static uint16_t palColor(const uint8_t *pal, int idx) {
     return (uint16_t)((pal[idx * 2] | (pal[idx * 2 + 1] << 8)) & 0x7FFF);
 }
 
+/* [A] Pan Docs VRAM DMA Transfer: 16-byte blocks, GDMA all at once
+   with CPU paused, HDMA one block per HBlank (lines 0-143, none in
+   VBlank), immediate first block when started in HBlank or with
+   LCD off, no transfer while halted, cancel by writing bit 7 = 0
+   reports remaining blocks with bit 7 set, each block 8 M-cycles
+   normal / 16 double speed, source $0000-$7FF0 or $A000-$DFF0,
+   destination $8000-$9FF0. [C] Copy visibility inside the 8/16 M
+   pause (here: copy instantly, stall after), the HBlank firing
+   dot, interrupt priority, and out-of-range source/destination
+   overflow results are not stated (Pan Docs marks overflow
+   register state as still to be investigated). */
 static void hdmaBlock(void) {
     for (int i = 0; i < 16; i++)
         g.vram[(g.vbk << 13) | ((g.hdmaDst + i) & 0x1FFF)] = busRead((uint16_t)(g.hdmaSrc + i));
@@ -3180,10 +3224,17 @@ static uint8_t ioRead(uint16_t a) {
         case 0xFF77: return (uint8_t)((chanDigital(3) << 4) | chanDigital(2));
         }
     }
-    /* DMG cartridge on CGB hardware (DMG-compatibility mode): the CGB
-       boot ROM's colorization leaves BCPS/OCPS/VBK and the undocumented
-       $FF72/$FF73/$FF75 + PCM readable, while KEY1, SVBK, HDMA, RP and
-       BCPD/OCPD read $FF (SameBoy memory.c; Mooneye misc/boot_hwio-C).
+    /* DMG cartridge on CGB hardware (DMG-compatibility mode).
+       [A] Pan Docs Power-Up footnote 8: CGB-mode-only registers
+       (SPD/KEY1, VBK, VDMA, RP, WBK/SVBK) read $FF in Non-CGB
+       Mode; footnote 9: BGPI/BGPD/OBPI/OBPD depend on compat mode.
+       [B] The readable set below (BCPS/OCPS/VBK, $FF72/$FF73/$FF75,
+       PCM) and KEY1/SVBK/HDMA/RP/BCPD/OCPD reading $FF are the
+       Mooneye misc/boot_hwio-C + unused_hwio-C records; VBK
+       readable in compat conflicts with footnote 8's letter and
+       is kept as [B], not [A]. [B] gbdev wiki CGB Registers:
+       $FF72/$FF73 fully R/W init $00, $FF75 bits 4-6 R/W init
+       $8F, $FF6C/$FF74 CGB-mode only (else $FF), purpose unknown.
        Only reached when g.cgb==0. */
     if (cgbHwSel()) {
         switch (a) {
@@ -3301,15 +3352,22 @@ static void ioWrite(uint16_t a, uint8_t v) {
     case 0xFF46:
         g.dmaReg = v;
         if (g.dmaActive && g.dmaIdx >= 1) {
-            /* Phase 2 (T9) restart: the old transfer keeps copying until the new one starts
-               2 M-cycles later, so only the source is pending; the OAM block window is
-               extended, never interrupted (gfs dma_block_until = W+161). */
+            /* [B] Restart schedule (old transfer keeps copying, new
+               source takes effect 2 M-cycles after the write) is
+               the Mooneye oam_dma_restart / oam_dma_start record
+               ("M=1 still readable, M=2 starts"), via gb-from-
+               scratch notes. Pan Docs OAM DMA Transfer states only
+               160 bytes / 160 M-cycles, source $XX00-$XX9F with
+               XX=$00-$DF, DMG HRAM-only access, CGB separate
+               cartridge/WRAM buses. Schedule is [B], not [A]. */
             g.dmaRestart = 1;
             g.dmaPendSrc = (uint16_t)(v << 8);
             g.dmaPend = 2;
         } else {
-            /* fresh transfer (or a restart before the first byte was copied, i.e. still in
-               warm-up): a new transfer starts after one warm-up M-cycle, first byte at W+2 */
+            /* [B] Fresh transfer: one warm-up M-cycle, first byte
+               at W+2 (same Mooneye record as above; Pan Docs gives
+               no warm-up). Restart during warm-up restarts at once:
+               [C] branch shape, no record found. */
             g.dmaRestart = 0;
             g.dmaPend = 0;
             g.dmaSrc = (uint16_t)(v << 8);
@@ -3425,12 +3483,9 @@ static void ioWrite(uint16_t a, uint8_t v) {
         case 0xFF70: g.svbk = v & 7; return;
         }
     }
-    /* DMG cartridge on CGB hardware (DMG-compatibility mode): the
-       undocumented $FF72/$FF73/$FF75 are writable, mirroring the
-       ioRead compat path (Mooneye misc/unused_hwio-C: write $FF to
-       $FF72 must read back $FF). Before this, the read side had the
-       compat path but the write side dropped the value, so the test
-       failed at $FF72. Only reached when g.cgb==0. */
+    /* DMG cartridge on CGB hardware: $FF72/$FF73/$FF75 writable,
+       mirroring ioRead. [B] Mooneye misc/unused_hwio-C record and
+       gbdev wiki CGB Registers (see ioRead). Only when g.cgb==0. */
     if (cgbHwSel()) {
         switch (a) {
         case 0xFF72: g.cgb72 = v; return;
@@ -3482,7 +3537,7 @@ static uint8_t rawRead(uint16_t a) {
     }
     if (a < 0xFE00) return g.wram[wramIdx(a)];
     if (a < 0xFEA0) return g.oam[a - 0xFE00];
-    if (a < 0xFF00) return 0;
+    if (a < 0xFF00) return 0; /* [C] $FEA0-$FEFF unusable area reads 0; Pan Docs memory map gives no read value */
     if (a < 0xFF80) return ioRead(a);
     if (a < 0xFFFF) return g.hram[a - 0xFF80];
     return g.IE;
@@ -3525,16 +3580,30 @@ static void tickPre(void);
 static void tickPost(void);
 static void tick(void) { tickPre(); tickPost(); }
 
-/* Phase 1 (T1/T2): M-cycle split strobe + boundary TIMA reload.
-   Every bus access sits in the middle of its M-cycle: the first half
-   (2 T-cycles) of timer/PPU advance runs before the access, the second
-   half after it (gfs READ_PRE=WRITE_PRE=2). The TIMA reload is applied
+/* M-cycle split strobe + boundary TIMA reload.
+   [C] NOT UNDERSTOOD: every bus access sits 2 T-cycles into its
+   M-cycle (READ_PRE=WRITE_PRE=2, from gb-from-scratch). That value
+   was chosen by a Mooneye grid search in which W=1 and W=2 gave
+   identical results and 2 was picked as the "centre": a calibrated
+   choice, not a derivation. No primary source states the T-cycle
+   position of the read/write strobe inside the M-cycle (Pan Docs
+   gives instruction totals in M-cycles; the Programming Manual
+   gives cycle counts, not strobe phase). The asymmetric placement
+   of per-M work (APU whole in the pre half, serial/DMA in pre,
+   TIMA reload at post end) is likewise [C]. Kept as a marker;
+   falsification is a bus-signal observation or netlist extraction
+   of the strobe generation. The TIMA reload is applied
    at the END of the overflow M-cycle (cycle A), so the timer interrupt
    is visible to the dispatch check after the instruction; the next
    M-cycle is cycle B (timaReloaded=1: TIMA writes ignored, TMA writes
-   also copied to TIMA). The APU advances whole in the pre half, exactly
-   as before, so wave fetch cycles and the sample accumulator are
-   unchanged. Per-M-cycle work (serial, OAM DMA) runs once, in the pre half. */
+   also copied to TIMA). [A] Pan Docs Timer Obscure Behaviour gives
+   exactly this A/B rule (overflow cycle A TIMA=$00 and a TIMA write
+   cancels; cycle B TIMA write ignored, TMA write copies the new
+   value the same cycle; Load signal active through cycle B). Note
+   Pan Docs' Timer register chapter says the OLD TMA value is
+   transferred: the chapters conflict, the Obscure chapter (with
+   circuit explanation) is followed. [C] The A/B boundary's
+   T-position inside the M-cycle is not in any source found. */
 static void tickCorePre(void) {
     /* cycle B flag carried from the previous M-cycle's boundary reload */
     g.timaReloaded = g.timaReloadNext; g.timaReloadNext = 0;
@@ -3566,9 +3635,12 @@ static void tickCorePre(void) {
     }
     if (g.dmaActive) {
         if (g.dmaIdx < 0) g.dmaIdx = 0;                 /* warm-up */
-        else if (g.dmaIdx >= 160) { if (!g.dmaPend) g.dmaActive = 0; } /* one more M-cycle after the last byte; a pending restart keeps OAM blocked */
+        else if (g.dmaIdx >= 160) { if (!g.dmaPend) g.dmaActive = 0; } /* [B] one more M-cycle after the last byte (oam_dma_timing record); pending restart keeps OAM blocked */
         else {
             uint16_t s = g.dmaSrc;
+            /* Source >= $E000 is outside Pan Docs' $00-$DF range:
+               [B] DMG echo-read / CGB $FF is the Mooneye
+               oam_dma/sources-GS record. */
             g.oam[g.dmaIdx++] = (s >= 0xE000) ? (g.cgb ? 0xFF : busRead((uint16_t)(s & ~0x2000))) : busRead(s);
             g.dmaSrc++;
         }
@@ -3831,6 +3903,15 @@ static void wr(uint16_t a, uint8_t v) {
 }
 
 /* ------------------------------------------------------------------ CPU */
+/* [A] Instruction semantics, encodings, flag effects and total
+   M-cycle counts: Pan Docs CPU Instruction Set (incl. invalid
+   opcodes $D3/$DB/$DD/$E3/$E4/$EB/$EC/$ED/$F4/$FC/$FD hard-locking
+   the CPU) and the Nintendo Programming Manual instruction tables.
+   [B/C] Where each internal (non-bus) M-cycle sits inside an
+   instruction (tick() placement in exec below) is not stated in
+   primary sources; the placement follows Mooneye *_timing test
+   records via gb-from-scratch. Totals are [A], placement is
+   not-understood structure kept as a marker. */
 static uint8_t fetch(void) { dbgFetch = 1; uint8_t v = rd(g.pc); dbgFetch = 0; g.pc++; return v; }
 static uint16_t fetch16(void) { uint8_t lo = fetch(); uint8_t hi = fetch(); return (uint16_t)(lo | (hi << 8)); }
 static uint16_t HL(void) { return (uint16_t)((g.h << 8) | g.l); }
@@ -3944,15 +4025,23 @@ static void cbOp(void) {
 }
 
 /* ------------------------------------------------------------------ STOP */
-/* STOP instruction (Pan Docs STOP flow chart, Lior Halphon; TCAGBD
-   speed-switch measurement; daid stop_instr / speed_switch_timing_*).
+/* STOP instruction. [A/B] Branch skeleton: Pan Docs Reducing
+   Power Consumption STOP flow chart (joypad-low, KEY1 armed,
+   interrupt pending, IME combinations; 1-byte vs 2-byte STOP;
+   DIV reset). [B] daid stop_instr / speed_switch_timing records
+   and TCAGBD speed-switch measurement for the pause behaviour.
+   Pause length conflicts inside Pan Docs: CGB Registers (KEY1)
+   says 2050 M-cycles, the flow chart says about $20000 T-cycles;
+   65536 dots below follows the chart literally ([C] choice
+   between conflicting literals, exact length unresolved).
    Two different stops share the opcode:
    - Plain STOP (no KEY1 switch): STOP mode. The CPU executes nothing
      until a selected joypad line (P10-P13) goes low. DIV is reset on
      entry and frozen while stopped; the DMG PPU is frozen; on CGB
      hardware the screen goes black (VRAM locked) except when STOP runs
-     in mode 3, where the current frame is kept. The APU keeps running
-     and the RTC keeps real time. Waking is by the joypad LINE, not by
+     in mode 3, where the current frame is kept. The APU is frozen
+     too (src-cpu, manual literal; see stopModeTick) and the RTC
+     keeps real time. Waking is by the joypad LINE, not by
      an interrupt (so IE=0 does not block it, and a pending interrupt
      does not wake it either).
    - Speed switch (CGB, KEY1 armed, no interrupt pending): the speed
@@ -3962,9 +4051,13 @@ static void cbOp(void) {
      literally; the calibrated 65541 window value is removed and
      the exact pause length is unresolved. During the pause the
      PPU and APU advance (the PPU must, for LY/STAT to move) while
-     DIV/serial/DMA/HDMA are frozen (Pan Docs "DIV does not tick";
-     TCAGBD "no HDMA during speed switch"). An interrupt enabled in IE
-     ends the pause early (chart; SameBoy). With an interrupt pending
+     DIV/serial/DMA/HDMA are frozen ([A] Pan Docs "DIV does not
+     tick" and VRAM/OAM locking frozen; [B] TCAGBD "no HDMA during
+     speed switch"; serial/DMA freeze is [C] extrapolation).
+     An interrupt enabled in IE ends the pause early ([B] flow
+     chart: HALT ends after about $20000 T unless an interrupt
+     occurs; Pan Docs KEY1 chapter marks interrupt behaviour
+     during the pause as TODO). With an interrupt pending
      and IME set, the switch happens at once with a 1-byte STOP and no
      pause (chart). */
 #define STOP_PAUSE_DOTS 65536 /* audit11: Pan Docs about $20000 T = 65536 dots */
@@ -3978,10 +4071,18 @@ static int stopJoyLow(void) {
     return 0;
 }
 
-/* One M-cycle of plain-STOP time: the PPU and DIV/serial/DMA are frozen,
-   the APU keeps running, the RTC keeps real time, g.cycles advances. */
+/* One M-cycle of plain-STOP time. src-cpu: the Nintendo Programming
+   Manual states STOP halts the oscillator itself and everything
+   except the external serial clock (SI0) stops, resuming after the
+   oscillator stabilises (217 clocks). Literally, then, PPU, DIV,
+   serial, DMA and APU are all frozen here; the former APU-keeps-
+   running behaviour had no primary source. The RTC keeps real time
+   (cartridge clock, host-side) and g.cycles advances. The 217-clock
+   stabilisation is an analogue quantity and is not modelled.
+   Falsification: a hardware record of APU output continuing during
+   plain STOP. */
 static void stopModeTick(void) {
-    g.cycles += (uint64_t)(rt / 2); rtcRun(rt / 2); apuTick();
+    g.cycles += (uint64_t)(rt / 2); rtcRun(rt / 2);
     g.cycles += (uint64_t)(rt / 2); rtcRun(rt / 2);
 }
 
@@ -4066,9 +4167,9 @@ static void exec(uint8_t op) {
                 { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
                 return;
             }
-            /* 2-byte: switch + timed HALT pause (no interrupt pending,
-               or interrupt pending with IME clear: glitch on hardware,
-               best-effort = pause; not covered by the Shootout rows). */
+            /* 2-byte: switch + timed HALT pause. Interrupt pending
+               with IME clear is a glitch on hardware per the chart
+               (non-deterministic); [C] best-effort = pause. */
             fetch();
             g.dbl ^= 1; g.key1prep = 0; rt = g.dbl ? 2 : 4;
             { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
@@ -4160,22 +4261,28 @@ static void exec(uint8_t op) {
     }
 }
 
+/* [A] Pan Docs Interrupts: dispatch is 5 M-cycles (2 wait, PC push
+   2, vector load 1), IME and the serviced IF bit are cleared,
+   vectors $40/$48/$50/$58/$60, lowest set bit wins. [A] Pan Docs
+   HALT: IME=0 with an interrupt pending triggers the HALT bug
+   (PC not incremented for the next fetch; EI+HALT returns to the
+   HALT). [B/C] The re-sample after the high-byte push, the 3-M
+   cancellation when that push lands on IE, IF clearing after the
+   low push, and haltBugDefer across dispatch are test-record
+   shapes (Mooneye ie_push; TESTRIS HLT expectations), not primary
+   literals: sampling point and cancellation length are
+   not-understood. */
 static void dispatch(void) {
     g.ime = 0;
-    /* Phase 3 (HLT): if the HALT bug is pending, the double-fetch belongs to
-       the instruction the interrupt returns to, NOT to the handler's first
-       opcode. Defer it across the dispatch; RETI restores it. Without this,
-       the handler's first fetch consumes haltBug, the PC is not incremented,
-       and a multi-byte opcode (e.g. JP at $0040) reads its operand one byte
-       early and jumps to garbage ($B3C3 instead of $03B3). */
     if (g.haltBug) { g.haltBug = 0; g.haltBugDefer = 1; }
     tick(); tick();
     g.sp--; wr(g.sp, (uint8_t)(g.pc >> 8));
     uint8_t pend = g.IE & g.IF & 0x1F;
     if (!pend) {
-        /* Phase 2 (T5, ie_push): the high-byte push landed on IE ($FFFF, SP was $0000) and
-           disabled the dispatched interrupt. The dispatch is cancelled HERE: no low-byte
-           push, no fifth M-cycle; PC=$0000, IME stays 0, IF unchanged (3 M-cycles total). */
+        /* [B] ie_push record: high-byte push landed on IE ($FFFF,
+           SP was $0000) and disabled the interrupt; dispatch
+           cancels here (no low push, no 5th M, PC=$0000, IF
+           unchanged). Pan Docs is silent on this case. */
         g.pc = 0;
         return;
     }
@@ -4224,14 +4331,13 @@ static void step(void) {
     if (g.hdmaStall > 0) { g.hdmaStall--; tick(); return; }
 #endif
     if (g.ime && (g.IE & g.IF & 0x1F)) { dispatch(); return; }
-    /* EI delay (Phase 3, HLT): EI sets IME only AFTER the next instruction
-       completes. Capture eiPending before exec so an EI executed by this
-       instruction does not take effect until the following one. Without
-       this, HALT right after EI sees IME=1 and really halts instead of
-       taking the HALT bug (IME==0 and (IE&IF)!=0), so the next opcode is
-       not fetched twice (TESTRIS-HELL/ABYSS HLT expects INC A to run
-       twice, A=2). The apply is skipped if exec cleared eiPending (DI
-       cancels a pending EI). */
+    /* [A] EI delay: Pan Docs Interrupts ("effect of ei is delayed
+       by one instruction"; ei;di allows no interrupt between) and
+       HALT (EI immediately before HALT: IME still 0 for the HALT).
+       Applied after the following instruction completes; DI in
+       between cancels it. [C] The exact T-cycle apply point and
+       HALT wake latency (same step here) are not in primary
+       sources. */
     int applyEI = g.eiPending;
     dbgFetch = 1;
     uint8_t op = rd(g.pc);
@@ -4697,7 +4803,11 @@ static void bootLogoVram(void) {
    AUTO+SGB-flagged keep both lines deselected (JOYP=$FF), unchanged. */
 static uint8_t hwJoypSel(void) {
 #if !defined(FIX_OFF_BOOT)
-    return 0x00; /* Pan Docs Power-Up: JOYP $CF (DMG) / $C7 or $CF (SGB/CGB); $CF = no button */
+    return 0x00; /* [A] Pan Docs Power-Up: JOYP $CF (DMG0/DMG/MGB),
+       $C7 or $CF (SGB/CGB) with no condition stated for $C7;
+       selection $00 reads $CF with no button pressed. [C] The
+       $C7 case (interpreted elsewhere as a pressed button) is
+       not modelled. */
 #else
     switch (hwSelect) {
     case HW_DMG0:
@@ -4717,15 +4827,19 @@ static uint8_t hwJoypSel(void) {
    header/input dependent ("??"); boot total cycle counts are not
    in primary sources, so no divc0 centre is derived here. DMG
    keeps $AB with a naive lower byte 0; DMG0 keeps its documented
-   upper byte with naive lower 0; CGB/SGB share the naive $ABCC
-   placeholder exactly as in the audit measurement. None of these
+   upper byte with naive lower 0; CGB/SGB use naive 0 (src-cpu;
+   the former $ABCC placeholder had no source). None of these
    lower bytes is a fitted window centre. */
 static uint16_t hwDivc0(void) {
     if (hwSelect == HW_DMG0) return 0x1800; /* audit8a: lower byte naive 0 */
-    if (hwSelect == HW_SGB || hwSelect == HW_SGB2) return 0xABCC; /* audit8c: SGB formula/K removed, shared naive */
+    /* src-cpu: Pan Docs DIV is "??" for SGB (header-dependent) and
+       CGB (header/input-dependent); no literal value exists, so the
+       naive 0 replaces the former shared $ABCC placeholder, which
+       had no source. 0 is not a derived hardware value. */
+    if (hwSelect == HW_SGB || hwSelect == HW_SGB2) return 0x0000;
     if (hwSelect == HW_CGB || hwSelect == HW_CGB_C || hwSelect == HW_CGB_D)
-        return 0xABCC; /* audit8b: shared naive DMG value */
-    if (hwSelect == HW_AUTO && g.cgb) return 0xABCC;
+        return 0x0000;
+    if (hwSelect == HW_AUTO && g.cgb) return 0x0000;
     return 0xAB00; /* audit8d: DMG upper $AB retained, lower naive 0 */
 }
 
@@ -4753,26 +4867,26 @@ static int hwPlaysBootSound(void) {
     }
 }
 
-/* Accuracy package (v0.7.12): per-hardware PPU phase at $0100 (LY/dot/
-   mode). The boot ROM hands off mid-VBlank on DMG0 (LY=145) and DMG/MGB
-   (LY=153); the reset state must reproduce that phase so boot_hwio reads
-   STAT/LY correctly (boot_hwio-dmg0 was FAILing on $FF41 for this reason).
-   DMG0 is decided (Pan Docs LY=$91 + real-boot handoff measurement
-   (145/94/1) + the derived pass window LY=145 unique, dot in [92,264)).
-   DMG/MGB is provisional (real-boot handoff measurement (153/398/1);
-   Pan Docs records LY=$00/STAT=$85, 58T apart, explained by the line-153
-   early LY reset quirk, which this core does not model). HW_AUTO keeps
-   the current (0,0,2) for backward compatibility. SGB/SGB2/CGB have no
-   evidence (Pan Docs "??", boot_hwio masks STAT/LY) and keep (0,0,2).
-   See tests/accuracy_ppu_phase_research.md. */
+/* src-cpu literal: per-hardware PPU phase at $0100 from the Pan Docs
+   Power-Up Sequence hardware-register table only: DMG/MGB LY=$00,
+   STAT=$85 (mode 1); DMG0 LY=$91, STAT=$81 (mode 1). The table gives
+   no dot, so dot is the naive 0 (not a derived phase). The former
+   DMG (153,398) / DMG0 (145,94) values came from a real-boot-ROM
+   handover measurement window (DMG0 dot chosen inside [92,264)) and
+   contradicted the table's LY=$00 for DMG; that is a traceable
+   measurement record, not a primary-source literal, so it is not
+   used here. SGB/CGB LY/STAT are "??" in the table (header/input
+   dependent): naive (0,0,2) as before. Falsification: a primary
+   record of the handover dot, or a hardware observation of LY/dot
+   at $0100 per model. */
 static void hwPpuPhase(uint8_t *ly, int *dot, int *mode) {
     switch (hwSelect) {
     case HW_DMG0:
-        *ly = 145; *dot = 94; *mode = 1;
+        *ly = 145; *dot = 0; *mode = 1;
         return;
     case HW_DMG:
     case HW_MGB:
-        *ly = 153; *dot = 398; *mode = 1;
+        *ly = 0; *dot = 0; *mode = 1;
         return;
     default: /* HW_AUTO, HW_SGB, HW_SGB2, HW_CGB, HW_CGB_C, HW_CGB_D */
         *ly = 0; *dot = 0; *mode = 2;
@@ -4840,6 +4954,13 @@ EXPORT void emu_reset(void) {
     g.divc = hwDivc0(); g.IF = 0x01;
     g.joypSel = hwJoypSel();
     sgbReset(); /* Core Phase 8: clear the packet receiver and last-command records */
+    /* [A] Pan Docs Power-Up hardware table: LCDC $91, BGP $FC,
+       SCY/SCX/WY/WX $00, LYC $00, TIMA/TMA $00, TAC reads $F8,
+       IF reads $E1, IE $00, SB $00. OBP0/OBP1 are "??" (left
+       entirely uninitialized, most often $00 or $FF): $FF kept
+       as [B] documented tendency, not a literal. WRAM/HRAM are
+       random on power-up per the same chapter; zero-fill here is
+       [C] naive (fixed-seed fill was removed in layer A). */
     g.lcdc = 0x91; g.lcdcPrev = 0x91; g.stat = 0x00; g.bgp = 0xFC; g.obp0 = 0xFF; g.obp1 = 0xFF;
     g.ly = 0; g.dot = 0; g.mode = 2; g.statMode = 2; g.statModeDelay = 0; g.regMode = 2; g.regModeDelay = 0; g.statLine = 1; g.m3len = 172;
     g.lycCoinc = 4; /* LY=0 == LYC=0 at reset */
