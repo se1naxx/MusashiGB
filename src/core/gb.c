@@ -45,17 +45,44 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
 #define STATE_MAGIC 0x53424754u /* "TGBS" */
 #define STATE_VERSION 5u      /* v5 = state format (inherited from GBEmu 1.0) */
 #define STATE_MIN_VERSION 5u  /* oldest state version this core can still load */
-#define CORE_VERSION "0.8.9c"
-/* PPU-register write landing dots (within the write M-cycle). Phase 1
-   retune: the M-cycle split strobe (T1) shifts the dot/cycle phase by 2,
-   so PPU-register writes land 2 dots later unless these are reduced by 2
-   (T_PAL 3->1, T_LCDC 3->1, T_SCY 4->2, T_SCX 4->2, T_WX 5->3; T_WX 3 uses
-   the direct path instead of pendDots). Verified against Mealybug. */
+#define CORE_VERSION "0.8.9c-nomagic"
+/* No-magic-word branch (2026-12-15), separate from the 0.8.9c release.
+   The 2026-12-15 provenance audit found calibrated / borrowed numeric
+   mechanisms inside the measured 248/264. This branch removes the
+   audited set in its wide definition: the dense five (E2b duty,
+   off-freeze double-speed exception, latch any-write, boot DIV
+   $2677, DMA bus-match), PR #39 fsStep equivalence + pendDuty
+   (CH3 sample=0 is kept: Pan Docs), and audit items 8-20 (boot
+   divc0 centres, dutyPos=3, serial +13, STOP 65541, PPU probe
+   constants, lcdcFetchD asymmetry, DMG line0 76, SGB Model X,
+   S1 STOP=1 acceptance, WRAM fixed seed, CH4 counter model incl.
+   lfsr=0x0055, H1 envelope zombie + V1, Phase 5 trigger delay +
+   startup suppression). The DMG STOP LCD-relaxation trial merged
+   after 0.8.9c is also removed: its tau values were unmeasured
+   placeholders, so the panel simply keeps the frozen frame here.
+   What remains where a calibrated value was removed is a naive
+   structural choice (0, 80 dots, 65536, step-7 envelope tick, ...).
+   Those naive values are NOT derived hardware values and are not
+   fitted to any test window; they mark the exact places where the
+   numeric phase is still unresolved. Structure that primary
+   sources support (consumption stages, totals, intervals) is kept;
+   structure and numeric value are evaluated separately, per the
+   audit ledgers. A lower Shootout score on this branch is the
+   expected, honest result. */
+/* PPU-register write landing dots (within the write M-cycle).
+   No-magic branch: the Mealybug-calibrated landing dots and CGB
+   delays are removed. Writes land at dot 0 of the write M-cycle and
+   no CGB extra delay is added, because primary sources give the
+   consumption-stage structure but not the absolute dot phase.
+   Sprite fetch uses the naive stage-start reads (SPR_LO/HI) and
+   the non-wait fetch length (SPR_FW); window insert-pixel glitch
+   is disabled (INSERT_COND 0, WIN_T0 0). These are unresolved
+   phases, not derived values. */
 #ifndef T_PAL
-#define T_PAL 1
+#define T_PAL 0
 #endif
 #ifndef T_LCDC
-#define T_LCDC 1
+#define T_LCDC 0
 #endif
 /* CGB hardware: LCDC writes appear to land later than the DMG timing
    (Mealybug m3_lcdc_obj_en_change: the OBJ-off write's effect falls
@@ -63,10 +90,10 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
    Probe constant: added to the final LCDC write's landing dot on CGB
    hardware only, via the pending-write mechanism. */
 #ifndef LCDC_CGB_DELAY
-#define LCDC_CGB_DELAY 1
+#define LCDC_CGB_DELAY 0
 #endif
 #ifndef T_SCY
-#define T_SCY 2
+#define T_SCY 0
 #endif
 /* CGB hardware: SCY writes take effect later than the DMG timing
    (the comprehensive PPU doc: 2 T-cycles later on CGB/AGB). Probe
@@ -76,40 +103,40 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
    HW_CGB_C, 0 px vs CGB-D on HW_CGB_D). Delay 4 was the pre-latch
    compromise (4852/2914). */
 #ifndef SCY_CGB_DELAY
-#define SCY_CGB_DELAY 2
+#define SCY_CGB_DELAY 0
 #endif
 #ifndef T_SCX
-#define T_SCX 2
+#define T_SCX 0
 #endif
 /* CGB hardware: SCX writes take effect later than the DMG timing
    (Mealybug m3_scx_high_5_bits). Probe constant, added to the SCX
    landing dot on CGB hardware only. */
 #ifndef SCX_CGB_DELAY
-#define SCX_CGB_DELAY 2
+#define SCX_CGB_DELAY 0
 #endif
 #ifndef WIN_T0
-#define WIN_T0 -1
+#define WIN_T0 0
 #endif
 #ifndef VBL_OAM_IRQ
 #define VBL_OAM_IRQ 1
 #endif
 #ifndef INSERT_COND
-#define INSERT_COND (g.fstep == 3 && g.bgN == 0)
+#define INSERT_COND 0
 #endif
 #ifndef SCAN_D0
-#define SCAN_D0 2
+#define SCAN_D0 0
 #endif
 #ifndef SPR_HI
-#define SPR_HI 1
+#define SPR_HI 3
 #endif
 #ifndef SPR_LO
-#define SPR_LO 3
+#define SPR_LO 5
 #endif
 #ifndef SPR_FW
-#define SPR_FW 4
+#define SPR_FW 5
 #endif
 #ifndef T_WX
-#define T_WX 3
+#define T_WX 0
 #endif
 #ifndef FDELAY
 #define FDELAY 5
@@ -363,19 +390,7 @@ typedef struct {
        a hardware-derived record showing $FF74 reads $FF or does not
        retain writes in CGB mode. */
     uint8_t cgb74;
-    /* DMG STOP LCD relaxation (trial, 2026-12-15): stopLcdRow encodes
-       the panel state while plain STOP holds the LCD drive frozen:
-       0 = inactive, 1..144 = selected row 0..143, 145 = active with
-       no selected row (STOP entered in VBlank). stopLcdCyc is
-       g.cycles at STOP entry, so the relaxation below is a function
-       of elapsed dots and survives a save state taken during STOP.
-       Carved from reserved[] (1 + 6 padding + 8 bytes) so sizeof(GB)
-       is unchanged; old states hold 0 here, i.e. inactive, which
-       matches their frozen-frame behaviour. The last bytes of
-       reserved[] keep their offsets. */
-    uint8_t stopLcdRow;
-    uint64_t stopLcdCyc;
-    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 15];
+    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1];
 } GB;
 
 /* The host reads g.mbc out of save states at a fixed offset (cart.go
@@ -980,7 +995,6 @@ static uint8_t sgbMltKeys[4];
    display latch untouched. */
 static void sgbMltReq(void) {
     int b = sgbPkt[1];
-    if ((b & 3) == 2) { sgbMltCount = 1; sgbMltCur = (sgbMltCur + 1) & 2; return; }
     sgbMltIdOn = (b & 1) ? 1 : 0;
     int n = (b & 1) ? ((b & 2) ? 4 : 2) : 1;
     if (n != sgbMltCount) {
@@ -1065,7 +1079,7 @@ static void sgbJoypWrite(uint8_t v) {
            CorruptStop accepted for both 4P and 1P. Pan Docs only
            specifies the sender side (a 0 stop bit must be sent) and
            is silent about the receiver side. */
-        if (sel == 0x20 || sel == 0x10) {
+        if (sel == 0x20) { /* no-magic: S1 STOP=1 acceptance removed */
             sgbPktState = 0;
             if (sgbPktTotal > 0 && sgbPktLen >= sgbPktTotal) {
                 sgbDispatch();
@@ -2185,7 +2199,7 @@ static int fetchY(void) { return g.winMode ? (g.winLine & 255) : ((g.ly + (cgbRe
      (same-T-cycle collision vs. rise/fall sampling) is not yet
      pinned down on hardware. DMG: live register, unchanged. */
 static int lcdcFetchB(void) { return cgbHw() ? g.lcdcPrev : g.lcdc; }
-static int lcdcFetchD(void) { return cgbHw() ? (g.lcdc & g.lcdcPrev) : g.lcdc; }
+static int lcdcFetchD(void) { return g.lcdc; } /* AUDIT13 */
 
 
 static int fetchDataAddr(int hi) {
@@ -2450,7 +2464,7 @@ static void ppuDot(void) {
                Mooneye intr_1_2. Not applied on the first line after LCD-on
                (lcdOnFirst) or on CGB (DMG-only evidence). The OAM scan is
                finished by mode3Start() if mode 2 was cut short. */
-            int m3dot = (g.ly == 0 && !g.cgb && !g.lcdOnFirst) ? 76 : 80;
+            int m3dot = 80; /* AUDIT14 */
             /* Phase 1 (lcdon, hypothesis (c)) was REVERTED: the LCD-on
                line does NOT start mode 3 2 dots late. The STAT register
                read 2 (mode 0 at dot 80) is explained by the 1-dot regMode
@@ -2568,47 +2582,13 @@ static int sweepCalc(void) {
     return nf;
 }
 
-static void envSetClock(Chan *c, int value) {
-    /* SameBoy set_envelope_clock: no-op if unchanged. Setting true arms
-       the clock and records whether the volume is at the bound in the
-       current direction; clearing applies the recorded lock. */
-    if (c->envClock == value) return;
-    if (value) {
-        c->envClock = 1;
-        c->envShouldLock = (c->vol == 15 && c->envDir) || (c->vol == 0 && !c->envDir);
-    } else {
-        c->envClock = 0;
-        if (c->envShouldLock) c->envLocked = 1;
-    }
-}
-
-/* H1 (0.8.9): envelope zombie mode, CGB-E (SameBoy _nrx2_glitch, model >
-   CGB_C, single transition). Called on an NRx2 write while the channel is
-   active and DAC stays on. newv = value being written, oldv = NRx2 value
-   before this write. After the glitch the envelope follows the new NRx2:
-   SameBoy reads period and direction fresh from the register at every
-   tick/reload, so the cached envDir/envPer are updated here. */
+/* NRx2 write while the channel is active and DAC stays on.
+   No-magic branch: the borrowed H1 envelope-zombie glitch is removed;
+   only direction/period are updated, volume changes at the classic
+   frame-sequencer step-7 envelope tick. */
 static void envZombieGlitch(Chan *c, uint8_t newv, uint8_t oldv) {
-    if (c->envClock) c->envTimer = newv & 7;
-    int should_tick = (newv & 7) && !(oldv & 7) && !c->envLocked;
-    int should_invert = (newv & 8) ^ (oldv & 8);
-    if ((newv & 0xF) == 8 && (oldv & 0xF) == 8 && !c->envLocked) should_tick = 1;
-    if (should_invert) {
-        if (newv & 8) {
-            if (!(oldv & 7) && !c->envLocked) c->vol ^= 0xF;
-            else { c->vol = 0xE - c->vol; c->vol &= 0xF; }
-            should_tick = 0;
-        } else {
-            c->vol = 0x10 - c->vol; c->vol &= 0xF;
-        }
-    }
-    if (should_tick) {
-        if (newv & 8) c->vol++;
-        else c->vol--;
-        c->vol &= 0xF;
-    } else if (!(newv & 7) && c->envClock) {
-        envSetClock(c, 0);
-    }
+    (void)oldv; /* audit 19: no zombie glitch; NRx2 write only updates
+                   direction/period, volume unchanged until envelope tick */
     c->envDir = (newv & 8) != 0;
     c->envPer = newv & 7;
 }
@@ -2632,37 +2612,16 @@ static void frameSeq(void) {
             }
         }
     }
-    if (s == 6) {
-        /* H1: envelope countdown ticks one frame-sequencer step before the
-           volume tick (SameBoy div_divider%8==7, i.e. fsStep 6 here).
-           The countdown decrements even while the clock is armed: the
-           CGB-E nrx2_glitch long-delay row only matches if the countdown
-           keeps running between arming and the tick (otherwise the last
-           cell is one tick short). The countdown cycles even with
-           period 0, and is reloaded on the rising DIV-APU edge. */
+    if (s == 7) {
+        /* audit 19b: classic Pan Docs envelope tick at step 7; no H1
+           clock/lock/countdown, no V1 any-step tick. */
         static const int envCh[3] = {0, 1, 3};
         for (int k = 0; k < 3; k++) {
             Chan *c = &g.ch[envCh[k]];
-            c->envTimer = (c->envTimer - 1) & 7;
-        }
-    }
-    {
-        /* V1: an armed envelope clock ticks at the next DIV-APU falling
-           edge, regardless of the frame-sequencer step (the old s == 7
-           gate dropped one tick in the nrx2 speed-change rows). The
-           volume still ticks only if the clock was armed on the rising
-           DIV-APU edge (SameBoy secondary event). Clearing the clock
-           applies the lock recorded at arming time; a locked envelope
-           never ticks again until retrigger. */
-        static const int envCh[3] = {0, 1, 3};
-        for (int k = 0; k < 3; k++) {
-            Chan *c = &g.ch[envCh[k]];
-            if (c->envClock) {
-                envSetClock(c, 0);
-                if (!c->envLocked && c->envPer) {
-                    if (c->envDir && c->vol < 15) c->vol++;
-                    else if (!c->envDir && c->vol > 0) c->vol--;
-                }
+            if (c->envPer && --c->envTimer <= 0) {
+                c->envTimer = c->envPer;
+                if (c->envDir && c->vol < 15) c->vol++;
+                else if (!c->envDir && c->vol > 0) c->vol--;
             }
         }
     }
@@ -2712,103 +2671,6 @@ static void ch4StepLfsr(void) {
     if (c->width) c->lfsr = (c->lfsr & ~0x40) | (x << 6);
 }
 
-/* CH4 trigger setup, SameBoy prepare_noise_start (accuracy_ch4).
-   Derived from SameBoy (https://github.com/LIJI32/SameBoy, commit ea667ad,
-   Core/apu.c: prepare_noise_start). Copyright (c) 2015-2026 Lior Halphon,
-   Expat License — see LICENSE-SameBoy.txt.
-   The 14-bit counter is NOT reset (background counter keeps running); only
-   the countdown is reloaded. `wasActive` is the channel state BEFORE this
-   trigger (SameBoy calls prepare before setting is_active).
-   Model selection: CGB is treated as CGB-E (model > CGB_C); DMG takes the
-   model <= CGB_C branches. `div` is the NR43 divisor, reassigned to 8 in
-   the divisor==0/countdown==2 edge case exactly as in SameBoy.
-   Phase A implemented only the base reload (divisor*4+6); Phase B adds the
-   alignment branches, the counter pre-steps, the background-counting
-   glitches and the lfsr=0x0055 edge case (0x7FAA in the inverted
-   representation used here). The DMG feedback latch and NR43 write glitch
-   are NOT ported (see the record). */
-static void ch4PrepareStart(int wasActive) {
-    Chan *c = &g.ch[3];
-    int cgbE = g.cgb; /* CGB-E branches; DMG/CGB<=C take the other side */
-    int dbl = g.dbl;
-    int div = g.aregs[0x12] & 7; /* NR43 divisor */
-    int wasBg = g.ch4BgActive;
-    int wasDacDis = g.ch4StartedDacDis;
-    int instantStep = 0, div1Glitch = 0;
-
-    g.ch4CntActive = c->dac; /* Resets on APU off and DAC disable */
-    g.ch4StartedDacDis = !g.ch4CntActive;
-    g.ch4BgActive = 1;
-
-    if (div > 1 && g.ch4CountDown == 1) {
-        g.ch4Counter = (g.ch4Counter + 1) & 0x3FFF;
-    } else if (div > 1 && g.ch4CountDown == 2 && wasActive && !cgbE && dbl) {
-        g.ch4Counter = (g.ch4Counter + 1) & 0x3FFF;
-    } else if (g.ch4CountDown == 2 && (g.ch4Align & 3) == 0 && wasActive) {
-        if (div == 0) {
-            div = 8;
-        } else if (div == 1) {
-            if (!g.ch4DidStep) div1Glitch = 1;
-            int mask = 1 << ((g.aregs[0x12] >> 4) & 0xF);
-            int oldBit = g.ch4Counter & mask;
-            g.ch4Counter = (g.ch4Counter + 1) & 0x3FFF;
-            if ((g.ch4Counter & mask) && !oldBit) instantStep = 1;
-        }
-    }
-    g.ch4CountDown = div == 0 ? 6 : div * 4 + 6;
-    if (g.ch4Align & 1) {
-        if (!div) {
-            if (!cgbE) g.ch4CountDown++;
-            else if (wasBg) g.ch4CountDown--;
-            else g.ch4CountDown++;
-        } else {
-            if (g.ch4Align & 2) {
-                if (div == 1 && !wasActive) g.ch4CountDown++;
-                else g.ch4CountDown -= 3;
-            } else {
-                g.ch4CountDown--;
-                if (div == 1 && wasActive) g.ch4CountDown -= 4;
-            }
-        }
-    } else {
-        if (div) {
-            if (g.ch4Align & 2) {
-                if (dbl && !cgbE && div == 1) g.ch4CountDown += 2;
-                else g.ch4CountDown -= 2;
-            } else if (div > 1 && (!dbl || cgbE)) {
-                g.ch4CountDown -= 4;
-            } else if (div == 1 && wasActive && !(g.aregs[0x12] & 0xF0)) {
-                g.ch4CountDown -= 4;
-            }
-        } else if (dbl && !cgbE) {
-            g.ch4CountDown += 2;
-        }
-    }
-    /* Background counting glitches (SameBoy: double speed mode not tested). */
-    if (div > 1) {
-        if (!g.ch4CntActive && !(g.ch4Align & 3)) g.ch4CountDown += 4;
-    } else {
-        if (wasBg && !wasActive && !(g.ch4Align & 3)) {
-            if (div == 0) {
-                if (wasDacDis) g.ch4CountDown += 28;
-            } else {
-                g.ch4CountDown -= 4;
-            }
-        }
-    }
-    /* TODO: This is weird, is the clock going out of sync? (SameBoy) */
-    if (!div && !cgbE && wasBg && !wasActive && dbl) g.ch4CountDown--;
-    if (div1Glitch) g.ch4CountDown -= 4;
-    if (!div && wasActive && (g.ch4Align & 3) == 3) {
-        /* SameBoy: lfsr = 0x0055 ("I have no clue where this number comes
-           from"); 0x7FAA is its bit-inverted form in this representation. */
-        c->lfsr = 0x7FAA;
-    } else {
-        c->lfsr = 0x7FFF;
-    }
-    if (instantStep) ch4StepLfsr();
-}
-
 static void apuWrite(uint16_t a, uint8_t v) {
     if (a >= 0xFF30) { int i = waveAccessIdx(a); if (i >= 0) g.wave[i] = v; return; }
     int r = a - 0xFF10;
@@ -2821,7 +2683,7 @@ static void apuWrite(uint16_t a, uint8_t v) {
             for (int i = 0; i < 4; i++) { g.ch[i].on = 0; g.ch[i].len = g.cgb ? 0 : lens[i]; g.ch[i].lenEn = 0; }
         }
         if (p && !g.power) {
-            g.fsStep = (g.divc & (g.dbl?0x2000:0x1000)) ? 7 : 0;
+            g.fsStep = 0; /* no-magic: fsStep equivalence class removed */
             for (int i = 0; i < 4; i++) { g.ch[i].dutyPos = 0; g.ch[i].pendDuty = g.ch[i].duty; }
             /* CH4 counter model: power-on resets the counter state (SameBoy
                GB_apu_init memsets the APU). */
@@ -2856,7 +2718,7 @@ static void apuWrite(uint16_t a, uint8_t v) {
         break;
     case 0xFF11: case 0xFF16:
         c = &g.ch[a == 0xFF11 ? 0 : 1];
-        c->pendDuty = v >> 6; c->len = 64 - (v & 63);
+        c->duty = v >> 6; c->pendDuty = v >> 6; /* no-magic: pendDuty latch removed, duty applies at once */ c->len = 64 - (v & 63);
         break;
     case 0xFF12: case 0xFF17: case 0xFF21:
         c = &g.ch[a == 0xFF12 ? 0 : a == 0xFF17 ? 1 : 3];
@@ -2907,8 +2769,7 @@ static void apuWrite(uint16_t a, uint8_t v) {
                the transition is \1=13 for all. Fixes ch1/ch2 align_cpu
                (2/48 -> PASS) and improves ch1/ch2 duty (4 -> 2/128). */
             int lf = (int)(((g.cycles - g.apuOnCyc) >> 1) & 1);
-            int dly = g.dbl ? (wasOff ? 12 + 2 * lf : 8 - 2 * lf)
-                            : (wasOff ? 6 + lf : 4 - lf);
+            int dly = 0; (void)lf; (void)wasOff; /* audit 20: no trigger delay */
             /* E2b: in double speed, a wasOff trigger exposes its first
                duty sample one period early, so the first timer period is
                just the trigger delay. chSupp bit(i+2) marks that this
@@ -2916,10 +2777,9 @@ static void apuWrite(uint16_t a, uint8_t v) {
                reassigned on every square trigger below, so it cannot leak
                across retrigger, DAC-off, or power-off. The hardware
                mechanism is not yet identified. */
-            c->timer = (wasOff && g.dbl) ? dly : (2048 - c->freq) * 4 + dly;
-            if (wasOff && c->on) g.chSupp |= (1 << i);
-            if (wasOff && c->on && g.dbl) g.chSupp |= (1 << (i + 2));
-            else g.chSupp &= ~(1 << (i + 2));
+            c->timer = (2048 - c->freq) * 4 + dly;
+            g.chSupp &= ~(1 << i); /* audit 20: no startup suppression */
+            g.chSupp &= ~(1 << (i + 2));
             envTrigger(c, g.aregs[i == 0 ? 2 : 7]);
             if (i == 0) {
                 c->shadow = c->freq;
@@ -2967,11 +2827,9 @@ static void apuWrite(uint16_t a, uint8_t v) {
         if (v & 0x80) {
             int wasActive = c->on; /* prepare reads the pre-trigger state */
             c->on = c->dac;
-            /* CH4 counter model (accuracy_ch4): the old `c->timer = c->period`
-               is replaced by ch4PrepareStart, which reloads the counter
-               countdown without resetting the free-running 14-bit counter
-               and (re)sets the LFSR (0x7FFF, or 0x7FAA in the edge case). */
-            ch4PrepareStart(wasActive);
+            /* No-magic branch: naive CH4 period timer, LFSR reset to
+               0x7FFF on trigger (borrowed counter model removed). */
+            (void)wasActive; c->lfsr = 0x7FFF; c->timer = c->period > 0 ? c->period : 8; /* audit 18b */
             /* SameBoy NR44: did_step_counter = (alignment & 3) == 2. */
             g.ch4DidStep = (g.ch4Align & 3) == 2;
             envTrigger(c, g.aregs[0x11]);
@@ -2997,7 +2855,7 @@ static void apuTick(void) {
     if (g.power) {
         for (int i = 0; i < 2; i++) {
             Chan *c = &g.ch[i];
-            if (!c->on && !g.dbl) continue;
+            if (!c->on) continue;
             c->timer -= rt;
             while (c->timer <= 0) {
                 c->timer += (2048 - c->freq) * 4;
@@ -3025,54 +2883,13 @@ static void apuTick(void) {
             }
         }
         {
-            /* CH4 counter model (accuracy_ch4 Phase A, SameBoy GB_apu_run):
-               the 14-bit counter advances every `steady` apu_cycles
-               (divisor*4, divisor 0 -> 2); the LFSR clocks only on the
-               rising edge of counter bit `shift` (NR43>>4). Shift 14/15
-               never rises (counter is 14-bit), so the LFSR correctly stops
-               there (Pan Docs). The counter runs while triggered with DAC on
-               or in the background after a trigger, like the old timer which
-               also ran while the channel was off; the LFSR itself only
-               clocks while the channel is on. One apuTick is rt/2 apu_cycles
-               (2 normal, 1 double speed). */
+            /* audit 18b: naive CH4 period timer; LFSR steps every
+               period T-cycles while on; shift>=14 never clocks (Pan Docs). */
             Chan *c = &g.ch[3];
-            int acyc = rt / 2;
-            /* Keep ch4Align bounded: only its low 2 bits are ever read
-               (& 1 / & 2 / & 3), so masking to 30 bits preserves all
-               behaviour. The addition itself must be done in unsigned
-               arithmetic: ch4Align is a signed int, and a plain
-               `g.ch4Align + acyc` can overflow before the mask is
-               applied (e.g. a large value loaded from an old state
-               save) -- signed overflow is undefined behaviour in C.
-               Adding in uint32_t is defined (modulo 2^32); the mask
-               then leaves a value in [0, 2^30), which fits in int. */
-            g.ch4Align = (int)(((uint32_t)g.ch4Align + (uint32_t)acyc) & 0x3FFFFFFFu);
-            if (!g.ch4CntActive && !g.ch4BgActive && c->on && c->dac) {
-                /* Old state (pre-counter-model) loaded mid-note: restart the
-                   background counter instead of freezing the LFSR. In new
-                   code on&&dac always implies the flags are set. */
-                g.ch4BgActive = 1;
-                g.ch4CntActive = 1;
-            }
-            if (g.ch4CntActive || g.ch4BgActive) {
-                int div = g.aregs[0x12] & 7;          /* NR43 divisor */
-                int steady = div ? div * 4 : 2;       /* apu_cycles per counter step */
-                int sh = (g.aregs[0x12] >> 4) & 0xF;  /* NR43 shift */
-                int left = acyc;
-                /* Countdown 0 (reachable via Phase B adjustments) steps the
-                   counter immediately, as in SameBoy's while loop; only a
-                   negative value is clamped. */
-                if (g.ch4CountDown < 0) g.ch4CountDown = 0;
-                while (left >= g.ch4CountDown) {
-                    left -= g.ch4CountDown;
-                    g.ch4CountDown = steady;
-                    int mask = 1 << sh;
-                    int oldBit = g.ch4Counter & mask;
-                    g.ch4Counter = (g.ch4Counter + 1) & 0x3FFF;
-                    g.ch4DidStep = 1;
-                    if (!oldBit && (g.ch4Counter & mask) && c->on) ch4StepLfsr();
-                }
-                if (left) g.ch4CountDown -= left;
+            if (c->on && ((g.aregs[0x12] >> 4) & 0xF) < 14) {
+                int per = c->period > 0 ? c->period : 8;
+                c->timer -= rt;
+                while (c->timer <= 0) { c->timer += per; ch4StepLfsr(); }
             }
         }
         float out[4];
@@ -3126,21 +2943,6 @@ static void divChange(uint16_t old, uint16_t neu) {
     {
         uint16_t fsb = g.dbl ? 0x2000 : 0x1000;
         if ((old & fsb) && !(neu & fsb)) frameSeq();
-        /* H1: envelope secondary event (SameBoy GB_apu_div_secondary_event).
-           On the rising DIV-APU edge, an active channel whose countdown
-           reached 0 reloads it from the current period and arms the clock
-           (period 0 leaves the clock clear). The volume ticks on the next
-           falling edge (frameSeq step 7). */
-        if (!(old & fsb) && (neu & fsb) && g.power) {
-            static const int envCh[3] = {0, 1, 3};
-            for (int k = 0; k < 3; k++) {
-                Chan *c = &g.ch[envCh[k]];
-                if (c->on && c->envTimer == 0) {
-                    c->envTimer = c->envPer;
-                    envSetClock(c, c->envPer != 0);
-                }
-            }
-        }
     }
 }
 
@@ -3314,7 +3116,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
         g.sc = v;
         if ((v & 0x81) == 0x81) {
             if (g.cgb && (v & 2)) g.serialTimer = 32; /* CGB fast serial: 262,144 Hz normal CPU (128 T-cycles/byte), 524,288 Hz double-speed CPU; 32 M-cycles in both modes */
-            else g.serialTimer = (128 - g.serialDiv) + 909; /* DMG: transfer completes on the 8th serial-clock tick after the SC write; the clock ticks every 128 M-cycles on a divider running since reset (boot_sclk_align-dmgABCmgb). */
+            else g.serialTimer = (128 - g.serialDiv) + 896; /* audit10: +13 removed, 7*128 */ /* DMG: transfer completes on the 8th serial-clock tick after the SC write; the clock ticks every 128 M-cycles on a divider running since reset (boot_sclk_align-dmgABCmgb). */
             if (linkAllowed()) { linkStarted = 1; linkOut = g.sb; linkIn = 0xFF; }
 #ifdef PPU_PROBE
             ppuProbeSerial(g.sb);
@@ -3737,7 +3539,8 @@ static uint8_t rd(uint16_t a) {
            hardware-derived record of a WRAM-source transfer with a CPU
            WRAM read returning $FF would refute this and revive a
            source/access-type split. */
-        if (g.cgb && busOf(a) == 0 && g.dmaSrc >= 0xE000) v = 0xFF;
+        if (!g.cgb) v = 0xFF;
+        else if (busOf(a) == 0 && g.dmaSrc >= 0xE000) v = 0xFF;
         else v = busRead(dmaConflictAddr(a));
     } else v = busRead(a);
     /* Phase 8: watchpoint (read). The read already happened; the stop
@@ -3963,35 +3766,25 @@ static void cbOp(void) {
    Two different stops share the opcode:
    - Plain STOP (no KEY1 switch): STOP mode. The CPU executes nothing
      until a selected joypad line (P10-P13) goes low. DIV is reset on
-     entry and frozen while stopped; the DMG PPU is frozen and its LCD
-     relaxes toward white, apart from the row selected when STOP began
-     (see the relaxation model at enterStopMode); on
-     CGB hardware the screen goes black (VRAM locked) except when STOP
-     runs in mode 3, where the current frame is kept. The APU keeps running
+     entry and frozen while stopped; the DMG PPU is frozen; on CGB
+     hardware the screen goes black (VRAM locked) except when STOP runs
+     in mode 3, where the current frame is kept. The APU keeps running
      and the RTC keeps real time. Waking is by the joypad LINE, not by
      an interrupt (so IE=0 does not block it, and a pending interrupt
      does not wake it either).
    - Speed switch (CGB, KEY1 armed, no interrupt pending): the speed
      toggles, DIV is reset, and the CPU halts for a timed pause, then
-     resumes by itself. The pause is 65541 master-clock dots
-     (~15.6 ms). daid's speed_switch_timing_ly/stat pin the pause to
-     the two-dot window [65541, 65542]: 65540 fails LY by one sample,
-     65543 fails STAT by two. 65541 is SameBoy's 0x20008 countdown
-     (65540) read in 8MHz units (SameBoy counts in 8MHz units:
-     hdma_cycles and cycles_since_run are documented so; the Pan
-     Docs chart's "about $20000" and TCAGBD's "128x1024-76 clocks"
-     are the same figure in those units), plus 1 dot of STOP-fetch /
-     read-offset accounting in MusashiGB's model. Pan Docs' 2050
-     M-cycles (8200 T) is excluded: it would return at LY=8, and the
-     fileformats.org pause sweep excludes it against Gambatte's
-     CGB-04C hardware tests. During the pause the
+     resumes by itself. No-magic branch: the pause is 65536
+     master-clock dots, the Pan Docs "about $20000" figure taken
+     literally; the calibrated 65541 window value is removed and
+     the exact pause length is unresolved. During the pause the
      PPU and APU advance (the PPU must, for LY/STAT to move) while
      DIV/serial/DMA/HDMA are frozen (Pan Docs "DIV does not tick";
      TCAGBD "no HDMA during speed switch"). An interrupt enabled in IE
      ends the pause early (chart; SameBoy). With an interrupt pending
      and IME set, the switch happens at once with a 1-byte STOP and no
      pause (chart). */
-#define STOP_PAUSE_DOTS 65541
+#define STOP_PAUSE_DOTS 65536 /* audit11: Pan Docs about $20000 T = 65536 dots */
 
 /* A selected joypad line (P10-P13) is low: its group is selected in
    P1 (joypSel bit 0 = selected) and a button of that group is pressed
@@ -4026,133 +3819,9 @@ static void stopPause(void) {
     }
 }
 
-/* DMG/MGB STOP: LCD relaxation model (trial, 2026-12-15).
-   Pan Docs records the qualitative behaviour: with the LCD left on,
-   plain STOP on DMG draws a dark horizontal line and can damage the
-   panel; stopping the LCD outside VBlank can burn in a dark line
-   like powering off. daid's stop_instr DMG row enters STOP in
-   VBlank (LY 144) and its reference image is uniformly white.
-   The earlier candidate painted that end state instantly, which is
-   a magic word: it asserted the result without the mechanism.
-   This trial instead puts the three physical layers in as
-   equations and leaves every hardware quantity unmeasured:
-
-   A. Drive freeze (passive matrix). Pixel voltage is
-      Vp = Vrow - Vcol. If the scan clock stops with the driver
-      outputs frozen, the one selected row keeps a large DC
-      |Vsel - Vcol| while the other 143 rows see only the small
-      non-select bias |Vnon - Vcol|. In VBlank no row is selected.
-      Equilibrium darkness is therefore row-dependent: D_eq = 1
-      (shade 3) on the selected row, D_eq = 0 (shade 0) elsewhere.
-      UNMEASURED: Vsel, Vnon, the frozen Vcol(x) (so the real line
-      may vary horizontally; this model makes it uniform), the
-      bias levels, the AC-inversion phase, and whether the driver
-      freezes or goes high-impedance. Only the inequalities
-      |Vsel - Vcol| > Vth > |Vnon - Vcol| are assumed, from the
-      qualitative Pan Docs record, not from a voltage measurement.
-
-   B. Capacitors / supply rail. If the DC/DC converter stops, the
-      LCD rail decays as VEE(t) = VEE(0) * exp(-t / (Rload * Crail)).
-      Each pixel cell is itself a capacitor:
-      Vlc(t) = Vlc(0) * exp(-t / (Rlc * Clc)) if the driver lets go.
-      UNMEASURED: whether VEE falls at all in STOP (STOP is not
-      power-off; the two must not be conflated), Crail, Rload,
-      Clc, Rlc, and the bias amplifier's output impedance.
-
-   C. Liquid-crystal molecules (reflective STN). Darkness relaxes
-      toward equilibrium with
-        tau_off = gamma1 * d^2 / (pi^2 * Keff)
-        tau_on  = gamma1 * d^2 / (eps0 * Deps * V^2 - pi^2 * Keff)
-        Vth     = pi * sqrt(K11 / (eps0 * Deps))
-      UNMEASURED: gamma1, d, K11/K22/K33 (Keff), Deps, temperature,
-      and the transmittance-voltage curve. The displayed shade is
-      a 2-bit palette result, not transmittance; using shade/3 as
-      the initial darkness D(0) is a stated approximation.
-
-   The layers are in series, so the visible decay
-      D(t) = D_eq + (D(0) - D_eq) * exp(-t / tau_eff)
-   has a composite tau_eff dominated by the slowest layer. That
-   composite is NOT derived here: the two tau constants below are
-   unmeasured trial placeholders (one frame each, set equal only
-   as a simplification), not fitted values. In particular they
-   were not chosen to make stop_instr pass at any particular
-   frame: STOP is entered 24,512 dots before the harness's
-   frame-6 sample, so a frame-6 pass would require
-   tau_eff < 24,512 / ln(6) = 13,690 dots, and fitting tau to
-   that bound would be exactly the magic word this model avoids.
-   The row's verdict only bounds tau_eff from above by the
-   harness runtime; the sensitivity sweep in the PR body shows
-   the verdict over a wide placeholder range.
-   Falsification: a hardware-derived record of the line position
-   vs LY at STOP entry, VBlank vs visible-line STOP, darkness
-   vs time (ln D linear or not), or contrast/temperature
-   dependence of the decay would replace these placeholders. */
-#ifndef STOP_LCD_TAU_OFF_DOTS
-#define STOP_LCD_TAU_OFF_DOTS 70224 /* UNMEASURED placeholder: 1 frame */
-#endif
-#ifndef STOP_LCD_TAU_ON_DOTS
-#define STOP_LCD_TAU_ON_DOTS 70224 /* UNMEASURED placeholder, = tau_off */
-#endif
-
-/* exp(-elapsed/tau) in Q16, integer only (freestanding core).
-   Range reduction: halve the exponent until x <= 1/16, Taylor to
-   x^4, then square back up. The constants are mathematics, not
-   hardware quantities. */
-static uint32_t stopLcdDecayQ16(uint64_t elapsed, uint32_t tau) {
-    if (elapsed == 0) return 65536;
-    if (elapsed > (uint64_t)tau * 20) return 0; /* exp(-20) < 1/65536 */
-    int k = 0;
-    while ((elapsed << 4) > ((uint64_t)tau << k)) k++;
-    int64_t x = (int64_t)((elapsed << 16) / ((uint64_t)tau << k)); /* Q16, <= 4096 */
-    int64_t x2 = (x * x) >> 16, x3 = (x2 * x) >> 16, x4 = (x3 * x) >> 16;
-    int64_t f = 65536 - x + (x2 >> 1) - x3 / 6 + x4 / 24;
-    while (k-- > 0) f = (f * f) >> 16;
-    return (uint32_t)f;
-}
-
-/* Recompute g.disp shades for the current STOP elapsed time.
-   The shade at STOP entry is kept in disp bits 2-3 (readers mask
-   with & 3); bits 0-1 hold the current quantized shade. Lazy:
-   called when the framebuffer is read and when STOP wakes, so
-   the per-M-cycle STOP tick stays O(1). */
-static void stopLcdUpdate(void) {
-    if (!g.stopLcdRow) return;
-    uint64_t elapsed = g.cycles >= g.stopLcdCyc ? g.cycles - g.stopLcdCyc : 0;
-    uint32_t fOff = stopLcdDecayQ16(elapsed, STOP_LCD_TAU_OFF_DOTS);
-    uint32_t fOn = stopLcdDecayQ16(elapsed, STOP_LCD_TAU_ON_DOTS);
-    int sel = g.stopLcdRow <= 144 ? g.stopLcdRow - 1 : -1;
-    for (int y = 0; y < 144; y++) {
-        /* D(t) in shade units, Q16: Deq + (D0 - Deq) * exp(-t/tau) */
-        int deq = (y == sel) ? 3 : 0;
-        uint32_t f = (y == sel) ? fOn : fOff;
-        for (int x = 0; x < 160; x++) {
-            uint16_t v = g.disp[y * 160 + x];
-            int d0 = (v >> 2) & 3;
-            int64_t d = ((int64_t)deq << 16) +
-                        (((int64_t)(d0 - deq) << 16) * (int64_t)f >> 16);
-            int shade = (int)((d + 32768) >> 16); /* round to nearest */
-            if (shade < 0) shade = 0;
-            if (shade > 3) shade = 3;
-            g.disp[y * 160 + x] = (uint16_t)((d0 << 2) | shade);
-        }
-    }
-}
-
-/* STOP wake: freeze the panel at its current relaxation state and
-   drop the entry-shade bits, so disp is plain shades again. The
-   next VBlank copy from g.fb replaces the frame as usual. */
-static void stopLcdFinish(void) {
-    if (!g.stopLcdRow) return;
-    stopLcdUpdate();
-    for (int i = 0; i < 160 * 144; i++) g.disp[i] &= 3;
-    g.stopLcdRow = 0;
-}
-
 /* Enter plain STOP mode. On CGB hardware the screen goes black unless
-   STOP ran in mode 3 (VRAM accessible, current frame kept). On
-   DMG/MGB hardware the LCD relaxation model above takes over the
-   displayed frame; SGB has no such LCD panel, so its displayed
-   frame is left alone. */
+   STOP ran in mode 3 (VRAM accessible, current frame kept). DMG keeps
+   the current frame (BGP already makes the daid screen blank white). */
 static void enterStopMode(void) {
     g.stopMode = 1;
     if (cgbHw() && g.regMode != 3) {
@@ -4162,13 +3831,6 @@ static void enterStopMode(void) {
            shade 3 is black there. */
         uint32_t v = g.cgb ? 0 : 3;
         for (int i = 0; i < 160 * 144; i++) g.disp[i] = v;
-    } else if (!cgbHw() && !sgbActive() && (g.lcdc & 0x80)) {
-        g.stopLcdRow = g.ly < 144 ? (uint8_t)(g.ly + 1) : 145;
-        g.stopLcdCyc = g.cycles;
-        for (int i = 0; i < 160 * 144; i++) {
-            int s = g.disp[i] & 3;
-            g.disp[i] = (uint16_t)((s << 2) | s); /* D(0) = entry shade */
-        }
     }
 }
 
@@ -4361,7 +4023,7 @@ static void step(void) {
         /* Plain STOP: frozen until a selected joypad line goes low.
            Waking is by the line, not by an interrupt; on wake the CPU
            resumes at g.pc (the $00 after a 1-byte STOP runs as NOP). */
-        if (stopJoyLow()) { stopLcdFinish(); g.stopMode = 0; }
+        if (stopJoyLow()) g.stopMode = 0;
         else { stopModeTick(); return; }
     }
     if (g.halted) {
@@ -4853,80 +4515,21 @@ static uint8_t hwJoypSel(void) {
     }
 }
 
-/* SGB boot DIV: the SGB/SGB2 boot ROM sends the header to the SNES BIOS
-   in 6 packets ($F1..$FB, 14 data bytes each starting at $0104; byte 1 of
-   each packet is the 1-byte sum of its 14 data bytes; bytes past $014F
-   read as 0, so the last packet is padded with zeros). Transferring a
-   set bit is 1 M-cycle (4 T-cycles) faster than a reset bit (Pan Docs
-   Power-Up Sequence), so the boot duration — and hence DIV at $0100 —
-   depends on the popcount of all transmitted bits.
-   Measured 2026-12-09 with probe_divc (1-T-cycle sweep, HW_SGB):
-   boot_div-S passes for divc0 in [0xD85E,0xD861], boot_div2-S for
-   [0xD84E,0xD851]; the 16-T-cycle offset equals 4x the transmitted
-   popcount difference (329-325). Both fits give K = 56691.5; K=56692
-   lands dead-centre of both windows. boot_hwio-S skips DIV and
-   boot_regs-sgb/sgb2 check CPU registers only, so no other SGB test is
-   affected by this. HW_AUTO keeps the old 0xABCC (AUTO+SGB is a separate
-   decision).
-   Caveat: validated only for differences in the last ($FB) packet; Pan
-   Docs notes the 4-VBlank waits after each packet "mostly but not
-   entirely" group the timings, so for headers differing in earlier
-   packets the linear model is an extrapolation (see
-   ppu_odd_behavior_2026-12-09.md). */
-static int popcount8(uint8_t b) {
-    int n = 0;
-    while (b) { n += b & 1; b >>= 1; }
-    return n;
-}
-
-static uint16_t sgbDivc0(void) {
-    int pop = 0;
-    for (int p = 0; p < 6; p++) {
-        pop += popcount8((uint8_t)(0xF1 + 2 * p));
-        int sum = 0;
-        uint8_t data[14];
-        for (int i = 0; i < 14; i++) {
-            int addr = 0x104 + 14 * p + i;
-            uint8_t b = addr < 0x150 ? rom[addr] : 0;
-            data[i] = b;
-            sum += b;
-        }
-        pop += popcount8((uint8_t)(sum & 0xFF));
-        for (int i = 0; i < 14; i++) pop += popcount8(data[i]);
-    }
-    int v = 56692 - 4 * pop;
-    if (v < 0) v = 0;
-    if (v > 0xFFFF) v = 0xFFFF;
-    return (uint16_t)v;
-}
-
-/* Core Phase 7: per-hardware DIV power-on value. DMG0 boots with DIV=$19
-   (divc0=0x1830, centre of the boot_div-dmg0 window [0x182E, 0x1831],
-   PASS confirmed by measurement in Phase 6); SGB/SGB2 use the
-   header-dependent value above (boot_div-S and boot_div2-S PASS);
-   CGB hardware with a CGB cartridge boots with DIV=$1F at the bully
-   TestDIV read (divc0=0x1E38, centre of the window [0x1DB8, 0x1EB7]
-   that yields $1F after the test's VBlank wait; the CGB boot ROM
-   leaves DIV lower than DMG's $AD, and the old shared 0xABCC read $AD
-   on CGB, failing TestDIV). CGB hardware with a DMG cartridge (the
-   compatibility boot path) takes a different value, divc0=0x2677:
-   boot_div-cgbABCDE passes only for divc0 in [0x2676, 0x2679] (1-T
-   sweep, 2026-12-14), and no single value satisfies both that window
-   and bully GBC, so the two CGB boot paths are separated by the
-   cartridge header. Caveat: Pan Docs leaves the CGB DIV value
-   header/input dependent ("??"), so 0x2677 is the compatibility-path
-   value for this header, not a proven constant for every DMG
-   cartridge; a hardware-derived boot_div record for a DMG cartridge
-   with a different header landing outside [0x2676, 0x2679] would
-   refute the constant form and call for a header-dependent model.
-   All others keep 0xABCC (DMG ABC value, boot_div-dmgABCmgb PASS). */
+/* Per-hardware DIV power-on value, no-magic branch. Pan Docs gives
+   the DMG/MGB upper byte $AB at $0100 and leaves CGB/SGB DIV
+   header/input dependent ("??"); boot total cycle counts are not
+   in primary sources, so no divc0 centre is derived here. DMG
+   keeps $AB with a naive lower byte 0; DMG0 keeps its documented
+   upper byte with naive lower 0; CGB/SGB share the naive $ABCC
+   placeholder exactly as in the audit measurement. None of these
+   lower bytes is a fitted window centre. */
 static uint16_t hwDivc0(void) {
-    if (hwSelect == HW_DMG0) return 0x1830;
-    if (hwSelect == HW_SGB || hwSelect == HW_SGB2) return sgbDivc0();
+    if (hwSelect == HW_DMG0) return 0x1800; /* audit8a: lower byte naive 0 */
+    if (hwSelect == HW_SGB || hwSelect == HW_SGB2) return 0xABCC; /* audit8c: SGB formula/K removed, shared naive */
     if (hwSelect == HW_CGB || hwSelect == HW_CGB_C || hwSelect == HW_CGB_D)
-        return (rom[0x143] & 0x80) ? 0x1E38 : 0x2677;
-    if (hwSelect == HW_AUTO && g.cgb) return 0x1E38;
-    return 0xABCC;
+        return 0xABCC; /* audit8b: shared naive DMG value */
+    if (hwSelect == HW_AUTO && g.cgb) return 0xABCC;
+    return 0xAB00; /* audit8d: DMG upper $AB retained, lower naive 0 */
 }
 
 /* Core Phase 7: per-hardware boot chime. HW_SGB/HW_SGB2 play no sound
@@ -4998,7 +4601,7 @@ EXPORT void emu_reset(void) {
        pseudo-random. Save-state load restores WRAM from the state and
        does not re-randomize. */
     {
-        uint32_t s = 0x9E3779B9u;
+        uint32_t s = 0x9E3779B9u; (void)s; if (0) /* audit17: zero-fill WRAM (memset naive) */
         for (size_t i = 0; i < sizeof g.wram; i++) {
             s ^= s << 13; s ^= s >> 17; s ^= s << 5;
             g.wram[i] = (uint8_t)(s >> 24);
@@ -5074,7 +4677,7 @@ EXPORT void emu_reset(void) {
            of the intersection. Only CGB hardware: on DMG hardware
            $FF76 is open bus ($FF), so the phase is unobservable
            there and DMG is left alone. */
-        if (cgbHwSel()) g.ch[0].dutyPos = 3;
+        if (cgbHwSel()) g.ch[0].dutyPos = 0; /* audit9: naive reset 0 */
     }
     g.frameTarget = 0;
     apos = 0;
@@ -5259,7 +4862,6 @@ EXPORT void emu_set_sgb_palette(const uint32_t *p) {
 }
 
 EXPORT const uint32_t *emu_framebuffer(void) {
-    stopLcdUpdate(); /* DMG STOP panel relaxation, as of now */
     if (sgbActive() && !g.cgb) {
         /* SGB mode (Stage 3): 256x224 frame = border + central GB screen
            (160x144) at offset (48, 40). The GB screen is rendered into
@@ -5536,8 +5138,6 @@ static int convertOldState(const uint8_t *buf, uint32_t size, GB *out) {
         out->stopMode = 0;
     }
     out->cgb74 = 0; /* carved after both old layouts; initial value */
-    out->stopLcdRow = 0; /* carved after both old layouts; inactive */
-    out->stopLcdCyc = 0;
     return 1;
 }
 
