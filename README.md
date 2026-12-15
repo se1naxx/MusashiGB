@@ -15,6 +15,9 @@
 > これはmainの置き換えではありません。マージ、タグ、Releaseは
 > 作者の決定待ちです。関連プロジェクトでは、MusashiRipperの
 > 後ろにMusashiGB-Puppy143を置きます。
+>
+> Puppy143はCGB-D測定の成果物ではありません。ここで一旦区切ります。
+> CGB-Dは別に、0.8.9cの観測強化と精度向上、マジックワード調査に使います。
 
 **性格悪く、正確に。**
 *Honest to the hardware's quirks.*
