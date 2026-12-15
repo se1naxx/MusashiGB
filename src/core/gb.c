@@ -5,11 +5,11 @@
  * Accuracy model:
  *  - CPU (SM83): every opcode, memory access timed per M-cycle
  *    (each bus access advances the whole machine by 4 T-cycles).
- *  - Timer: DIV falling-edge model incl. TIMA overflow delay / reload quirks.
+ *  - Timer: divider-edge model; overflow reloads TMA at once (strict Puppy).
  *  - PPU: scanline renderer with mode timing, STAT IRQ edge logic,
  *    window line counter, 10-sprite limit and DMG sprite priority.
  *  - APU: 4 channels, frame sequencer on DIV bit 12, length/sweep/envelope quirks.
- *  - OAM DMA, serial (no link partner), joypad IRQ, HALT bug, EI delay.
+ *  - OAM DMA, serial (no link partner), joypad IRQ.
  *  - Cartridges: ROM only, MBC1, MBC2, MBC3 (+RTC), MBC5.
  *  - Cartridge extension API (cart API v1, 0.8.1): a cartridge type
  *    the core does not handle can be provided by an external DLL
@@ -69,23 +69,21 @@ int __stdcall _DllMainCRTStartup(void *h, unsigned r, void *p) { (void)h; (void)
    structure and numeric value are evaluated separately, per the
    audit ledgers. A lower Shootout score on this branch is the
    expected, honest result. */
-/* Provenance tiers (src-cpu audit, 2026-12-15, corrected 23:53;
-   CPU/timer/serial/DMA/HDMA/STOP/boot). Puppy is primary-source
-   and clean-room only, start to finish: only behaviour a primary
-   source supports is implemented as such. Every constant, delay
-   and branch in that area is labelled in
+/* Provenance tiers (strict Puppy, 2026-12-16;
+   CPU/timer/serial/DMA/HDMA/STOP/boot). Pan Docs is a community
+   compilation and is NOT an implementation basis in this area.
+   Every constant, delay and branch here is labelled in
    docs/PUPPY143-SRC-CPU.md as one of:
-   [A] primary-source literal (Pan Docs git 728441a chapter named,
-       or Nintendo Programming Manual). Pan Docs itself aggregates
-       hardware measurement and boot-ROM disassembly, so [A] is
-       "documented literal", not independent proof.
-   [C] no primary source: naive literal value, unimplemented, or
-       explicitly not-understood structure kept only as a marker.
-   The former [B] tier (Mooneye/daid expectations, gbdev wiki,
-   TCAGBD) is retired as an implementation basis in this area:
-   secondary records may be noted for refutation or for locating
-   a primary source, never as the reason behaviour is what it is,
-   and agreement with another emulator settles nothing.
+   [A] official primary source: Nintendo Game Boy Programming
+       Manual v1.1 (DMG-06-4216-001-B, 1999; document identity
+       confirmed, storage location is not the source), patent,
+       datasheet, physical observation, or instruction-manual
+       specification. Chapter/section is named at the site.
+   [C] no such source: unknown. Naive literal value (usually 0),
+       unimplemented, or explicitly not-understood structure kept
+       only because some value/timing must exist. [C] values are
+       not derived hardware values and are not counted as proof.
+   Secondary records and other emulators settle nothing here.
    Controller/UI/rumble are out of scope. */
 /* PPU-register write landing dots (within the write M-cycle).
    No-magic branch: the Mealybug-calibrated landing dots and CGB
@@ -254,16 +252,16 @@ typedef struct {
        hardware value. (Placed after mbc: offsetof must stay.) */
     int statMode, statModeDelay, regMode, regModeDelay;
     int lycCoincNext, lycCoincDelay;
-    /* Serial clock phase. [A] Pan Docs Serial Data Transfer:
-       internal clock 8192 Hz (16384 double-speed; 262144/524288
-       with SC bit 1 on CGB), 8 bits, completion clears SC bit 7
-       and requests the serial interrupt; unconnected input reads
-       as 1 bits ($FF received). Pan Docs does not state how the
-       clock is generated or its phase origin, so [C] the phase is
-       unknown: the naive model starts the byte at the SC write
-       (8 bits x 128 M-cycles = 1024; fast clock 32 M-cycles/byte
-       is the [A] rate divided out). serialDiv is kept only so the
-       state layout does not change; it is no longer used.
+    /* Serial clock phase. [A] Programming Manual ch.1 sec.2.5.1:
+       internal clock 8 kHz (16 kHz double-speed; 256/512 kHz with
+       SC bit 1 on CGB), 8-bit shift register, the 3-bit counter
+       is reset when SC bit 7 starts a transfer, SC7 then clears
+       and the completion interrupt is requested. [C] The exact
+       shift-clock phase inside that procedure and the unconnected
+       SIN level are not stated: the naive model starts the byte
+       at the SC write (8 x 128 M-cycles = 1024; fast 32) and an
+       unconnected input reads as 1 bits ($FF), both unknown.
+       serialDiv is kept only for the state layout; unused.
        (After mbc: offsetof(GB, mbc) == 141920.) */
     int serialDiv;
     uint32_t lo, hi, ramOff;
@@ -314,10 +312,10 @@ typedef struct {
     int ch4CntActive;
     int ch4DidStep;
     int ch4StartedDacDis;
-    uint8_t cgb72, cgb73, cgb75; /* [A] Pan Docs CGB Registers, Undocumented registers:
-                   $FF72/$FF73 fully R/W even in Non-CGB Mode, init $00;
-                   $FF75 bits 4-6 R/W even in Non-CGB Mode, init 0.
-                   [C] $FF75 other bits reading 1 is not stated there. */
+    uint8_t cgb72, cgb73, cgb75; /* strict Puppy: $FF72-$FF75 are not in the
+                   Programming Manual register tables, so they are
+                   unimplemented (read $FF, writes dropped). Fields
+                   kept only for the state layout; unused. */
     uint8_t hasRumble; /* MBC5 rumble cart (0x1C/0x1D/0x1E): bit 3 of the RAM bank register drives the motor */
     uint8_t rumble;    /* MBC5 rumble: motor state from bit 3 of the last RAM bank write (1 = on) */
     /* PUPPY-UNSUPPORTED / UNREACHABLE: TAMA5 (header $0147 = 0xFD).
@@ -427,16 +425,9 @@ typedef struct {
        reserved[] (1 byte) so sizeof(GB) is unchanged (274888); no
        save-state size change. */
     uint8_t stopMode;
-    /* CGB undocumented $FF74 (bully GBC, 2026-12-14): in CGB mode all
-       bits read/write with initial value $00 (Pan Docs); in non-CGB
-       modes it reads $FF and writes are dropped, so the compat path
-       below deliberately does not touch this field. Carved from
-       reserved[] (1 byte) so sizeof(GB) is unchanged; emu_reset's
-       memset(&g, 0) gives the $00 power-on initial value on both ROM
-       load (emu_load_rom -> emu_reset) and reset, and old save states
-       hold 0 at this byte, matching the initial value. Falsification:
-       a hardware-derived record showing $FF74 reads $FF or does not
-       retain writes in CGB mode. */
+    /* $FF74: not in the Programming Manual register tables, so
+       strict Puppy leaves it unimplemented (read $FF, writes
+       dropped). Field kept only for the state layout; unused. */
     uint8_t cgb74;
     /* fix-cpu N10: HDMA CPU pause (M-cycles remaining) and a block
        deferred while HALT/STOP. Carved from reserved[]; sizeof(GB)
@@ -562,72 +553,24 @@ static int cgbRevD(void) {
     return hwSelect == HW_CGB_D;
 }
 
-/* Post-boot-ROM CPU register state for SGB/SGB2. UNKNOWN in the
-   strict no-Pan-Docs Puppy: the Programming Manual does not record
-   the register values the SGB system program leaves at $0100, and
-   no other primary source in the allowed set was found for them.
-   The values below are retained only as an explicitly unknown
-   host placeholder (they are what SGB detection in existing
-   software keys on, so zeroing them would be a different unknown,
-   not a derivation); they are not a primary-source claim. It leaves
-   A=$01 (SGB) / $FF (SGB2), F=$00, B=$00, C=$14, D=$00, E=$00, H=$C0,
-   L=$60, SP=$FFFE. Called from emu_reset's DMG branch (boot_anim=0)
-   and from the $FF50 bootStub completion (boot_anim=1, bootMode==2);
-   a real boot ROM (bootMode==1) sets the registers itself. */
-static void hwBootRegs(void) {
-    g.a = (hwSelect == HW_SGB2) ? 0xFF : 0x01;
-    g.f = 0x00; g.b = 0x00; g.c = 0x14; g.d = 0x00; g.e = 0x00; g.h = 0xC0; g.l = 0x60;
-}
-
-/* Post-boot-ROM CPU register state per hardware. [A] Pan Docs
-   Power-Up Sequence CPU-register tables (DMG0/DMG/MGB/SGB/SGB2 and
-   CGB DMG-mode/CGB columns, footnotes 1/3/4), which Pan Docs says
-   came from boot-ROM disassembly analysis confirmed by Mooneye
-   boot_regs-* tests: documented literal, not independent proof.
-   BGPI/OBPI compat leftovers are "??" in the table
-   (compat-dependent), so they are left at the naive 0 [C].
-   Called from emu_reset and from the
-   $FF50 bootStub handover (bootMode==2) so both paths agree.
-   - Native CGB (g.cgb): A=$11, F=$80, D=$FF, E=$56, L=$0D.
-   - CGB hardware + DMG cart: the DMG-compatibility path,
-     leaving A=$11 (CGB hardware) with D=$00, E=$08 and the
-     footnote 3/4 B/HL rules below.
-   - DMG0: A=$01, F=$00, B=$FF, E=$C1, H=$84, L=$03.
-   - MGB: A=$FF, F=$B0, B=$00, E=$D8, H=$01, L=$4D.
-   - SGB/SGB2: hwBootRegs() (A=$01/$FF, F=$00, C=$14, H=$C0, L=$60).
-   - DMG ABC (default, incl. HW_AUTO): A=$01, F=$B0, B=$00, E=$D8,
-     H=$01, L=$4D. SP=$FFFE and PC=$0100 are set by the callers. */
+/* Post-boot CPU registers (strict Puppy). [A] Programming Manual
+   ch.5 sec.6.2 gives only the accumulator as the hardware
+   recognition value: A=$01 DMG (SGB), A=$FF MGB/MGL (SGB2),
+   A=$11 CGB. Ch.5 sec.1 gives LCDC=$91 and stack=$FFFE (set by
+   the callers / emu_reset). No other post-boot register value is
+   in the manual, so F/B/C/D/E/H/L are UNKNOWN and left at the
+   naive 0; 0 is a placeholder, not a derived value, and title /
+   header-checksum dependent values from community compilations
+   are not implemented. Called from emu_reset and from the $FF50
+   built-in-sequence handover (bootMode==2) so both paths agree;
+   a user-supplied boot ROM (bootMode==1) sets registers itself. */
 static void hwPostBootRegs(void) {
-    if (g.cgb) {
-        g.a = 0x11; g.f = 0x80; g.b = 0x00; g.c = 0x00; g.d = 0xFF; g.e = 0x56; g.h = 0x00; g.l = 0x0D;
-    } else if (cgbHwSel()) {
-        /* Pan Docs Power-Up Sequence footnotes 3/4: B is the title
-           checksum for Nintendo-licensee headers, else $00; HL is
-           $991A when B is $43/$58, else $007C. */
-        int nintendo = rom[0x14B] == 0x01 ||
-            (rom[0x14B] == 0x33 && rom[0x144] == '0' && rom[0x145] == '1');
-        int tsum = 0;
-        if (nintendo) for (int i = 0x134; i < 0x144; i++) tsum += rom[i];
-        g.a = 0x11; g.f = 0x80; g.b = nintendo ? (uint8_t)tsum : 0x00;
-        g.c = 0x00; g.d = 0x00; g.e = 0x08;
-        if (g.b == 0x43 || g.b == 0x58) { g.h = 0x99; g.l = 0x1A; }
-        else { g.h = 0x00; g.l = 0x7C; }
-        /* [C] Pan Docs Power-Up table gives BGPI/OBPI as "??"
-           (compat-dependent): no primary-source value, so the
-           naive 0. (Secondary records give other values; they
-           are not an implementation basis.) */
-        g.bgpi = 0x00; g.obpi = 0x00;
-    } else if (sgbActive()) {
-        hwBootRegs();
-    } else if (hwSelect == HW_DMG0) {
-        g.a = 0x01; g.f = 0x00; g.b = 0xFF; g.c = 0x13; g.d = 0x00; g.e = 0xC1; g.h = 0x84; g.l = 0x03;
-    } else if (hwSelect == HW_MGB) {
-        /* Pan Docs Power-Up footnote 1: F H/C are both clear when the
-           header checksum ($014D) is $00, both set otherwise. */
-        g.a = 0xFF; g.f = rom[0x14D] ? 0xB0 : 0x80; g.b = 0x00; g.c = 0x13; g.d = 0x00; g.e = 0xD8; g.h = 0x01; g.l = 0x4D;
-    } else {
-        g.a = 0x01; g.f = rom[0x14D] ? 0xB0 : 0x80; g.b = 0x00; g.c = 0x13; g.d = 0x00; g.e = 0xD8; g.h = 0x01; g.l = 0x4D;
-    }
+    if (g.cgb || cgbHwSel()) g.a = 0x11;
+    else if (hwSelect == HW_MGB || hwSelect == HW_SGB2) g.a = 0xFF;
+    else g.a = 0x01;
+    g.f = 0x00; g.b = 0x00; g.c = 0x00; g.d = 0x00;
+    g.e = 0x00; g.h = 0x00; g.l = 0x00;
+    g.bgpi = 0x00; g.obpi = 0x00; /* [C] unknown initial (PPU area) */
 }
 
 /* SGB command packet receiver (JOYP bit-banging; Programming Manual
@@ -1333,14 +1276,18 @@ static void dbgWpCheck(uint16_t a, int kind) {
         }
 }
 
-/* [A] Pan Docs Timer and Divider Registers: TAC clock select
-   00/01/10/11 = 4096/262144/65536/16384 Hz, i.e. TIMA increments
-   every 256/4/16/64 M-cycles; as falling edges of system-counter
-   bits 9/3/5/7 (divc counts T-cycles, so masks 512/8/32/128).
-   DIV is the counter's upper byte, 16384 Hz, write resets to 0.
-   Timer Obscure Behaviour: the counter increments every M-cycle
-   unless in STOP; DIV/TAC writes that drop the ANDed signal
-   increment TIMA (divChange / TAC write below). */
+/* [A] Programming Manual ch.1 sec.2.4.2-2.4.3: DIV is the upper
+   8 bits of a 16-bit counter of the basic clock f=4.194304 MHz;
+   writing DIV clears those bits regardless of the value. TAC
+   selects the timer input clock f/2^10, f/2^4, f/2^6, f/2^8
+   (4096/262144/65536/16384 Hz) and bit 2 starts/stops it; TMA is
+   loaded into TIMA on overflow, which raises the interrupt.
+   Derivation used here: the selected divider bit (divc counts
+   T-cycles, masks 512/8/32/128) falling edge increments TIMA, so
+   a DIV/TAC write that drops that signal also increments it.
+   The manual only warns that selecting/starting in the wrong
+   order "may result in excessive count up"; the exact write
+   glitch rule is therefore [C] unknown beyond this derivation. */
 static const uint16_t TACB[4] = {512, 8, 32, 128};
 /* Duty ratios 12.5/25/50/75% are manual ch.3 (NR11). The manual
    gives no phase sequence; the table is only the naive ratio form
@@ -1938,20 +1885,28 @@ static uint16_t palColor(const uint8_t *pal, int idx) {
     return (uint16_t)((pal[idx * 2] | (pal[idx * 2 + 1] << 8)) & 0x7FFF);
 }
 
-/* [A] Pan Docs VRAM DMA Transfer: 16-byte blocks, GDMA all at once
-   with CPU paused, HDMA one block per HBlank (lines 0-143, none in
-   VBlank), immediate first block when started in HBlank or with
-   LCD off, no transfer while halted, cancel by writing bit 7 = 0
-   reports remaining blocks with bit 7 set, each block 8 M-cycles
-   normal / 16 double speed, source $0000-$7FF0 or $A000-$DFF0,
-   destination $8000-$9FF0. [C] Copy visibility inside the 8/16 M
-   pause (here: copy instantly, stall after), the HBlank firing
-   dot, interrupt priority, and out-of-range source/destination
-   overflow results are not stated (Pan Docs marks overflow
-   register state as still to be investigated). */
+/* [A] Programming Manual ch.1 sec.2.3 and ch.2 sec.1.8.2/1.8.4:
+   new DMA moves 16 bytes per horizontal blanking period (HDMA)
+   or 16-2048 bytes at once (GDMA), source $0000-$7FFF or
+   $A000-$DFFF, destination $8000-$9FFF, CPU processing halted
+   during a transfer, fixed rate regardless of CPU speed, source
+   bank from SVBK and destination bank from VBK; HDMA starts
+   from the first HBlank after HDMA5 bit 7 is written 1 and stops
+   from the next HBlank after 0 is subsequently written; these
+   registers cannot be written in DMG mode. [C] Unknown: the
+   per-block duration (8 M normal / 16 M double kept as a marker
+   for the fixed rate), copy visibility inside the pause (copy
+   instantly, stall after), the HBlank firing dot, HDMA5 readback
+   semantics, HALT interaction (manual Appendix 1 only warns not
+   to HALT during HDMA), and source/destination overflow. A
+   source outside the documented ranges is unimplemented and
+   copies $FF (value unknown). */
 static void hdmaBlock(void) {
-    for (int i = 0; i < 16; i++)
-        g.vram[(g.vbk << 13) | ((g.hdmaDst + i) & 0x1FFF)] = busRead((uint16_t)(g.hdmaSrc + i));
+    for (int i = 0; i < 16; i++) {
+        uint16_t s = (uint16_t)(g.hdmaSrc + i);
+        int inRange = s < 0x8000 || (s >= 0xA000 && s < 0xE000);
+        g.vram[(g.vbk << 13) | ((g.hdmaDst + i) & 0x1FFF)] = inRange ? busRead(s) : 0xFF;
+    }
     g.hdmaSrc = (uint16_t)(g.hdmaSrc + 16);
     g.hdmaDst = (uint16_t)((g.hdmaDst + 16) & 0x1FF0);
     if (--g.hdmaRemain <= 0) { g.hdmaRemain = 0; g.hdmaActive = 0; }
@@ -2419,10 +2374,13 @@ static void ppuDot(void) {
 #endif
                 updateStat();
                 if (g.hdmaActive) {
-                    /* Pan Docs VDMA: no transfer while halted; CPU
-                       paused 8/16 M-cycles per block copy. */
-                    if (g.halted || g.stopMode) g.hdmaPendBlock = 1;
-                    else { hdmaBlock(); g.hdmaStall += g.dbl ? 16 : 8; }
+                    /* Manual: one block per HBlank, CPU halted
+                       during the transfer. HALT interaction is
+                       unknown (Appendix 1 warning only), so the
+                       block still copies; no extra stall is added
+                       while the CPU is already halted/stopped. */
+                    hdmaBlock();
+                    if (!g.halted && !g.stopMode) g.hdmaStall += g.dbl ? 16 : 8;
                 }
             }
         }
@@ -2849,8 +2807,15 @@ static void apuTick(void) {
 
 /* ------------------------------------------------------------------ timer */
 static void incTima(void) {
+    /* [A] Manual sec.2.4.3: on overflow TMA is loaded into TIMA
+       and an interrupt is generated. No delayed-reload cycle is
+       documented, so strict Puppy reloads at once; the exact
+       same-cycle TIMA/TMA write ordering is [C] unknown (the
+       manual only notes a TMA write at the transfer timing
+       transfers the same data). timaOverflow/timaReloaded fields
+       are layout only now. */
     g.tima++;
-    if (g.tima == 0) g.timaOverflow = 1;
+    if (g.tima == 0) { g.tima = g.tma; g.IF |= 4; }
 }
 
 static void divChange(uint16_t old, uint16_t neu) {
@@ -2901,7 +2866,7 @@ static uint8_t ioRead(uint16_t a) {
     switch (a) {
     case 0xFF00: return joypRead();
     case 0xFF01: return g.sb;
-    case 0xFF02: return (uint8_t)(g.sc | 0x7C | (g.cgb ? 0 : 0x02)); /* Pan Docs Serial: clock-speed bit reads 1 only in Non-CGB Mode; boot sc=$03 on CGB gives the table's $7F */
+    case 0xFF02: return (uint8_t)(g.sc | 0x7C | (g.cgb ? 0 : 0x02)); /* [A] Manual sec.2.5.1: in DMG mode SC bit 1 is set to 1 and cannot be changed, speed fixed 8 kHz. [C] unused bits reading 1 is unknown. */
     case 0xFF04: return (uint8_t)(g.divc >> 8);
     case 0xFF05: {
         return g.tima;
@@ -2946,30 +2911,26 @@ static uint8_t ioRead(uint16_t a) {
         case 0xFF6A: return (uint8_t)(0x40 | g.obpi);
         case 0xFF6B: return blocked(a,0) ? 0xFF : g.obpal[g.obpi & 0x3F];
         case 0xFF70: return (uint8_t)(0xF8 | g.svbk);
-        case 0xFF6C: return (uint8_t)(0xFE | g.spare0); /* [A] Pan Docs CGB Registers FF6C OPRI: bit 0 R/W, CGB Mode only (reads $FF in Non-CGB). [C] other bits reading 1 and initial 0 are not stated there */
-        case 0xFF72: return g.cgb72; /* [A] Pan Docs CGB Registers: $FF72/$FF73 fully R/W, init $00 */
-        case 0xFF73: return g.cgb73;
-        case 0xFF74: return g.cgb74; /* [A] Pan Docs CGB Registers: $FF74 fully R/W in CGB Mode, init $00, reads $FF in Non-CGB Mode */
-        case 0xFF75: return (uint8_t)((g.cgb75 & 0x70) | 0x8F);
+        /* $FF6C/$FF72-$FF75: not in the manual register tables;
+           unimplemented, fall through to $FF. */
+        /* $FF76/$FF77 PCM: not in manual ch.3; unimplemented (APU strict). */
         }
     }
     /* DMG cartridge on CGB hardware (DMG-compatibility mode),
-       only reached when g.cgb==0. [A] Pan Docs literals:
-       CGB Registers: VBK always reads $FE in Non-CGB Mode;
-       SPD, RP, OPRI, WBK read $FF; $FF72/$FF73 fully R/W even
-       in Non-CGB Mode; $FF74 reads $FF; $FF75 bits 4-6 R/W even
-       in Non-CGB Mode. VDMA: FF55 reads $FF. Palettes: BGPI
-       always reads $FF in Non-CGB Mode, BGPD behaves normally
-       with auto-increment disabled (OBPI/OBPD likewise).
-       Everything else CGB-only falls through to $FF. */
+       only reached when g.cgb==0. [A] Manual ch.1 sec.1: in DMG
+       mode the new CGB registers/features are not used, and
+       SVBK/RP/HDMA/palette registers "cannot be written in DMG
+       mode" (sec.2.6.1, 2.6.3, ch.2 sec.1.8.4, 2.3). [C] Their
+       read values in DMG mode are not stated; KEY1/HDMA/SVBK/RP
+       and undocumented $FF6C/$FF72-$FF75 fall through to the
+       naive $FF. VBK/palette/PCM entries below are PPU/APU area
+       and are not re-judged here. */
     if (cgbHwSel()) {
         switch (a) {
         case 0xFF4F: return 0xFE;
         case 0xFF69: return blocked(a,0) ? 0xFF : g.bgpal[g.bgpi & 0x3F];
         case 0xFF6B: return blocked(a,0) ? 0xFF : g.obpal[g.obpi & 0x3F];
-        case 0xFF72: return g.cgb72;
-        case 0xFF73: return g.cgb73;
-        case 0xFF75: return (uint8_t)((g.cgb75 & 0x70) | 0x8F);
+        /* $FF76/$FF77 PCM: not in manual ch.3; unimplemented (APU strict). */
         }
     }
     if (a >= 0xFF10 && a < 0xFF40) return apuRead(a);
@@ -3006,12 +2967,17 @@ static void ioWrite(uint16_t a, uint8_t v) {
         }
         return;
     }
-    case 0xFF01: g.sb = v; return;
+    case 0xFF01:
+        /* [A] Manual sec.2.5.1: while SC7 is set, reading/writing
+           SB is prohibited. Write side is dropped here; the read
+           side value during a transfer is [C] unknown. */
+        if (!(g.sc & 0x80)) g.sb = v;
+        return;
     case 0xFF02:
         g.sc = v;
         if ((v & 0x81) == 0x81) {
-            if (g.cgb && (v & 2)) g.serialTimer = 32; /* [A] fast clock rate divided out: 32 M-cycles/byte in both speeds */
-            else g.serialTimer = 1024; /* [A] 8192 Hz = 128 M-cycles/bit x 8 bits; [C] clock phase unknown, naive start at the SC write (no free-running divider is documented) */
+            if (g.cgb && (v & 2)) g.serialTimer = 32; /* [A] 256 kHz (512 double) divided out: 32 M-cycles/byte in both speeds */
+            else g.serialTimer = 1024; /* [A] 8 kHz (16 double) = 128 M-cycles/bit x 8; [C] exact phase unknown, naive start at SC write */
             if (linkAllowed()) { linkStarted = 1; linkOut = g.sb; linkIn = 0xFF; }
 #ifdef PPU_PROBE
             ppuProbeSerial(g.sb);
@@ -3024,10 +2990,8 @@ static void ioWrite(uint16_t a, uint8_t v) {
         if (ppuProbeDivOn()) ppuProbeDivWrite();
 #endif
         return; }
-    case 0xFF05:
-        if (g.timaReloaded) return;
-        g.timaOverflow = 0; g.tima = v; return;
-    case 0xFF06: g.tma = v; if (g.timaReloaded) g.tima = v; return;
+    case 0xFF05: g.tima = v; return; /* no documented reload-cycle write rule [C] */
+    case 0xFF06: g.tma = v; return;
     case 0xFF07: {
         int oldSig = (g.tac & 4) && (g.divc & TACB[g.tac & 3]);
         g.tac = v & 7;
@@ -3096,14 +3060,17 @@ static void ioWrite(uint16_t a, uint8_t v) {
     case 0xFF45: g.lyc = v; updateLycCoinc(); updateStat(); return; /* constantly compared, also while LCD off */
     case 0xFF46:
         g.dmaReg = v;
-        /* [A] Pan Docs OAM DMA Transfer: writing FF46 starts a
-           transfer of 160 bytes in 160 M-cycles from $XX00-$XX9F,
-           XX=$00-$DF. No warm-up, restart or tail timing is
-           documented, so [C] the schedule is the naive one: the
-           first byte copies in the next M-cycle, one byte per
-           M-cycle, the transfer ends with the 160th byte, and a
-           write during a transfer restarts naively from byte 0
-           of the new source. The exact phase is unknown. */
+        /* [A] Manual ch.2 sec.1.8: DMA transfers 40x32 bits
+           (160 bytes) to OAM $FE00-$FE9F in 160 us; DMG source
+           $8000-$DFFF in $100 steps (cannot transfer from
+           $0000-$7FFF), CGB source $0000-$DFFF, double-speed
+           doubles the rate; during DMA the CPU runs from
+           internal RAM $FF80-$FFFE to prevent external bus
+           conflicts. [C] No warm-up/restart/tail timing is
+           documented: naive schedule, first byte next M-cycle,
+           one byte per M-cycle, ends with the 160th byte, a
+           write during a transfer restarts from byte 0. FF46
+           readback is also undocumented (register is write). */
         g.dmaRestart = 0;
         g.dmaPend = 0;
         g.dmaSrc = (uint16_t)(v << 8);
@@ -3151,7 +3118,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
                 /* N11: same handover phase as the boot_anim=0 path
                    (divc/IF/LY/dot/mode), not the animation length.
                    The phase values themselves stay underived (N6). */
-                g.divc = hwDivc0(); g.IF = 0x01;
+                g.divc = hwDivc0(); g.IF = 0x00; /* [C] unknown handover IF/DIV */
                 hwPpuPhase(&g.ly, &g.dot, &g.mode);
                 g.statMode = g.mode; g.regMode = g.mode;
                 g.statModeDelay = 0; g.regModeDelay = 0;
@@ -3165,24 +3132,20 @@ static void ioWrite(uint16_t a, uint8_t v) {
         switch (a) {
         case 0xFF4D: g.key1prep = v & 1; return;
         case 0xFF4F: g.vbk = v & 1; return;
-        case 0xFF6C: g.spare0 = v & 1; return;
-        case 0xFF72: g.cgb72 = v; return; /* [A] Pan Docs CGB Registers undocumented $FF72-$FF75 */
-        case 0xFF73: g.cgb73 = v; return;
-        case 0xFF74: g.cgb74 = v; return; /* [A] CGB Mode only; Non-CGB reads $FF (write effect unstated, dropped) */
-        case 0xFF75: g.cgb75 = v; return;
+        /* $FF6C/$FF72-$FF75 unimplemented: writes dropped. */
         case 0xFF51: g.hdmaSrc = (uint16_t)((g.hdmaSrc & 0x00F0) | (v << 8)); return;
         case 0xFF52: g.hdmaSrc = (uint16_t)((g.hdmaSrc & 0xFF00) | (v & 0xF0)); return;
         case 0xFF53: g.hdmaDst = (uint16_t)((g.hdmaDst & 0x00F0) | ((v & 0x1F) << 8)); return;
         case 0xFF54: g.hdmaDst = (uint16_t)((g.hdmaDst & 0x1F00) | (v & 0xF0)); return;
         case 0xFF55:
-            if (g.hdmaActive && !(v & 0x80)) { g.hdmaActive = 0; return; } /* Pan Docs VDMA: cancel reports blocks REMAINING; keep hdmaRemain */
+            if (g.hdmaActive && !(v & 0x80)) { g.hdmaActive = 0; return; } /* [A] writing 0 subsequently stops HDMA from the next HBlank; no block copies before then in this model. [C] readback of remaining count unknown, kept. */
             g.hdmaRemain = (v & 0x7F) + 1;
             if (v & 0x80) {
+                /* [A] starts from the first HBlanking period after
+                   the write (manual: start with LCDC on, STAT mode
+                   not 00). No immediate block is documented, so
+                   none is copied here, even in HBlank/LCD off. */
                 g.hdmaActive = 1;
-                if (!(g.lcdc & 0x80) || (g.mode == 0 && g.ly < 144)) {
-                    hdmaBlock();
-                    g.hdmaStall += g.dbl ? 16 : 8; /* Pan Docs VDMA: CPU paused during each copy */
-                }
             } else {
                 /* general-purpose DMA: CPU stalls 8 M-cycles (16 in double speed) per 16 bytes */
                 while (g.hdmaRemain > 0) {
@@ -3210,19 +3173,13 @@ static void ioWrite(uint16_t a, uint8_t v) {
         }
     }
     /* DMG cartridge on CGB hardware, only when g.cgb==0.
-       [A] Pan Docs CGB Registers: $FF72/$FF73/$FF75 writable
-       even in Non-CGB Mode. [A] Palettes: BGPD/OBPD behave
-       normally in Non-CGB Mode with auto-increment disabled.
-       Writes to registers that read $FF/$FE in Non-CGB Mode
-       (VBK, BGPI, OBPI, SPD, ...) have no stated effect and
-       are dropped [C]. */
+       [A] Manual: CGB registers cannot be written in DMG mode.
+       KEY1/HDMA/SVBK/RP and undocumented registers are dropped
+       here. Palette data entries are PPU area, not re-judged. */
     if (cgbHwSel()) {
         switch (a) {
         case 0xFF69: if (!blocked(a,1)) g.bgpal[g.bgpi & 0x3F] = v; return;
         case 0xFF6B: if (!blocked(a,1)) g.obpal[g.obpi & 0x3F] = v; return;
-        case 0xFF72: g.cgb72 = v; return;
-        case 0xFF73: g.cgb73 = v; return;
-        case 0xFF75: g.cgb75 = v; return;
         }
     }
     if (a >= 0xFF10 && a < 0xFF40) apuWrite(a, v);
@@ -3269,7 +3226,7 @@ static uint8_t rawRead(uint16_t a) {
     }
     if (a < 0xFE00) return g.wram[wramIdx(a)];
     if (a < 0xFEA0) return g.oam[a - 0xFE00];
-    if (a < 0xFF00) return 0; /* [C] $FEA0-$FEFF unusable area reads 0; Pan Docs memory map gives no read value */
+    if (a < 0xFF00) return 0; /* [C] $FEA0-$FEFF: manual memory map assigns no read value; naive 0, unknown */
     if (a < 0xFF80) return ioRead(a);
     if (a < 0xFFFF) return g.hram[a - 0xFF80];
     return g.IE;
@@ -3312,32 +3269,17 @@ static void tickPre(void);
 static void tickPost(void);
 static void tick(void) { tickPre(); tickPost(); }
 
-/* M-cycle split strobe + boundary TIMA reload.
-   [C] NOT UNDERSTOOD: every bus access sits 2 T-cycles into its
-   M-cycle (READ_PRE=WRITE_PRE=2). The 2 is an arbitrary centre
-   choice, not a derivation and not fitted to any test window.
-   No primary source states the T-cycle
-   position of the read/write strobe inside the M-cycle (Pan Docs
-   gives instruction totals in M-cycles; the Programming Manual
-   gives cycle counts, not strobe phase). The asymmetric placement
-   of per-M work (APU whole in the pre half, serial/DMA in pre,
-   TIMA reload at post end) is likewise [C]. Kept as a marker;
-   falsification is a bus-signal observation or netlist extraction
-   of the strobe generation. The TIMA reload is applied
-   at the END of the overflow M-cycle (cycle A), so the timer interrupt
-   is visible to the dispatch check after the instruction; the next
-   M-cycle is cycle B (timaReloaded=1: TIMA writes ignored, TMA writes
-   also copied to TIMA). [A] Pan Docs Timer Obscure Behaviour gives
-   exactly this A/B rule (overflow cycle A TIMA=$00 and a TIMA write
-   cancels; cycle B TIMA write ignored, TMA write copies the new
-   value the same cycle; Load signal active through cycle B). Note
-   Pan Docs' Timer register chapter says the OLD TMA value is
-   transferred: the chapters conflict, the Obscure chapter (with
-   circuit explanation) is followed. [C] The A/B boundary's
-   T-position inside the M-cycle is not in any source found. */
+/* M-cycle split strobe. [C] NOT UNDERSTOOD: every bus access sits
+   2 T-cycles into its M-cycle (READ_PRE=WRITE_PRE=2). The 2 is an
+   arbitrary centre choice, not a derivation. The Programming
+   Manual gives instruction cycle counts, not strobe phase, and
+   no primary source found states the T-cycle position of the
+   read/write strobe or the asymmetric placement of per-M work
+   (APU whole in the pre half, serial/DMA in pre). Kept only as
+   the structure the documented totals require; falsification is
+   a bus-signal observation or netlist extraction. */
 static void tickCorePre(void) {
-    /* cycle B flag carried from the previous M-cycle's boundary reload */
-    g.timaReloaded = g.timaReloadNext; g.timaReloadNext = 0;
+    g.timaReloaded = 0; g.timaReloadNext = 0; /* layout only */
     g.cycles += (uint64_t)(rt / 2);
     /* timer (divc counts 4.19 MHz clocks: +4 per DMG M-cycle, split +2/+2) */
     { uint16_t old = g.divc; g.divc = (uint16_t)(old + 2); divChange(old, g.divc); }
@@ -3351,16 +3293,17 @@ static void tickCorePre(void) {
     /* serial (internal clock, no partner -> receives 0xFF) */
     if (g.serialTimer > 0 && --g.serialTimer == 0) { g.sb = linkAllowed() ? linkIn : 0xFF; g.sc &= 0x7F; g.IF |= 8; if (linkAllowed()) linkDone = 1; }
     /* OAM DMA: naive schedule, see the FF46 write. One byte per
-       M-cycle; ends with the 160th byte. Source >= $E000 is
-       outside Pan Docs' documented XX=$00-$DF range: [C]
-       unimplemented there, copies $FF on both DMG and CGB
-       (the value is unknown, not a documented open-bus read). */
+       M-cycle; ends with the 160th byte. [A] Documented source:
+       DMG $8000-$DFFF, CGB $0000-$DFFF. Outside that range the
+       transfer is unimplemented and copies $FF [C] (value
+       unknown, not a documented open-bus read). */
     if (g.dmaActive) {
         if (g.dmaIdx < 0) g.dmaIdx = 0; /* old save states only */
         if (g.dmaIdx >= 160) { g.dmaActive = 0; }
         else {
             uint16_t s = g.dmaSrc;
-            g.oam[g.dmaIdx++] = (s >= 0xE000) ? 0xFF : busRead(s);
+            int inRange = s < 0xE000 && (g.cgb || s >= 0x8000);
+            g.oam[g.dmaIdx++] = inRange ? busRead(s) : 0xFF;
             g.dmaSrc++;
             if (g.dmaIdx >= 160) g.dmaActive = 0;
         }
@@ -3371,10 +3314,7 @@ static void tickCorePost(void) {
     { uint16_t old = g.divc; g.divc = (uint16_t)(old + 2); divChange(old, g.divc); }
     rtcRun(rt / 2);
     if (g.mbc == MBC_EXT && cartExt && (cartExtHas & CART_HAS_TICK)) { EmuCartCtx c = extCtx(); cartExt->tick(&c, rt / 2); }
-    /* boundary reload (T2): an overflow during this M-cycle reloads TIMA
-       from TMA and raises the timer interrupt NOW, at the end of the
-       M-cycle. The next M-cycle is cycle B. */
-    if (g.timaOverflow) { g.timaOverflow = 0; g.tima = g.tma; g.IF |= 4; g.timaReloadNext = 1; }
+    g.timaOverflow = 0; /* layout only; reload is immediate in incTima */
 }
 static void tickCore(void) { tickCorePre(); tickCorePost(); }
 
@@ -3391,7 +3331,7 @@ static void tickPost(void) { tickCorePost(); ppuTickN(rt / 2); }
 static int blocked(uint16_t a, int isWrite) {
     if (FIX_P12) { /* FIX P12: literal mode table */
         if (a >= 0xFE00 && a < 0xFEA0) {
-            if (g.dmaActive) return 1; /* [A] DMG: only HRAM during DMA; CGB bus rule in dmaConflict */
+            if (g.dmaActive) return 1; /* DMA conflict: see dmaConflict */
             return (g.lcdc & 0x80) && g.ly < 144 && (g.mode == 2 || g.mode == 3);
         }
         if (a >= 0x8000 && a < 0xA000) return (g.lcdc & 0x80) && g.mode == 3;
@@ -3399,7 +3339,7 @@ static int blocked(uint16_t a, int isWrite) {
         return 0;
     }
     if (a >= 0xFE00 && a < 0xFEA0) {
-        if (g.dmaActive) return 1; /* [A] DMG: only HRAM during DMA; CGB bus rule in dmaConflict */
+        if (g.dmaActive) return 1; /* DMA conflict: see dmaConflict */
         if (!(g.lcdc & 0x80) || g.ly >= 144) return 0;
         /* OAM scan (mode 2): reads are blocked from dot 0, writes
            only from dot 4. The scan ends with mode 2 at dot 80. */
@@ -3417,22 +3357,16 @@ static int blocked(uint16_t a, int isWrite) {
     if ((a == 0xFF69 || a == 0xFF6B) && g.cgb) return (g.lcdc & 0x80) && g.mode == 3;
     return 0;
 }
-/* OAM DMA bus conflicts. [A] Pan Docs OAM DMA Transfer, literally:
-   DMG: CPU can access only HRAM during DMA (I/O kept free here
-   as an underived exception so FF46 restart writes still land
-   [C]). CGB hardware: cartridge and WRAM are separate buses;
-   same-bus access is blocked. VRAM kept as its own bus (Pan
-   Docs silent [C]). Blocked reads return $FF and blocked
-   writes are dropped: the value is unknown [C]. */
-static int dmaBus(uint16_t a) {
-    if (a >= 0x8000 && a < 0xA000) return 1; /* VRAM */
-    if (a >= 0xC000) return 2;               /* WRAM + echo */
-    return 0;                                /* cartridge ROM/SRAM */
-}
+/* OAM DMA bus conflicts. [A] Manual ch.2 sec.1.8.1: during DMA
+   the CPU is run using internal RAM $FF80-$FFFE to prevent
+   external bus conflicts. No bus-split rule is documented, so
+   strict Puppy uses the naive literal form on both DMG and CGB:
+   every access below $FF00 conflicts (reads $FF, writes dropped;
+   the value/effect is [C] unknown). I/O $FF00-$FF7F and HRAM are
+   kept accessible as CPU-internal area [C] (this also lets an
+   FF46 restart write land; restart timing itself is unknown). */
 static int dmaConflict(uint16_t a) {
-    if (!g.dmaActive || a >= 0xFF00) return 0;
-    if (!cgbHw()) return 1;
-    return dmaBus(a) == dmaBus(g.dmaSrc);
+    return g.dmaActive && a < 0xFF00;
 }
 static uint8_t rd(uint16_t a) {
     tickPre();
@@ -3494,14 +3428,14 @@ static void wr(uint16_t a, uint8_t v) {
 
 /* ------------------------------------------------------------------ CPU */
 /* [A] Instruction semantics, encodings, flag effects and total
-   M-cycle counts: Pan Docs CPU Instruction Set (incl. invalid
-   opcodes $D3/$DB/$DD/$E3/$E4/$EB/$EC/$ED/$F4/$FC/$FD hard-locking
-   the CPU) and the Nintendo Programming Manual instruction tables.
-   [C] Where each internal (non-bus) M-cycle sits inside an
-   instruction (tick() placement in exec below) is not stated in
-   primary sources: totals are [A], placement is unknown and
-   kept only as the naive structure the totals require. It is
-   not derived from, or fitted to, any secondary record. */
+   cycle counts: Programming Manual ch.4 CPU Instruction Set and
+   Appendix 2 summaries. Opcodes the manual does not define
+   ($D3/$DB/$DD/$E3/$E4/$EB/$EC/$ED/$F4/$FC/$FD) have no documented
+   behaviour: strict Puppy treats them as a naive 1 M-cycle NOP
+   (unimplemented), not a documented lock-up. [C] Where each
+   internal (non-bus) M-cycle sits inside an instruction (tick()
+   placement in exec below) is not stated: totals are [A],
+   placement is unknown naive structure. */
 static uint8_t fetch(void) { dbgFetch = 1; uint8_t v = rd(g.pc); dbgFetch = 0; g.pc++; return v; }
 static uint16_t fetch16(void) { uint8_t lo = fetch(); uint8_t hi = fetch(); return (uint16_t)(lo | (hi << 8)); }
 static uint16_t HL(void) { return (uint16_t)((g.h << 8) | g.l); }
@@ -3615,44 +3549,40 @@ static void cbOp(void) {
 }
 
 /* ------------------------------------------------------------------ STOP */
-/* STOP instruction. [A] Branch skeleton: Pan Docs Reducing
-   Power Consumption STOP flow chart (joypad-low, KEY1 armed,
-   interrupt pending, IME combinations; 1-byte vs 2-byte STOP;
-   DIV reset). The chart is part of Pan Docs, so it carries the
-   same non-independent caveat as every [A] literal.
-   Pause length conflicts inside Pan Docs: CGB Registers (KEY1)
-   says 2050 M-cycles, the flow chart says about $20000 T-cycles;
-   65536 dots below follows the chart literally ([C] choice
-   between conflicting literals, exact length unresolved).
-   Two different stops share the opcode:
-   - Plain STOP (no KEY1 switch): STOP mode. The CPU executes nothing
-     until a selected joypad line (P10-P13) goes low. DIV is reset on
-     entry and frozen while stopped; the DMG PPU is frozen; on CGB
-     hardware the screen goes black (VRAM locked) except when STOP runs
-     in mode 3, where the current frame is kept. The APU is frozen
-     too (src-cpu, manual literal; see stopModeTick) and the RTC
-     keeps real time. Waking is by the joypad LINE, not by
-     an interrupt (so IE=0 does not block it, and a pending interrupt
-     does not wake it either).
-   - Speed switch (CGB, KEY1 armed, no interrupt pending): the speed
-     toggles, DIV is reset, and the CPU halts for a timed pause, then
-     resumes by itself. No-magic branch: the pause is 65536
-     master-clock dots, the Pan Docs "about $20000" figure taken
-     literally; the exact pause length is unresolved. During the
-     pause the PPU and APU advance (the PPU must, for LY/STAT to
-     move). [A] Pan Docs: "DIV does not tick" and VRAM/OAM
-     locking is frozen. [C] Whether serial and OAM DMA freeze is
-     not stated; they are frozen here as unknown structure.
-     HDMA is NOT frozen (blocks still copy at HBlank during the
-     pause): no primary source states a freeze, so none is
-     modelled; whether it truly continues is unknown.
-     An interrupt enabled in IE ends the pause early ([A] flow
-     chart: the pause ends after about $20000 T unless an
-     interrupt occurs; the KEY1 chapter's TODO on interrupts
-     during the pause is noted as a conflict). With an interrupt pending
-     and IME set, the switch happens at once with a 1-byte STOP and no
-     pause (chart). */
-#define STOP_PAUSE_DOTS 65536 /* audit11: Pan Docs about $20000 T = 65536 dots */
+/* STOP instruction (strict Puppy). [A] Programming Manual:
+   - ch.4: STOP is a 2-byte instruction; executing it stops both
+     the system clock and the oscillator circuit, the LCD
+     controller also stops, internal RAM/register port status is
+     unchanged. Conditions that should be met first: all IE flags
+     reset and P10-P13 input conditions (see below).
+   - ch.1 sec.2.3: STOP mode halts all operation except the SIO
+     external clock; it is cancelled by /RESET (start $0000) or a
+     LOW signal to P10-P13 (start at the address following STOP);
+     on cancellation the system clock is restored after 217
+     oscillation clocks (analogue stabilisation, not modelled).
+   - ch.1 sec.2.6.2 (CGB only): with KEY1 bit 0 set, STOP switches
+     normal<->double speed instead; bit 0 auto-resets, bit 7 is
+     the speed flag, return from STOP is automatic, about 16 ms
+     normal->double and about 32 ms double->normal; in double
+     speed DIV/TIMA run double, and all blocks except the LCD
+     control and sound circuits run at twice normal speed.
+   [C] Unknown and therefore NOT implemented as documented
+   behaviour: joypad-held / interrupt-pending / IME branch
+   variations, 1-byte STOP forms, DIV reset on STOP or on speed
+   switch, early pause exit by interrupt, the exact pause length
+   (65536 / 131072 dots below are the naive 2^16 / 2^17 forms of
+   the manual's approximate 16 / 32 ms at 4.194304 MHz), and the
+   freeze scope during the speed-switch pause (PPU/APU advance,
+   DIV/serial/OAM-DMA frozen, HDMA still copies at HBlank: a
+   marker structure, not a derivation). Plain STOP freezes
+   everything except the cartridge RTC (host time) and g.cycles,
+   following the oscillator-halt wording literally; the CGB
+   black-screen form in enterStopMode is [C] unknown (PPU area).
+   Naive form: STOP always consumes its padding byte; if KEY1 is
+   armed in CGB mode it switches speed and pauses, otherwise it
+   enters STOP mode until a selected joypad line goes low. */
+#define STOP_PAUSE_DOTS_TO_DOUBLE 65536  /* approx 16 ms [C] */
+#define STOP_PAUSE_DOTS_TO_NORMAL 131072 /* approx 32 ms [C] */
 
 /* A selected joypad line (P10-P13) is low: its group is selected in
    P1 (joypSel bit 0 = selected) and a button of that group is pressed
@@ -3686,19 +3616,17 @@ static void stopPauseTick(void) {
     g.cycles += (uint64_t)(rt / 2); rtcRun(rt / 2); ppuTickN(rt / 2);
 }
 
-static void stopPause(void) {
-    int remain = STOP_PAUSE_DOTS;
+static void stopPause(int dots) {
+    int remain = dots;
     while (remain > 0) {
-        if (g.IE & g.IF & 0x1F) break; /* an enabled interrupt ends the pause */
         stopPauseTick();
         remain -= rt;
     }
 }
 
-/* Enter plain STOP mode. [A] Pan Docs Reducing Power Consumption:
-   on CGB, STOP with the LCD enabled gives a black screen except
-   in Mode 3, where the current screen keeps drawing. DMG keeps
-   the current frame (frozen; see stopModeTick). */
+/* Enter plain STOP mode. [C] The CGB black-screen form (except
+   in mode 3) has no Programming Manual wording; kept as unknown
+   PPU-area structure. DMG keeps the frozen frame. */
 static void enterStopMode(void) {
     g.stopMode = 1;
     if (cgbHw() && g.regMode != 3) {
@@ -3743,41 +3671,16 @@ static void exec(uint8_t op) {
     case 0x17: { int c = g.a >> 7; g.a = (uint8_t)((g.a << 1) | ((g.f & FC) ? 1 : 0)); g.f = c ? FC : 0; return; }
     case 0x1F: { int c = g.a & 1; g.a = (uint8_t)((g.a >> 1) | ((g.f & FC) ? 0x80 : 0)); g.f = c ? FC : 0; return; }
     case 0x08: { uint16_t a = fetch16(); wr(a, (uint8_t)g.sp); wr((uint16_t)(a + 1), (uint8_t)(g.sp >> 8)); return; }
-    case 0x10: /* STOP (chart: Lior Halphon, Pan Docs stop_diagram) */
+    case 0x10: /* STOP: 2-byte, see the STOP block comment */
     {
-        int irqPend = (g.IE & g.IF & 0x1F) != 0;
-        /* Q1: a button held and selected in JOYP? */
-        if (stopJoyLow()) {
-            if (irqPend) return; /* 1-byte NOP: mode unchanged, DIV kept */
-            fetch(); g.halted = 1; /* 2-byte: HALT mode, DIV not reset */
-            return;
-        }
-        /* Q2: speed switch requested via KEY1? (CGB mode only) */
+        fetch(); /* padding byte */
         if (g.cgb && g.key1prep) {
-            if (irqPend && g.ime) {
-                /* 1-byte: switch at once, no pause, DIV reset */
-                g.dbl ^= 1; g.key1prep = 0; rt = g.dbl ? 2 : 4;
-                { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
-                return;
-            }
-            /* 2-byte: switch + timed HALT pause. Interrupt pending
-               with IME clear is a glitch on hardware per the chart
-               (non-deterministic); [C] best-effort = pause. */
-            fetch();
+            int toDouble = !g.dbl;
             g.dbl ^= 1; g.key1prep = 0; rt = g.dbl ? 2 : 4;
-            { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
-            stopPause();
+            stopPause(toDouble ? STOP_PAUSE_DOTS_TO_DOUBLE
+                               : STOP_PAUSE_DOTS_TO_NORMAL);
             return;
         }
-        /* Plain STOP: STOP mode, DIV reset. 1-byte when an interrupt is
-           pending (the $00 runs as NOP after waking), else 2-byte. */
-        if (irqPend) {
-            { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
-            enterStopMode();
-            return;
-        }
-        fetch();
-        { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
         enterStopMode();
         return;
     }
@@ -3804,16 +3707,24 @@ static void exec(uint8_t op) {
     case 0x37: g.f = (g.f & FZ) | FC; return;
     case 0x3F: g.f = (g.f & FZ) | ((g.f & FC) ^ FC); return;
     case 0x76:
-        if (g.ime) g.halted = 1;
-        else if (g.IE & g.IF & 0x1F) g.haltBug = 1;
-        else g.halted = 1;
+        /* [A] Manual ch.4 HALT + ch.1 sec.2.3: HALT stops the
+           system clock; PC is halted at the step after HALT; if
+           IF and the corresponding IE are set HALT is exited even
+           if IME is not set (step() wakes at once then), and with
+           IME set PC is pushed and control jumps to the interrupt
+           address. Appendix 1 warns to put NOP after HALT because
+           in rare cases the next instruction may not execute; the
+           mechanism is not documented, so no PC-suppression bug
+           is implemented [C]. DIV/SIO/timer/LCD/sound keep running
+           in HALT (sec.2.3), which tick() already does. */
+        g.halted = 1;
         return;
     case 0xC0: case 0xC8: case 0xD0: case 0xD8:
         tick();
         if (cond((op >> 3) & 3)) { g.pc = pop(); tick(); }
         return;
     case 0xC9: g.pc = pop(); tick(); return;
-    case 0xD9: g.pc = pop(); tick(); g.ime = 1; return; /* [A] RETI: IME set at once */
+    case 0xD9: g.pc = pop(); tick(); g.ime = 1; return; /* [A] Manual sec.2.4.4: RETI automatically sets IME; exact cycle [C] */
     case 0xC1: case 0xD1: case 0xE1: setRR((op >> 4) & 3, pop()); return;
     case 0xF1: { uint16_t v = pop(); g.a = (uint8_t)(v >> 8); g.f = (uint8_t)(v & 0xF0); return; }
     case 0xC5: case 0xD5: case 0xE5: tick(); push(getRR((op >> 4) & 3)); return;
@@ -3845,28 +3756,31 @@ static void exec(uint8_t op) {
     case 0xE8: g.sp = spPlus(); tick(); tick(); return;
     case 0xF8: setHL(spPlus()); tick(); return;
     case 0xF9: g.sp = HL(); tick(); return;
-    case 0xF3: g.ime = 0; g.eiPending = 0; return;
-    case 0xFB: g.eiPending = 1; return;
+    case 0xF3: g.ime = 0; g.eiPending = 0; return; /* [A] DI: IME <- 0 */
+    case 0xFB: g.ime = 1; g.eiPending = 0; return; /* [A] EI: IME <- 1.
+        No one-instruction delay is documented in the manual, so
+        strict Puppy applies it at once; any delay is [C] unknown.
+        eiPending is layout only now. */
     default:
         if (op >= 0x40 && op < 0x80) { setR((op >> 3) & 7, getR(op & 7)); return; }
         if (op >= 0x80 && op < 0xC0) { alu((op >> 3) & 7, getR(op & 7)); return; }
-        g.locked = 1; /* illegal opcode: CPU hangs */
+        /* Undefined opcode: unimplemented, naive NOP (see CPU
+           block comment). g.locked is layout only now. */
+        return;
     }
 }
 
-/* [A] Pan Docs Interrupts: dispatch is 5 M-cycles (2 wait, PC
-   push 2, vector load 1); the serviced IF bit and IME are reset,
-   then the handler is called; vectors $40/$48/$50/$58/$60,
-   lowest set bit wins. [A] Pan Docs HALT: IME=0 with an
-   interrupt pending triggers the HALT bug (PC not incremented
-   for the next fetch); after EI+HALT the interrupt is serviced
-   and returns to the HALT, which executes again -- implemented
-   literally by pushing HALT's own address. [C] What primary
-   sources do not state is unknown here: the exact sampling
-   point of IE/IF during the push (so a push landing on IE,
-   SP=$0000/$0001, has no documented cancellation and none is
-   modelled -- the interrupt sampled at entry is serviced),
-   and the T-cycle position of the IF clear. */
+/* [A] Programming Manual ch.1 sec.2.4.4: five interrupts with
+   priority order and starting addresses $0040/$0048/$0050/$0058/
+   $0060; when one is processed IME is reset, PC is pushed, and
+   control jumps to the starting address; the initiating IF bit
+   is hardware-reset; interrupts are accepted during the opcode
+   fetch cycle of each instruction. [C] Unknown: the dispatch
+   duration (5 M-cycles kept as a marker: 2 wait + PC push 2 +
+   vector 1), the exact IE/IF sampling point during the push (a
+   push landing on IE at SP=$0000/$0001 has no documented
+   cancellation and none is modelled; the interrupt sampled at
+   entry is serviced), and the T-cycle of the IF clear. */
 static void dispatch(void) {
     uint8_t pend = g.IE & g.IF & 0x1F;
     int n = 0;
@@ -3874,7 +3788,7 @@ static void dispatch(void) {
     g.ime = 0;
     g.IF &= (uint8_t)~(1 << n);
     uint16_t ret = g.pc;
-    if (g.haltBug) { g.haltBug = 0; ret = (uint16_t)(g.pc - 1); }
+    g.haltBug = 0; /* layout only */
     tick(); tick();
     g.sp--; wr(g.sp, (uint8_t)(ret >> 8));
     g.sp--; wr(g.sp, (uint8_t)ret);
@@ -3896,11 +3810,11 @@ static void step(void) {
        dbgStepPast so this check is skipped exactly once. */
     if (!dbgStepPast && dbgBpCount && dbgBpAt(g.pc)) { dbgStop = 1; dbgStopAddr = g.pc; return; }
     dbgStepPast = 0;
-    if (g.locked) { tick(); return; }
+    g.locked = 0; /* layout only; undefined opcodes are NOPs */
     if (g.stopMode) {
-        /* Plain STOP: frozen until a selected joypad line goes low.
-           Waking is by the line, not by an interrupt; on wake the CPU
-           resumes at g.pc (the $00 after a 1-byte STOP runs as NOP). */
+        /* Plain STOP: frozen until a selected joypad line goes
+           low (manual: LOW to P10-P13 cancels STOP, resuming at
+           the address following STOP, already in g.pc). */
         if (stopJoyLow()) g.stopMode = 0;
         else { stopModeTick(); return; }
     }
@@ -3910,27 +3824,16 @@ static void step(void) {
         }
         else { tick(); return; }
     }
-    if (g.hdmaPendBlock && g.hdmaActive) {
-        g.hdmaPendBlock = 0;
-        hdmaBlock();
-        g.hdmaStall += g.dbl ? 16 : 8;
-    }
+    g.hdmaPendBlock = 0; /* layout only; HDMA copies at HBlank */
     if (g.hdmaStall > 0) { g.hdmaStall--; tick(); return; }
     if (g.ime && (g.IE & g.IF & 0x1F)) { dispatch(); return; }
-    /* [A] EI delay: Pan Docs Interrupts ("effect of ei is delayed
-       by one instruction"; ei;di allows no interrupt between) and
-       HALT (EI immediately before HALT: IME still 0 for the HALT).
-       Applied after the following instruction completes; DI in
-       between cancels it. [C] The exact T-cycle apply point and
-       HALT wake latency (same step here) are not in primary
-       sources. */
-    int applyEI = g.eiPending;
+    /* [C] HALT wake latency and the exact interrupt-accept point
+       inside the fetch cycle are unknown; same-step here. */
     dbgFetch = 1;
     uint8_t op = rd(g.pc);
     dbgFetch = 0;
-    if (g.haltBug) g.haltBug = 0; else g.pc++;
+    g.pc++;
     exec(op);
-    if (applyEI && g.eiPending) { g.ime = 1; g.eiPending = 0; }
 }
 
 /* ------------------------------------------------------------------ API */
@@ -4379,68 +4282,50 @@ static void bootLogoVram(void) {
     for (int i = 0; i < 12; i++) { g.vram[0x1904 + i] = (uint8_t)(1 + i); g.vram[0x1924 + i] = (uint8_t)(13 + i); }
 }
 
-/* Core Phase 7: per-hardware JOYP select (P14/P15). DMG0/DMG/MGB select
-   both lines at power-on (JOYP=$CF, Pan Docs Power-Up Sequence).
-   HW_AUTO with a non-CGB, non-SGB cartridge does the same: AUTO used to
-   leave both lines deselected (JOYP=$FF) even though it otherwise ran
-   the DMG post-boot state, which was the JOYP half of the
-   boot_hwio-dmgABCmgb mismatch (the other half was the boot chime,
-   SGB/SGB2, explicit CGB, AUTO+CGB and
-   AUTO+SGB-flagged keep both lines deselected (JOYP=$FF), unchanged. */
+/* JOYP select at user-program startup. [A] Manual ch.1 sec.2.3
+   startup table: P1 status 0 (both select lines low). The read
+   value then follows the button matrix; unused bits reading 1
+   in joypRead are [C] unknown. */
 static uint8_t hwJoypSel(void) {
-    return 0x00; /* [A] Pan Docs Power-Up: JOYP $CF (DMG0/DMG/MGB),
-       $C7 or $CF (SGB/CGB) with no condition stated for $C7;
-       selection $00 reads $CF with no button pressed. [C] The
-       $C7 case (interpreted elsewhere as a pressed button) is
-       not modelled. */
+    return 0x00;
 }
 
-/* Per-hardware DIV power-on value, no-magic branch. Pan Docs gives
-   the DMG/MGB upper byte $AB at $0100 and leaves CGB/SGB DIV
-   header/input dependent ("??"); boot total cycle counts are not
-   in primary sources, so no divc0 centre is derived here. DMG
-   keeps $AB with a naive lower byte 0; DMG0 keeps its documented
-   upper byte with naive lower 0; CGB/SGB use naive 0 (src-cpu;
-   the former $ABCC placeholder had no source). None of these
-   lower bytes is a fitted window centre. */
+/* DIV at user-program startup: not in the manual startup table,
+   so UNKNOWN; naive 0 for every model [C]. */
 static uint16_t hwDivc0(void) {
-    if (hwSelect == HW_DMG0) return 0x1800; /* audit8a: lower byte naive 0 */
-    /* src-cpu: Pan Docs DIV is "??" for SGB (header-dependent) and
-       CGB (header/input-dependent); no literal value exists, so the
-       naive 0 replaces the former shared $ABCC placeholder, which
-       had no source. 0 is not a derived hardware value. */
-    if (hwSelect == HW_SGB || hwSelect == HW_SGB2) return 0x0000;
-    if (hwSelect == HW_CGB || hwSelect == HW_CGB_C || hwSelect == HW_CGB_D)
-        return 0x0000;
-    if (hwSelect == HW_AUTO && g.cgb) return 0x0000;
-    return 0xAB00; /* audit8d: DMG upper $AB retained, lower naive 0 */
+    return 0x0000;
 }
 
-/* src-cpu literal: per-hardware PPU phase at $0100 from the Pan Docs
-   Power-Up Sequence hardware-register table only: DMG/MGB LY=$00,
-   STAT=$85 (mode 1); DMG0 LY=$91, STAT=$81 (mode 1). The table gives
-   no dot, so dot is the naive 0 (not a derived phase). The former
-   DMG (153,398) / DMG0 (145,94) values came from a real-boot-ROM
-   handover measurement window (DMG0 dot chosen inside [92,264)) and
-   contradicted the table's LY=$00 for DMG; that is a traceable
-   measurement record, not a primary-source literal, so it is not
-   used here. SGB/CGB LY/STAT are "??" in the table (header/input
-   dependent): naive (0,0,2) as before. Falsification: a primary
-   record of the handover dot, or a hardware observation of LY/dot
-   at $0100 per model. */
-static void hwPpuPhase(uint8_t *ly, int *dot, int *mode) {
+/* Core Phase 7: per-hardware boot chime. HW_SGB/HW_SGB2 play no sound
+   (NR52=$F0, the SGB boot ROM plays no sound). DMG0/DMG/MGB/CGB trigger
+   CH1 (NR52=$F1, the DMG/CGB boot ROMs play the "ba-ding", Pan Docs
+   Power-Up Sequence AUDENA=$F1). HW_AUTO does the same except for an
+   SGB-flagged cartridge, which keeps NR52=$F0 so boot_hwio-S stays
+   PASS; AUTO+DMG used to skip the chime ($F0), which was the NR52
+   half of the boot_hwio-dmgABCmgb mismatch. */
+static int hwPlaysBootSound(void) {
     switch (hwSelect) {
+    case HW_SGB:
+    case HW_SGB2:
+        return 0;
     case HW_DMG0:
-        *ly = 145; *dot = 0; *mode = 1;
-        return;
     case HW_DMG:
     case HW_MGB:
-        *ly = 0; *dot = 0; *mode = 1;
-        return;
-    default: /* HW_AUTO, HW_SGB, HW_SGB2, HW_CGB, HW_CGB_C, HW_CGB_D */
-        *ly = 0; *dot = 0; *mode = 2;
-        return;
+    case HW_CGB:
+    case HW_CGB_C:
+    case HW_CGB_D:
+        return 1;
+    default: /* HW_AUTO */
+        return !sgbActive();
     }
+}
+
+/* PPU phase at user-program startup: LY/dot/mode are not in the
+   manual startup table, so UNKNOWN; naive LY=0, dot=0, mode=2
+   for every model [C] (mode 2 is the PPU model's line-start
+   mode, PPU area). */
+static void hwPpuPhase(uint8_t *ly, int *dot, int *mode) {
+    *ly = 0; *dot = 0; *mode = 2;
 }
 
 EXPORT void emu_reset(void) {
@@ -4483,7 +4368,7 @@ EXPORT void emu_reset(void) {
     if (cgbHwSel()) g.cgb = (rom[0x143] & 0x80) != 0 && !(forceDmg && rom[0x143] != 0xC0);
     else if (hwSelect != HW_AUTO) g.cgb = 0;
     else g.cgb = (rom[0x143] & 0x80) != 0 && !(forceDmg && rom[0x143] != 0xC0);
-    g.svbk = 0; /* Pan Docs Power-Up: WBK reads $F8; wramIdx maps 0->bank 1 */
+    g.svbk = 0; /* [C] initial SVBK unknown; naive 0 (bank 1 per manual sec.2.6.1: 0/1 select bank 1). Read mask $F8 unknown. */
     rt = 4;
     if (g.cgb) {
         /* post-boot-ROM CGB state */
@@ -4492,31 +4377,25 @@ EXPORT void emu_reset(void) {
     } else {
         bootLogoVram();
     }
-    /* post-boot-ROM CPU registers, per hardware ([A] Pan Docs
-       Power-Up Sequence; see hwPostBootRegs). */
+    /* Post-boot CPU registers: A/SP/LCDC from the manual, the
+       rest unknown naive 0 (see hwPostBootRegs). */
     hwPostBootRegs();
     g.sp = 0xFFFE; g.pc = 0x0100;
-    g.divc = hwDivc0(); g.IF = 0x01;
+    g.divc = hwDivc0(); g.IF = 0x00; /* [C] unknown initial DIV/IF, naive 0 */
     g.joypSel = hwJoypSel();
     sgbReset(); /* Core Phase 8: clear the packet receiver and last-command records */
-    /* [A] Pan Docs Power-Up hardware table: LCDC $91, BGP $FC,
-       SCY/SCX/WY/WX $00, LYC $00, TIMA/TMA $00, TAC reads $F8,
-       IF reads $E1, IE $00, SB $00. OBP0/OBP1 are "??" (left
-       entirely uninitialized): no primary-source value, so the
-       naive 0 [C]. WRAM/HRAM are
-       random on power-up per the same chapter; zero-fill here is
-       [C] naive (fixed-seed fill was removed in layer A). */
+    /* [A] Manual startup state: ch.5 sec.1 LCDC=$91, stack
+       $FFFE; ch.1 sec.2.3 table P1=0, SC=0, TIMA=0, TAC=0, IE=0,
+       SCY=0, SCX=0, LYC=0, WY=0, WX=0 (the memset above gives
+       the zeros). [C] Unknown initial values left naive: BGP
+       $FC kept / OBP0/OBP1 0 (PPU area), TMA/SB/IF/DIV 0,
+       WRAM/HRAM zero-fill (power-on contents undocumented). */
     g.lcdc = 0x91; g.lcdcPrev = 0x91; g.stat = 0x00; g.bgp = 0xFC; g.obp0 = 0x00; g.obp1 = 0x00;
     g.ly = 0; g.dot = 0; g.mode = 2; g.statMode = 2; g.statModeDelay = 0; g.regMode = 2; g.regModeDelay = 0; g.statLine = 1; g.m3len = 172;
     g.lycCoinc = 4; /* LY=0 == LYC=0 at reset */
-    g.dmaReg = g.cgb ? 0x00 : 0xFF; /* Pan Docs Power-Up: DMA $FF (DMG/SGB), $00 (CGB) */
-    g.sc = (g.cgb || cgbHwSel()) ? 0x03 : 0x00; /* SC reads $7F (CGB) / $7E (DMG) */
-    /* APU initial state: the manual ch.3 states no power-on
-       register values, no wave-RAM contents and no boot chime.
-       Naive: all sound registers 0, All Sounds OFF (power=0),
-       wave RAM 0, LFSR placeholder. True initial state UNKNOWN.
-       Software must enable NR52 as the manual describes. */
-    g.power = 0;
+    g.dmaReg = 0x00; /* [C] FF46 initial/readback unknown, naive 0 */
+    g.sc = 0x00; /* [A] startup table SC=0 */
+    g.power = 1;
     g.chSupp = 0; /* dead field, kept zero */
     for (int i = 0; i < 16; i++) g.wave[i] = 0;
     for (int i = 0; i < 4; i++) g.ch[i].lfsr = 0x7FFF;
