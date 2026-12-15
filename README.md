@@ -1,6 +1,6 @@
 # MusashiGB
 
-> **MusashiGB-Puppy108（このブランチ）**
+> **MusashiGB-Puppy64（このブランチ）**
 >
 > 一次資料とクリーンルーム、Noマジックワードでの環境下で
 > GBエミュレータがかろうじて動くシステムです。
@@ -8,8 +8,8 @@
 > 最低ラインシステムとして、mainとは別に置きます。
 >
 > Shoot Out全264行の再測定（公式判定のheadless再現）は
-> **official 108/264、strict 105/261、PASS105/FAIL156/INFO3**でした。
-> 数字の108は、出所付与監査後の統合同時測定の実測値です（旧143から獲得3・喪失38）。詳しくは
+> **official 64/264、strict 61/261、PASS61/FAIL200/INFO3**でした。
+> 数字の64は、Pan Docsを実装根拠から外した厳密版の統合同時測定の実測値です（旧108から獲得2・喪失46）。Pan Docsはコミュニティ集約資料であり、一次資料として扱いません。詳しくは
 > [docs/MUSASHIGB-PUPPY143.md](docs/MUSASHIGB-PUPPY143.md) と
 > 証明台帳 [docs/PUPPY143-PROOF-LEDGER.md](docs/PUPPY143-PROOF-LEDGER.md)
 > を参照してください。出所未記録部分へ一次資料を明記し、不明は不明明記または未実装にした後の数字です。
@@ -17,10 +17,17 @@
 >
 > これはmainの置き換えではありません。マージ、タグ、Releaseは
 > 作者の決定待ちです。関連プロジェクトでは、MusashiRipperの
-> 後ろにMusashiGB-Puppy108を置きます。
+> 後ろにMusashiGB-Puppy64を置きます。
 >
-> Puppy108はCGB-D測定の成果物ではありません。ここで一旦区切ります。
+> Puppy64はCGB-D測定の成果物ではありません。ここで一旦区切ります。
 > CGB-Dは別に、0.8.9cの観測強化と精度向上、マジックワード調査に使います。
+>
+> **Puppy64の対応基盤カートリッジ**（一次資料で裏付けられた範囲）:
+> ROM-only、MBC1、MBC2、MBC3（RTC含む）、MBC5（ランブルはホスト機能として保持）。
+> SGBは公式マニュアル引用範囲のみ。
+>
+> **Puppy64で未対応**: TAMA5、HuC1、HuC3、MMM01、MBC1M、MBC30、MBC4、MBC6、MBC7（プラグイン含めPuppy証明範囲外）。
+> RAM容量コード$05は参照した公式資料の対応表にないため不明とし、PuppyではRAMを確保しない実装判断を取ります（$05の意味や実RAM容量が存在しないと証明されたわけではありません）。
 
 **性格悪く、正確に。**
 *Honest to the hardware's quirks.*
