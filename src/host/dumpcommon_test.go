@@ -215,12 +215,12 @@ func TestGBROMSizeForDumpMMM01(t *testing.T) {
 	rom[0x148] = 0x04 // 512 KB
 	rom[0x14D] = gbHeaderChecksum(rom)
 	// Real header in the last 32 KB.
-	hdr := size - 32*1024 + 0x100
-	copy(rom[hdr+0x104:], gbNintendoLogo[:])
-	copy(rom[hdr+0x134:], []byte("MOMOTARO2"))
-	rom[hdr+0x147] = 0x0D // MMM01+RAM+BATTERY
-	rom[hdr+0x148] = 0x05 // 1 MiB
-	rom[hdr+0x14D] = gbHeaderChecksum(rom[hdr:])
+	menu := size - 32*1024 // the menu header is at menu+0x100..0x14F
+	copy(rom[menu+0x104:], gbNintendoLogo[:])
+	copy(rom[menu+0x134:], []byte("MOMOTARO2"))
+	rom[menu+0x147] = 0x0D // MMM01+RAM+BATTERY
+	rom[menu+0x148] = 0x05 // 1 MiB
+	rom[menu+0x14D] = gbHeaderChecksum(rom[menu:])
 	if got, ok := gbROMSizeForDump(rom); !ok || got != size {
 		t.Fatalf("MMM01 size = %d,%v want %d,true", got, ok, size)
 	}
@@ -231,22 +231,22 @@ func TestGBROMSizeForDumpMMM01(t *testing.T) {
 	// Non-MMM01: last 32 KB header is not MMM01, start size wins.
 	rom2 := make([]byte, size)
 	copy(rom2, rom)
-	rom2[hdr+0x147] = 0x01 // MBC1, not MMM01
-	rom2[hdr+0x14D] = gbHeaderChecksum(rom2[hdr:])
+	rom2[menu+0x147] = 0x01 // MBC1, not MMM01
+	rom2[menu+0x14D] = gbHeaderChecksum(rom2[menu:])
 	if got, ok := gbROMSizeForDump(rom2); !ok || got != 512*1024 {
 		t.Fatalf("non-MMM01 size = %d,%v want %d,true", got, ok, 512*1024)
 	}
 	// MMM01 header with a bad logo falls back to the start size.
 	rom3 := make([]byte, size)
 	copy(rom3, rom)
-	rom3[hdr+0x104] ^= 0xFF
+	rom3[menu+0x104] ^= 0xFF
 	if got, ok := gbROMSizeForDump(rom3); !ok || got != 512*1024 {
 		t.Fatalf("bad MMM01 logo size = %d,%v want %d,true", got, ok, 512*1024)
 	}
 	// MMM01 header with a bad checksum falls back to the start size.
 	rom4 := make([]byte, size)
 	copy(rom4, rom)
-	rom4[hdr+0x134] ^= 0x01
+	rom4[menu+0x134] ^= 0x01
 	if got, ok := gbROMSizeForDump(rom4); !ok || got != 512*1024 {
 		t.Fatalf("bad MMM01 checksum size = %d,%v want %d,true", got, ok, 512*1024)
 	}
@@ -271,13 +271,13 @@ func TestGBSRAMSizeForDumpMMM01(t *testing.T) {
 	rom[0x149] = 0x00 // no RAM
 	rom[0x14D] = gbHeaderChecksum(rom)
 	// Real header in the last 32 KB.
-	hdr := size - 32*1024 + 0x100
-	copy(rom[hdr+0x104:], gbNintendoLogo[:])
-	copy(rom[hdr+0x134:], []byte("MOMOTARO2"))
-	rom[hdr+0x147] = 0x0D // MMM01+RAM+BATTERY
-	rom[hdr+0x148] = 0x05 // 1 MiB
-	rom[hdr+0x149] = 0x03 // 32 KiB RAM
-	rom[hdr+0x14D] = gbHeaderChecksum(rom[hdr:])
+	menu := size - 32*1024 // the menu header is at menu+0x100..0x14F
+	copy(rom[menu+0x104:], gbNintendoLogo[:])
+	copy(rom[menu+0x134:], []byte("MOMOTARO2"))
+	rom[menu+0x147] = 0x0D // MMM01+RAM+BATTERY
+	rom[menu+0x148] = 0x05 // 1 MiB
+	rom[menu+0x149] = 0x03 // 32 KiB RAM
+	rom[menu+0x14D] = gbHeaderChecksum(rom[menu:])
 	if got, ok := gbSRAMSizeForDump(rom); !ok || got != 32*1024 {
 		t.Fatalf("MMM01 save size = %d,%v want %d,true", got, ok, 32*1024)
 	}
@@ -288,15 +288,15 @@ func TestGBSRAMSizeForDumpMMM01(t *testing.T) {
 	// Non-MMM01: last 32 KB header is not MMM01, start size wins.
 	rom2 := make([]byte, size)
 	copy(rom2, rom)
-	rom2[hdr+0x147] = 0x01 // MBC1, not MMM01
-	rom2[hdr+0x14D] = gbHeaderChecksum(rom2[hdr:])
+	rom2[menu+0x147] = 0x01 // MBC1, not MMM01
+	rom2[menu+0x14D] = gbHeaderChecksum(rom2[menu:])
 	if got, ok := gbSRAMSizeForDump(rom2); !ok || got != 0 {
 		t.Fatalf("non-MMM01 save size = %d,%v want %d,true", got, ok, 0)
 	}
 	// MMM01 header with a bad logo falls back to the start size.
 	rom3 := make([]byte, size)
 	copy(rom3, rom)
-	rom3[hdr+0x104] ^= 0xFF
+	rom3[menu+0x104] ^= 0xFF
 	if got, ok := gbSRAMSizeForDump(rom3); !ok || got != 0 {
 		t.Fatalf("bad MMM01 logo save size = %d,%v want %d,true", got, ok, 0)
 	}
@@ -584,3 +584,36 @@ func TestGBHasRTC(t *testing.T) {
 // bytes as one DATA packet and COMPLETE (no PROGRESS, like the
 // firmware's RTC handler). When errMsg is set it answers START_DUMP
 // with an ERROR packet instead.
+
+// TestGBROMSizeForDumpMMM01Offset pins the header position: the menu
+// header sits at (size - 32 KB) + 0x100..0x14F, like a ROM's own header.
+// A header 0x100 bytes further on (at +0x200..0x24F) must not be read
+// as the menu header (0.8.9c read there and fell back to the first
+// game's 512 KB, so a correct 1 MiB Momotarou Collection 2 dump was
+// refused).
+func TestGBROMSizeForDumpMMM01Offset(t *testing.T) {
+	const size = 1024 * 1024
+	build := func(at int) []byte {
+		rom := make([]byte, size)
+		copy(rom[0x104:], gbNintendoLogo[:])
+		rom[0x147] = 0x01
+		rom[0x148] = 0x04 // first game: 512 KB
+		rom[0x14D] = gbHeaderChecksum(rom)
+		copy(rom[at+0x104:], gbNintendoLogo[:])
+		copy(rom[at+0x134:], []byte("MOMOCOL2"))
+		rom[at+0x147] = 0x0D
+		rom[at+0x148] = 0x05 // 1 MiB
+		rom[at+0x149] = 0x03
+		rom[at+0x14D] = gbHeaderChecksum(rom[at:])
+		return rom
+	}
+	if got, ok := gbROMSizeForDump(build(size - 32*1024)); !ok || got != size {
+		t.Fatalf("menu header at +0x100: size = %d,%v want %d,true", got, ok, size)
+	}
+	if got, ok := gbSRAMSizeForDump(build(size - 32*1024)); !ok || got != 32*1024 {
+		t.Fatalf("menu header at +0x100: save = %d,%v want %d,true", got, ok, 32*1024)
+	}
+	if got, ok := gbROMSizeForDump(build(size - 32*1024 + 0x100)); !ok || got != 512*1024 {
+		t.Fatalf("header 0x100 too far on: size = %d,%v want %d,true (start header)", got, ok, 512*1024)
+	}
+}
