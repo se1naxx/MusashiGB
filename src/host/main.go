@@ -185,6 +185,7 @@ type App struct {
 	dumpStartBtn   uintptr
 	dumpSaveBtn    uintptr
 	dumpRestoreBtn uintptr
+	dumpFlashBtn   uintptr // Muppi W1: GB メモリに書く（the restore slot, shown when the plugin writes flash）
 	dumpCancelBtn  uintptr
 	dumpRefreshBtn uintptr
 	dumpPorts      []dumpPortInfo

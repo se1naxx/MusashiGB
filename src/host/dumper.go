@@ -581,8 +581,14 @@ func dumpTick() {
 			title = L("セーブデータの吸い出し")
 		case dumpKindRestore:
 			title = L("セーブデータの書き戻し")
+		case dumpKindFlashPrep, dumpKindFlashWrite:
+			title = L("GB メモリに書く")
 		}
 		msgBox(dumpDialogOwner(), snap.err.Error(), title, MB_ICONERROR)
+		return
+	}
+	if snap.kind == dumpKindFlashPrep || snap.kind == dumpKindFlashWrite {
+		muppiTick(snap)
 		return
 	}
 	if snap.kind == dumpKindSave {

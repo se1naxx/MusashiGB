@@ -41,6 +41,7 @@ const (
 	idDumpCloseBtn   = 1005
 	idDumpSaveBtn    = 1006 // セーブデータの吸い出し (v0.7.3.1)
 	idDumpRestoreBtn = 1007 // セーブデータの書き戻し (v0.7.11)
+	idDumpFlashBtn   = 1008 // GB メモリに書く（Muppi W1、2026-12-18）
 )
 
 var dumpWinClassRegistered bool
@@ -153,6 +154,10 @@ func dumpMeasureTexts(font uintptr, ports []dumpPortInfo) (labelW int, btnW [5]i
 	btnTexts := [5]string{L("ROM吸い出し"), L("セーブ吸い出し"), L("セーブ書き戻し"), L("キャンセル"), L("閉じる")}
 	for i, s := range btnTexts {
 		btnW[i] = dumpTextWidth(hdc, s)
+	}
+	// Slot 2 is shared by restore and "GB メモリに書く" (only one shows).
+	if w := dumpTextWidth(hdc, L("GB メモリに書く")); w > btnW[2] {
+		btnW[2] = w
 	}
 	refreshW = dumpTextWidth(hdc, L("更新"))
 	for _, p := range ports {
@@ -270,6 +275,7 @@ func openDumpWindowFor(plugin *dumperPlugin) {
 	app.dumpStartBtn = dumpMakeCtl("BUTTON", L("ROM吸い出し"), WS_TABSTOP|BS_DEFPUSHBUTTON, lay.Buttons[0], idDumpStartBtn)
 	app.dumpSaveBtn = dumpMakeCtl("BUTTON", L("セーブ吸い出し"), WS_TABSTOP, lay.Buttons[1], idDumpSaveBtn)
 	app.dumpRestoreBtn = dumpMakeCtl("BUTTON", L("セーブ書き戻し"), WS_TABSTOP, lay.Buttons[2], idDumpRestoreBtn)
+	app.dumpFlashBtn = dumpMakeCtl("BUTTON", L("GB メモリに書く"), WS_TABSTOP, lay.Buttons[2], idDumpFlashBtn)
 	app.dumpCancelBtn = dumpMakeCtl("BUTTON", L("キャンセル"), WS_TABSTOP, lay.Buttons[3], idDumpCancelBtn)
 	dumpMakeCtl("BUTTON", L("閉じる"), WS_TABSTOP, lay.Buttons[4], idDumpCloseBtn)
 	dumpRefreshPorts()
@@ -309,6 +315,9 @@ func dumpApplyPluginMode() {
 	show(app.dumpStartBtn, rom)
 	show(app.dumpSaveBtn, save)
 	show(app.dumpRestoreBtn, restore)
+	// GB メモリに書く (Muppi W1) shares the restore slot: shown only
+	// when the plugin writes flash and has no restore button there.
+	show(app.dumpFlashBtn, p != nil && p.hasFlash() && !restore)
 	// The window title follows the plugin (the window is reused
 	// across plugins, so re-set it on every open). A nil plugin
 	// (defensive: openDumpWindowFor always sets one) falls back to
@@ -434,6 +443,10 @@ func dumpRefreshWindow(snap dumpSnapshot) {
 	switch {
 	case snap.done && snap.err == nil && snap.kind == dumpKindSave:
 		status = fmt.Sprintf(L("完了：セーブデータを保存しました（%d バイト）"), snap.received)
+	case snap.done && snap.err == nil && snap.kind == dumpKindFlashPrep:
+		status = L("書き込みの準備ができました（控えを保存しました）")
+	case snap.done && snap.err == nil && snap.kind == dumpKindFlashWrite:
+		status = L("完了：GB メモリに書いて、読み戻しで確かめました")
 	case snap.done && snap.err == nil && snap.kind == dumpKindRestore:
 		status = fmt.Sprintf(L("完了：セーブデータを書き戻しました（%d バイト、確認済み）"), snap.received)
 	case snap.done && snap.err == nil:
@@ -486,6 +499,9 @@ func dumpRefreshWindow(snap dumpSnapshot) {
 	}
 	if app.dumpRestoreBtn != 0 {
 		dumpEnable(app.dumpRestoreBtn, !running && portOK && gbOK)
+	}
+	if app.dumpFlashBtn != 0 {
+		dumpEnable(app.dumpFlashBtn, !running && portOK && gbOK)
 	}
 	if app.dumpCancelBtn != 0 {
 		dumpEnable(app.dumpCancelBtn, running)
@@ -573,6 +589,13 @@ func dumpWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			}
 			dumpPluginBeginRestore(app.dumpPlugin, port)
 			return 0
+		case idDumpFlashBtn:
+			port, ok := dumpPluginPort(hwnd, app.dumpPlugin, L("GB メモリに書く"))
+			if !ok {
+				return 0
+			}
+			muppiBeginPrepare(app.dumpPlugin, port)
+			return 0
 		case idDumpCancelBtn:
 			dumpCancel()
 			return 0
@@ -598,6 +621,7 @@ func dumpWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			app.dumpStartBtn = 0
 			app.dumpSaveBtn = 0
 			app.dumpRestoreBtn = 0
+			app.dumpFlashBtn = 0
 			app.dumpCancelBtn = 0
 			app.dumpRefreshBtn = 0
 			app.dumpPorts = nil
