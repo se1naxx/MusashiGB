@@ -28,6 +28,7 @@ const (
 	muppiWHasMap      = 0x01 // W2; refused by the W1 host
 	muppiWHasDir      = 0x02 // W3; refused by the W1 host
 	muppiWDelete      = 0x04 // delete/replace: erase the whole cart and write it again (rewriteAll)
+	muppiWCustomMenu  = 0x08 // custom menu: whole new flash + map for a cart with no menu (rewriteAll)
 
 	muppiWBlock = 0x20000  // 128 KiB
 	muppiWPage  = 128      // flash page
@@ -51,6 +52,9 @@ type muppiWritePlan struct {
 	mapEntry  [3]byte
 	dirSlot   uint32
 	dirRecord []byte // 512 bytes
+	// Custom menu (2026-12-19): the map's first 128 bytes, whole.
+	// data is the whole 1 MiB flash (block 0 = MUPPI MENU).
+	mapData []byte
 }
 
 // muppiPlanMinStructSize is the smallest MuppiWritePlan structSize
