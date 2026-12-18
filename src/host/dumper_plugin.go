@@ -174,6 +174,9 @@ type dumperRunCtx struct {
 	// dumpPluginRun resolves it per kind with dumpEffectiveSystem
 	// and passes it as DumperCart.system.
 	system string
+	// menuDir, when set, is the map/ folder where a dumped GB
+	// Memory menu block is kept at dump time (muppiKeepMenu).
+	menuDir string
 }
 
 // newDumperHost builds the callback host for one dump session. The
@@ -911,6 +914,27 @@ func dumpPluginRun(ctx context.Context, call dumperCaller, p *dumperPlugin, port
 			return
 		}
 		rc.log("dump plugin: saved %s (%d bytes, title %q)", path, len(rom), title)
+		// GB Memory: keep the menu block (+map) in the map/
+		// folder at dump time, for a later delete/replace that
+		// must erase sector 0. Keeping it must not fail the dump.
+		if rc.menuDir != "" && isGBMemoryMenuDump(rom) {
+			var mapData []byte
+			if p.hasMap() {
+				cart := dumperCartForSystem(nil, 0, "gb")
+				if md, err := dumperCallBuf(muppiMapSize, func(buf []byte) (int, error) {
+					return call.dumpMap(host, sess, cart, buf)
+				}); err == nil && len(md) == muppiMapSize {
+					mapData = md
+				} else {
+					rc.log("dump plugin: menu map read failed, keeping menu only: %v", err)
+				}
+			}
+			if kept, err := muppiKeepMenu(rom, mapData, rc.menuDir, time.Now()); err != nil {
+				rc.log("dump plugin: keeping GB Memory menu failed: %v", err)
+			} else {
+				rc.log("dump plugin: kept GB Memory menu %s", kept)
+			}
+		}
 		sink.setDone(path, title, nil)
 	}
 }

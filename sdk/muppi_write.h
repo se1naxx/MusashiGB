@@ -20,6 +20,9 @@
 
 #define MUPPI_W_HAS_MAP 0x01u   /* W2：地図（W1 の本体は断る） */
 #define MUPPI_W_HAS_DIR 0x02u   /* W3：ディレクトリ（W1 の本体は断る） */
+#define MUPPI_W_DELETE  0x04u   /* 削除/書き換え：消去が要る。本体は
+                                 * 仮想計画だけ作り、実カート消去は断る
+                                 * （2026-12-18、消去の口は別決定） */
 
 #define MUPPI_W_BLOCK 0x20000u  /* 128 KB */
 #define MUPPI_W_PAGE  128u

@@ -603,7 +603,8 @@ func dumpStartPluginKind(plugin *dumperPlugin, portName string, kind dumpKind, e
 		// drivers pass it as DumperCart.system (ROM dumps use it
 		// as-is; save/clock/restore only when it matches the
 		// loaded ROM).
-		system: system,
+		system:  system,
+		menuDir: muppiBackupDir(app.exeDir),
 	}
 	call := newDumperWindowsCaller(plugin)
 	go dumpPluginRun(ctx, call, plugin, portName, kind, expectedSize, romPath, destPath, header, restoreData, saveLock, rc)
