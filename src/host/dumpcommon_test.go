@@ -641,12 +641,17 @@ func TestGBMemoryMenuDump(t *testing.T) {
 	if got, ok := gbSRAMSizeForDump(menu); !ok || got != 128*1024 {
 		t.Fatalf("GB Memory save size = %d,%v want 128 KiB", got, ok)
 	}
+	// The menu Muppi writes (tools/muppi_menu in etc_Plug-in) counts too.
+	if !isGBMemoryMenuDump(build(1024*1024, "MUPPI MENU", 0x19, 0x02)) {
+		t.Fatal("Muppi menu dump not recognised")
+	}
 	// Not GB Memory: each rule on its own keeps the header's sizes.
 	for name, rom := range map[string][]byte{
 		"short dump (128 KiB, menu only)": build(128*1024, "NP M-MENU  MENU", 0x19, 0x02),
 		"other title":                     build(1024*1024, "POKEMON YELLOW", 0x19, 0x02),
 		"not MBC5":                        build(1024*1024, "NP M-MENU  MENU", 0x13, 0x02),
 		"header says 1 MiB":               build(1024*1024, "NP M-MENU  MENU", 0x19, 0x05),
+		"Muppi menu, 128 KiB only":        build(128*1024, "MUPPI MENU", 0x19, 0x02),
 	} {
 		if isGBMemoryMenuDump(rom) {
 			t.Fatalf("%s: wrongly taken as GB Memory", name)
