@@ -1,0 +1,117 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// gbmemFlash is a fake GB Memory flash with the menu (128 KiB) in
+// block 0, a game in blocks 1-2, block 3 taken, blocks 4-7 free.
+func gbmemFlash() *fakeFlashCaller {
+	f := newFakeFlashCaller()
+	for i := 0; i < 0x80000; i++ {
+		f.flash[i] = byte(i * 7)
+	}
+	h := f.flash
+	copy(h[0x104:], gbNintendoLogo[:])
+	copy(h[0x134:], []byte("NP M-MENU  MENU"))
+	h[0x147], h[0x148], h[0x149] = 0x19, 0x02, 0x00
+	h[0x14D] = gbHeaderChecksum(h)
+	return f
+}
+
+func testROM(size int, title string) []byte {
+	rom := make([]byte, size)
+	for i := range rom {
+		rom[i] = byte(i ^ 0x3C)
+	}
+	for i := 0x100; i < 0x150; i++ {
+		rom[i] = 0
+	}
+	copy(rom[0x104:], gbNintendoLogo[:])
+	copy(rom[0x134:], []byte(title))
+	rom[0x148] = 0x00
+	rom[0x14D] = gbHeaderChecksum(rom)
+	return rom
+}
+
+func TestMuppiFindFree(t *testing.T) {
+	f := gbmemFlash()
+	if s, ok := muppiFindFree(f.flash, 32*1024); !ok || s != 0x80000 {
+		t.Fatalf("32 KiB: %X,%v want 80000 (block 3 is taken)", s, ok)
+	}
+	if s, ok := muppiFindFree(f.flash, 0x40001); !ok || s != 0x80000 {
+		t.Fatalf("3 blocks: %X,%v want 80000", s, ok)
+	}
+	if _, ok := muppiFindFree(f.flash, 0x80001); ok {
+		t.Fatal("5 blocks do not fit in 4 free blocks")
+	}
+	f.flash[0xA0000+5] = 0x00 // block 5 taken: a 2-block ROM fits only at 6-7
+	if s, ok := muppiFindFree(f.flash, 0x20001); !ok || s != 0xC0000 {
+		t.Fatalf("2 blocks around a taken block: %X,%v want C0000", s, ok)
+	}
+}
+
+func TestMuppiPrepareAndWrite(t *testing.T) {
+	dir := t.TempDir()
+	host := newDumperHost(context.Background(), &recDumperSink{})
+	f := gbmemFlash()
+	before := append([]byte(nil), f.flash...)
+	rom := testROM(32*1024, "TETRIS")
+	prep, err := muppiPrepare(f, flashPlugin(), 1, host, rom, "tetris.gb", dir, time.Date(2026, 12, 18, 22, 30, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.writes != 0 {
+		t.Fatal("prepare must not write")
+	}
+	if got, _ := os.ReadFile(prep.backupROM); !bytes.Equal(got, before) {
+		t.Fatal("backup of the flash differs from the cart")
+	}
+	if filepath.Base(prep.backupROM) != "gbmem-20261218-223000.gb" || prep.backupMap == "" {
+		t.Fatalf("backup names: %s %s", prep.backupROM, prep.backupMap)
+	}
+	if prep.plan.flashStart != 0x80000 || prep.plan.firstBlock != 4 || prep.plan.blockCount != 1 || prep.plan.title != "TETRIS" {
+		t.Fatalf("plan: %+v", prep.plan)
+	}
+	if err := muppiWriteW1(f, flashPlugin(), 1, host, prep.plan); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(f.flash[0x80000:0x88000], rom) || !bytes.Equal(f.flash[:0x80000], before[:0x80000]) {
+		t.Fatal("the ROM must land in block 4 only")
+	}
+}
+
+func TestMuppiPrepareRefuses(t *testing.T) {
+	dir := t.TempDir()
+	host := newDumperHost(context.Background(), &recDumperSink{})
+	// Not a GB Memory menu cart.
+	f := newFakeFlashCaller()
+	if _, err := muppiPrepare(f, flashPlugin(), 1, host, testROM(32*1024, "TETRIS"), "", dir, time.Now()); err == nil {
+		t.Fatal("a cart that is not a GB Memory menu cart must be refused")
+	}
+	// Bad source ROM header.
+	g := gbmemFlash()
+	bad := testROM(32*1024, "TETRIS")
+	bad[0x14D] ^= 1
+	if _, err := muppiPrepare(g, flashPlugin(), 1, host, bad, "", dir, time.Now()); err == nil {
+		t.Fatal("a ROM with a bad header must be refused")
+	}
+	// Too big for the free blocks.
+	if _, err := muppiPrepare(g, flashPlugin(), 1, host, testROM(muppiMaxROM+0x8000, "BIG"), "", dir, time.Now()); err == nil {
+		t.Fatal("a ROM larger than blocks 3-7 must be refused")
+	}
+	// A dumper without writeFlash.
+	p := flashPlugin()
+	p.funcs[6] = false
+	if _, err := muppiPrepare(g, p, 1, host, testROM(32*1024, "TETRIS"), "", dir, time.Now()); err == nil {
+		t.Fatal("a dumper without writeFlash must be refused")
+	}
+	if g.writes != 0 || f.writes != 0 {
+		t.Fatal("refusals must not write")
+	}
+}

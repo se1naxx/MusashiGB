@@ -41,6 +41,14 @@ func setLanguage(l int) {
 }
 
 var trEN = map[string]string{
+	"GB メモリに書く ROM を選ぶ": "Choose the ROM to write to GB Memory",
+	"GB メモリに書く":         "Write to GB Memory",
+	"GB メモリに「%s」を書きました。読み戻しで全部のバイトが合うことも確かめました。\n地図はまだ書いていないので、メニューにはまだ出ません。": "Wrote \"%s\" to GB Memory, and every byte matched on reading back.\nThe map is not written yet, so it does not appear in the menu yet.",
+	"地図：読めなかったので控えはありません": "Map: could not be read, so there is no backup of it",
+	"地図の控え：%s": "Map backup: %s",
+	"GB メモリカートリッジに書き込みます。\n\nROM：%s（%s）\n書く場所：ブロック %d から %d ブロック（番地 0x%X、%d バイト）\n\n控え（今のカートの中身）を保存しました：\n%s\n%s\n\n書くのは空いているブロックだけです。消すことも、やり直すこともしません。書いたあと読み直して確かめ、違えばそこで止めます。\n地図は書かないので、書いたゲームはまだメニューに出ません。\n\n書き込みますか？": "This writes to the GB Memory cartridge.\n\nROM: %s (%s)\nWhere: from block %d, %d block(s) (address 0x%X, %d bytes)\n\nBackup of the cart as it is now:\n%s\n%s\n\nOnly free blocks are written. Nothing is erased or retried. It reads back to check and stops at the first mismatch.\nThe map is not written, so the new game does not appear in the menu yet.\n\nWrite now?",
+	"書き込みの準備ができました（控えを保存しました）":  "Ready to write (backup saved)",
+	"完了：GB メモリに書いて、読み戻しで確かめました": "Done: written to GB Memory and verified by reading back",
 	"グリーン（BGB風）":              "Green (BGB style)",
 	"オリジナル（初代の黄緑）":            "Original (DMG pea green)",
 	"グレー":                     "Grey",
