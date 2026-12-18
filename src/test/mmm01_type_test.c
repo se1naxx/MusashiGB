@@ -22,7 +22,14 @@ static uint32_t fSize(EmuCartCtx *c) { (void)c; return 0x2000; }
 static uint32_t fSave(EmuCartCtx *c, uint8_t *b, uint32_t m) { (void)c; (void)b; (void)m; return 0; }
 static int fLoad(EmuCartCtx *c, const uint8_t *b, uint32_t s) { (void)c; (void)b; (void)s; return 1; }
 
+static const uint8_t logo[48] = {
+    0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B, 0x03, 0x73, 0x00, 0x83, 0x00, 0x0C, 0x00, 0x0D,
+    0x00, 0x08, 0x11, 0x1F, 0x88, 0x89, 0x00, 0x0E, 0xDC, 0xCC, 0x6E, 0xE6, 0xDD, 0xDD, 0xD9, 0x99,
+    0xBB, 0xBB, 0x67, 0x63, 0x6E, 0x0E, 0xEC, 0xCC, 0xDD, 0xDC, 0x99, 0x9F, 0xBB, 0xB9, 0x33, 0x3E,
+};
+
 static void header(uint8_t *h, uint8_t type) {
+    memcpy(h + 0x104, logo, sizeof logo);
     h[0x147] = type;
     uint8_t x = 0;
     for (int i = 0x134; i < 0x14D; i++) x = (uint8_t)(x - h[i] - 1);
@@ -42,6 +49,12 @@ int main(void) {
     CHECK(emu_cart_attach(&api), "attach");
     CHECK(emu_load_rom(r, sizeof r), "load");
     CHECK(g.mbc == MBC_EXT && inits > 0, "MMM01 menu header: extension owns the cart (mbc=%d)", g.mbc);
+
+    r[sizeof r - 0x8000 + 0x104] ^= 1;      /* bad menu logo: the start header wins (same as the host) */
+    inits = 0;
+    CHECK(emu_load_rom(r, sizeof r), "load logo");
+    CHECK(g.mbc == 1 && inits == 0, "bad menu logo: MBC1 (mbc=%d)", g.mbc);
+    r[sizeof r - 0x8000 + 0x104] ^= 1;
 
     r[sizeof r - 0x8000 + 0x14D] ^= 1;      /* bad menu checksum: the start header wins */
     inits = 0;
