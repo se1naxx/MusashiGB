@@ -17,6 +17,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -248,6 +249,35 @@ func gbROMSize(data []byte) (int, bool) {
 	return 32 * 1024 << code, true
 }
 
+// gbMemoryMenuDumpSize is the whole flash of a GB Memory cartridge
+// (G-MMC1, Nintendo Power): 1 MiB, and its save is 128 KiB.
+const (
+	gbMemoryMenuDumpSize = 1024 * 1024
+	gbMemorySaveSize     = 128 * 1024
+)
+
+// isGBMemoryMenuDump reports whether data is a whole GB Memory
+// cartridge dumped with its menu: the header at the start is the
+// menu's (title starting with "NP M-MENU", an MBC5 type, ROM size
+// code 128 KiB) and the dump is exactly 1 MiB. The menu header
+// describes only the menu, so without this the 1 MiB dump would be
+// refused as "longer than the header says". Interim rule (agreed with
+// Muse, 2026-12-18): a GB Memory cartridge with a single game and no
+// menu has the game's own header at the start and is not recognised
+// here; the plugin will report the cartridge kind in a later API.
+func isGBMemoryMenuDump(data []byte) bool {
+	if len(data) != gbMemoryMenuDumpSize {
+		return false
+	}
+	if !bytes.HasPrefix(data[0x134:0x143], []byte("NP M-MENU")) {
+		return false
+	}
+	if t := data[0x147]; t < 0x19 || t > 0x1E {
+		return false
+	}
+	return data[0x148] == 0x02
+}
+
 // gbSRAMSizeForDump returns the expected save (SRAM) size for a
 // dumped ROM. For MMM01 cartridges (types 0x0B-0x0D), the header at
 // the start of the ROM belongs to the first game (e.g. Dengeki 2,
@@ -258,6 +288,9 @@ func gbROMSize(data []byte) (int, bool) {
 // and header checksum match; otherwise the start header's size is
 // used. Same rule as gbROMSizeForDump.
 func gbSRAMSizeForDump(data []byte) (int, bool) {
+	if isGBMemoryMenuDump(data) {
+		return gbMemorySaveSize, true
+	}
 	sz, ok := gbSRAMSize(data)
 	if !ok {
 		return 0, false
@@ -294,6 +327,9 @@ func gbSRAMSizeForDump(data []byte) (int, bool) {
 // match, so a corrupt dump cannot smuggle in a wrong size; otherwise
 // the start header's size is used.
 func gbROMSizeForDump(data []byte) (int, bool) {
+	if isGBMemoryMenuDump(data) {
+		return gbMemoryMenuDumpSize, true
+	}
 	sz, ok := gbROMSize(data)
 	if !ok {
 		return 0, false

@@ -617,3 +617,43 @@ func TestGBROMSizeForDumpMMM01Offset(t *testing.T) {
 		t.Fatalf("header 0x100 too far on: size = %d,%v want %d,true (start header)", got, ok, 512*1024)
 	}
 }
+
+// GB Memory with its menu: the 1 MiB whole-flash dump and the 128 KiB
+// save are accepted from the menu header (interim rule, 2026-12-18).
+func TestGBMemoryMenuDump(t *testing.T) {
+	build := func(size int, title string, typ, romCode byte) []byte {
+		rom := make([]byte, size)
+		copy(rom[0x104:], gbNintendoLogo[:])
+		copy(rom[0x134:], []byte(title))
+		rom[0x147] = typ
+		rom[0x148] = romCode
+		rom[0x149] = 0x00
+		rom[0x14D] = gbHeaderChecksum(rom)
+		return rom
+	}
+	menu := build(1024*1024, "NP M-MENU  MENU", 0x19, 0x02)
+	if !isGBMemoryMenuDump(menu) {
+		t.Fatal("GB Memory menu dump not recognised")
+	}
+	if got, ok := gbROMSizeForDump(menu); !ok || got != 1024*1024 {
+		t.Fatalf("GB Memory ROM size = %d,%v want 1 MiB", got, ok)
+	}
+	if got, ok := gbSRAMSizeForDump(menu); !ok || got != 128*1024 {
+		t.Fatalf("GB Memory save size = %d,%v want 128 KiB", got, ok)
+	}
+	// Not GB Memory: each rule on its own keeps the header's sizes.
+	for name, rom := range map[string][]byte{
+		"short dump (128 KiB, menu only)": build(128*1024, "NP M-MENU  MENU", 0x19, 0x02),
+		"other title":                     build(1024*1024, "POKEMON YELLOW", 0x19, 0x02),
+		"not MBC5":                        build(1024*1024, "NP M-MENU  MENU", 0x13, 0x02),
+		"header says 1 MiB":               build(1024*1024, "NP M-MENU  MENU", 0x19, 0x05),
+	} {
+		if isGBMemoryMenuDump(rom) {
+			t.Fatalf("%s: wrongly taken as GB Memory", name)
+		}
+	}
+	short := build(128*1024, "NP M-MENU  MENU", 0x19, 0x02)
+	if got, ok := gbROMSizeForDump(short); !ok || got != 128*1024 {
+		t.Fatalf("menu-only 128 KiB dump: size = %d,%v want 128 KiB (header)", got, ok)
+	}
+}
