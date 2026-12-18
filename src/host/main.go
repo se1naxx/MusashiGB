@@ -67,6 +67,7 @@ const (
 	idPluginBase       = 500
 	idPluginDir        = 590
 	idPluginInfo       = 591 // プラグイン情報... (all four sections, 0.8.3)
+	idMuppi            = 592 // ムッピー（GB メモリの書き込み）... (2026-12-18)
 	idKeys             = 600
 	idAbout            = 601
 	idRecentBase       = 700
@@ -193,7 +194,9 @@ type App struct {
 	// dumper plugins (dumper API v1, 0.8.3): loaded plugins/dumper_*.dll
 	// and the plugin the dump window is showing (nil = built-in).
 	dumperPlugins []*dumperPlugin
-	dumperErrs    []string // loadDumperPlugins errs (DLLs not loaded as dumpers)
+	muppi         *muppiTool // plugins/muppi.dll (a tool), nil when absent
+	muppiErr      string     // why muppi.dll was not loaded ("" = not there or loaded)
+	dumperErrs    []string   // loadDumperPlugins errs (DLLs not loaded as dumpers)
 	dumpPlugin    *dumperPlugin
 	// filter plugins (filter API v1, 0.8.6): loaded
 	// plugins/filter_*.dll, their variants in menu order, and the
@@ -326,6 +329,15 @@ func main() {
 	// version, missing export, not a DLL at all) is logged with its
 	// reason, one line each, and the host keeps running (robustness:
 	// an unknown DLL must never break the emulator).
+	// Muppi (GB Memory write tool, 2026-12-18): plugins/muppi.dll is a
+	// tool, not a core; loadPlugins skips it and it is loaded here.
+	if t, err := loadMuppiTool(filepath.Join(app.exeDir, "plugins")); err != nil {
+		app.muppiErr = "muppi.dll: " + err.Error()
+		logf("muppi: %v", err)
+	} else if t != nil {
+		app.muppi = t
+		logf("muppi: muppi.dll %s", t.version)
+	}
 	app.dumperPlugins, errs = loadDumperPlugins(filepath.Join(app.exeDir, "plugins"))
 	app.dumperErrs = errs
 	for _, p := range app.dumperPlugins {
@@ -659,6 +671,9 @@ func buildMenu() uintptr {
 		addItem(pl, idPluginBase+i, fmt.Sprintf("%s  [%s]  %s", p.Name, strings.Join(p.Exts, ", "), filepath.Base(p.Path)))
 	}
 	addSep(pl)
+	if app.muppi != nil {
+		addItem(pl, idMuppi, L("ムッピー（GB メモリの書き込み）..."))
+	}
 	addItem(pl, idPluginInfo, L("プラグイン情報..."))
 	addItem(pl, idPluginDir, L("plugins フォルダを開く"))
 	addSub(bar, pl, L("プラグイン(&L)"))
@@ -1892,8 +1907,16 @@ func command(id int) {
 	case id >= idPluginBase && id < idPluginBase+len(app.plugins):
 		p := app.plugins[id-idPluginBase]
 		msgBox(app.hwnd, fmt.Sprintf(L("%s\n\nファイル: %s\n対応拡張子: %s"), p.Name, p.Path, strings.Join(p.Exts, ", ")), L("プラグイン情報"), MB_ICONINFORMATION)
+	case id == idMuppi:
+		muppiOpenWindow(app.muppi)
 	case id == idPluginInfo:
-		msgBox(app.hwnd, pluginInfoFrom(app.plugins, app.cartExts, app.cartExt, app.dumperPlugins, app.filterPlugins, app.pluginErrs, app.cartExtErrs, app.dumperErrs, app.filterErrs), L("プラグイン情報"), MB_ICONINFORMATION)
+		info := pluginInfoFrom(app.plugins, app.cartExts, app.cartExt, app.dumperPlugins, app.filterPlugins, app.pluginErrs, app.cartExtErrs, app.dumperErrs, app.filterErrs)
+		if app.muppi != nil {
+			info += "\n\n" + L("道具") + "\n  muppi.dll  " + L("ムッピー") + " " + app.muppi.version
+		} else if app.muppiErr != "" {
+			info += "\n\n" + L("道具（読み込まなかったもの）") + "\n  " + app.muppiErr
+		}
+		msgBox(app.hwnd, info, L("プラグイン情報"), MB_ICONINFORMATION)
 	case id == idKeys:
 		msgBox(app.hwnd, keysHelp(), L("操作方法"), MB_ICONINFORMATION)
 	case id == idAbout:

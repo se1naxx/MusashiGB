@@ -443,6 +443,8 @@ func dumpRefreshWindow(snap dumpSnapshot) {
 	switch {
 	case snap.done && snap.err == nil && snap.kind == dumpKindSave:
 		status = fmt.Sprintf(L("完了：セーブデータを保存しました（%d バイト）"), snap.received)
+	case snap.done && snap.kind == dumpKindMuppi:
+		status = L("ムッピーの頼みごとが終わりました（結果はムッピーの窓に出ます）")
 	case snap.done && snap.err == nil && snap.kind == dumpKindFlashPrep:
 		status = L("書き込みの準備ができました（控えを保存しました）")
 	case snap.done && snap.err == nil && snap.kind == dumpKindFlashWrite:

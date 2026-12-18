@@ -1,0 +1,304 @@
+//go:build windows
+
+// Muppi as a tool in the Plugins menu (2026-12-18, Rico: Claude makes
+// the host side, Muse the Muppi side). muppi.dll is not an emulation
+// core: loadPlugins skips it and loadMuppiTool loads it here.
+//
+// Before MuppiPreview the host registers its MuppiWriter
+// (sdk/muppi_write.h, etc_Plug-in include/muppi_write.h) with
+// muppi_set_write_callback. Muppi's window runs on its own thread
+// (MuppiPreview does not return until the window closes), so the host
+// window, the game and dumpTick keep running. The callbacks run on
+// Muppi's thread and are synchronous: Muppi waits for the answer and
+// shows it itself. Each one uses the dump session (dumpKindMuppi), so
+// the dump window shows the progress and a second job cannot start
+// on the same port at the same time.
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+type muppiTool struct {
+	dll       *syscall.DLL
+	preview   *syscall.Proc
+	setWriter *syscall.Proc
+	version   string
+	open      int32 // 1 while the Muppi window is open
+}
+
+// muppiWriterC is MuppiWriter on 64-bit Windows: structSize (4), pad
+// (4), user, submit, portName, readCart, readBackup (8 each) = 48.
+type muppiWriterC struct {
+	structSize uint32
+	_          uint32
+	user       uintptr
+	submit     uintptr
+	portName   uintptr
+	readCart   uintptr
+	readBackup uintptr
+}
+
+var pMuppiGetActiveWindow = user32.NewProc("GetActiveWindow")
+
+var (
+	muppiWriterMem  muppiWriterC // a package variable: never moved by the GC
+	muppiWriterOnce sync.Once
+)
+
+// loadMuppiTool loads plugins/muppi.dll when it is there. A DLL that
+// is not Muppi (missing exports) is refused with a reason; the host
+// keeps running either way.
+func loadMuppiTool(dir string) (*muppiTool, error) {
+	var path string
+	for _, f := range dllFilesInDir(dir, "muppi") {
+		if isMuppiDLLName(filepath.Base(f)) {
+			path = f
+		}
+	}
+	if path == "" {
+		return nil, nil
+	}
+	dll, err := syscall.LoadDLL(path)
+	if err != nil {
+		return nil, err
+	}
+	t := &muppiTool{dll: dll}
+	if t.preview, err = dll.FindProc("MuppiPreview"); err != nil {
+		dll.Release()
+		return nil, errors.New(L("ムッピーの窓を開く関数（MuppiPreview）がありません"))
+	}
+	if t.setWriter, err = dll.FindProc("muppi_set_write_callback"); err != nil {
+		dll.Release()
+		return nil, errors.New(L("本体の口を渡す関数（muppi_set_write_callback）がありません"))
+	}
+	if v, err := dll.FindProc("muppi_version"); err == nil {
+		r, _, _ := v.Call()
+		t.version = cstr(r)
+	}
+	return t, nil
+}
+
+// muppiOpenWindow opens Muppi on its own OS thread (once at a time).
+func muppiOpenWindow(t *muppiTool) {
+	if t == nil || !atomic.CompareAndSwapInt32(&t.open, 0, 1) {
+		return
+	}
+	muppiWriterOnce.Do(func() {
+		muppiWriterMem = muppiWriterC{
+			structSize: uint32(unsafe.Sizeof(muppiWriterC{})),
+			submit:     syscall.NewCallback(muppiCbSubmit),
+			portName:   syscall.NewCallback(muppiCbPortName),
+			readCart:   syscall.NewCallback(muppiCbReadCart),
+			readBackup: syscall.NewCallback(muppiCbReadBackup),
+		}
+	})
+	owner := app.hwnd
+	go func() {
+		defer atomic.StoreInt32(&t.open, 0)
+		defer logPanic("muppi window")
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		t.setWriter.Call(uintptr(unsafe.Pointer(&muppiWriterMem)))
+		logf("muppi: window opened (%s)", t.version)
+		t.preview.Call(owner, 0, 0, 1)
+		logf("muppi: window closed")
+	}()
+}
+
+// muppiDumper picks the dumper Muppi works through: the first loaded
+// dumper plugin that can write flash, with the port last chosen in
+// the dump window.
+func muppiDumper() (*dumperPlugin, string, error) {
+	for _, p := range app.dumperPlugins {
+		if p != nil && p.hasFlash() && p.hasRom() {
+			port := app.cfg.DumpPort
+			if p.hasPort() && port == "" {
+				return nil, "", errors.New("吸い出し機のポートが決まっていません。先に「ROM吸い出し」の窓でポートを選んでください")
+			}
+			return p, port, nil
+		}
+	}
+	return nil, "", errors.New("書き込みに対応した吸い出し機（チビなど）が plugins にありません")
+}
+
+// muppiRun runs one job for Muppi in a dump session, on the calling
+// (Muppi) thread, and waits for it.
+func muppiRun(job func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error) error {
+	p, port, err := muppiDumper()
+	if err != nil {
+		return err
+	}
+	ctx, ok := dumpSessionBegin(port, dumpKindMuppi, 0, "", "", nil)
+	if !ok {
+		return errors.New("ほかの吸い出しや書き込みが動いています。終わってからもう一度試してください")
+	}
+	host := newDumperHost(ctx, &dumpSess)
+	call := newDumperWindowsCaller(p)
+	sess, err := call.open(host, port)
+	if err == nil {
+		err = job(call, p, sess, host)
+		call.close(sess)
+	}
+	dumpSess.setDone("", "", err)
+	return err
+}
+
+// muppiCPut writes s as UTF-8 into a C buffer of cap bytes (NUL-ended).
+func muppiCPut(buf, cap uintptr, s string) {
+	if buf == 0 || cap == 0 {
+		return
+	}
+	b := []byte(s)
+	if uintptr(len(b)) > cap-1 {
+		b = b[:cap-1]
+	}
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(buf)), cap)
+	copy(dst, b)
+	dst[len(b)] = 0
+}
+
+// muppiFail is a negative C int return with the reason in message.
+func muppiFail(msg, cap uintptr, err error) uintptr {
+	muppiCPut(msg, cap, err.Error())
+	return uintptr(uint32(0xFFFFFFFF)) // -1 as a C int
+}
+
+func muppiCbPortName(user, out, cap uintptr) uintptr {
+	_, port, err := muppiDumper()
+	if err != nil || port == "" {
+		return 0
+	}
+	muppiCPut(out, cap, port)
+	return 1
+}
+
+// muppiReadInto reads with job and copies the bytes to Muppi's buffer.
+func muppiReadInto(buf, cap, size, msg, mcap uintptr, read func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) ([]byte, error)) uintptr {
+	var data []byte
+	err := muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
+		var e error
+		data, e = read(call, p, sess, host)
+		return e
+	})
+	if err != nil {
+		return muppiFail(msg, mcap, err)
+	}
+	if uintptr(len(data)) > cap {
+		return muppiFail(msg, mcap, fmt.Errorf("ムッピーの置き場所が足りません（%d バイト）", len(data)))
+	}
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(buf)), cap), data)
+	if size != 0 {
+		*(*uint32)(unsafe.Pointer(size)) = uint32(len(data))
+	}
+	return 0
+}
+
+func muppiReadFlash(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) ([]byte, error) {
+	return dumperCallBuf(muppiWEnd, func(b []byte) (int, error) {
+		return call.dumpRom(host, sess, dumperCartForSystem(nil, 0, "gb"), b)
+	})
+}
+
+func muppiCbReadCart(user, buf, cap, size, msg, mcap uintptr) uintptr {
+	return muppiReadInto(buf, cap, size, msg, mcap, muppiReadFlash)
+}
+
+func muppiCbReadBackup(user, kind, buf, cap, size, msg, mcap uintptr) uintptr {
+	return muppiReadInto(buf, cap, size, msg, mcap, func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) ([]byte, error) {
+		switch uint32(kind) {
+		case 0: // MUPPI_BK_ROM
+			return muppiReadFlash(call, p, sess, host)
+		case 1: // MUPPI_BK_SAVE
+			return dumperCallBuf(gbMemorySaveSize, func(b []byte) (int, error) {
+				return call.dumpSave(host, sess, dumperCartForSystem(nil, gbMemorySaveSize, "gb"), b)
+			})
+		case 2: // MUPPI_BK_MAP
+			if !p.hasMap() {
+				return nil, errors.New("この吸い出し機は地図を読めません")
+			}
+			return dumperCallBuf(256, func(b []byte) (int, error) {
+				return call.dumpMap(host, sess, dumperCartForSystem(nil, 0, "gb"), b)
+			})
+		}
+		return nil, fmt.Errorf("知らない控えの種類です（%d）", uint32(kind))
+	})
+}
+
+// muppiPlanFromC copies a MuppiWritePlan (64-bit layout: version 0,
+// structSize 4, flags 8, flashStart 12, flashLen 16, data 24,
+// firstBlock 32, blockCount 36, title 40) into Go memory.
+func muppiPlanFromC(ptr uintptr) (*muppiWritePlan, error) {
+	if ptr == 0 {
+		return nil, errors.New("書き込み計画がありません")
+	}
+	u32 := func(off uintptr) uint32 { return *(*uint32)(unsafe.Pointer(ptr + off)) }
+	pl := &muppiWritePlan{version: u32(0), structSize: u32(4), flags: u32(8), flashStart: u32(12), flashLen: u32(16)}
+	if pl.structSize < muppiPlanMinStructSize {
+		return pl, nil // validateMuppiW1 refuses it
+	}
+	pl.firstBlock, pl.blockCount = u32(32), u32(36)
+	data := *(*uintptr)(unsafe.Pointer(ptr + 24))
+	if data != 0 && pl.flashLen > 0 && pl.flashLen <= muppiWEnd {
+		pl.data = append([]byte(nil), unsafe.Slice((*byte)(unsafe.Pointer(data)), pl.flashLen)...)
+	}
+	pl.title = cstr(*(*uintptr)(unsafe.Pointer(ptr + 40)))
+	return pl, nil
+}
+
+// muppiCbSubmit: check the plan, keep the backups, ask, write, verify.
+// Synchronous: Muppi waits and shows the answer itself.
+func muppiCbSubmit(user, planPtr, msg, mcap uintptr) uintptr {
+	plan, err := muppiPlanFromC(planPtr)
+	if err == nil {
+		err = validateMuppiW1(plan)
+	}
+	if err != nil {
+		return muppiFail(msg, mcap, err)
+	}
+	var prep *muppiPrepared
+	var same bool
+	err = muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
+		var e error
+		prep, same, e = muppiPrepareForPlan(call, p, sess, host, plan, filepath.Join(app.exeDir, "backups"), time.Now())
+		return e
+	})
+	if err != nil {
+		return muppiFail(msg, mcap, err)
+	}
+	if same {
+		muppiCPut(msg, mcap, "同じ中身がもう書いてあるので、書きませんでした")
+		return 0
+	}
+	mapLine := L("地図：読めなかったので控えはありません")
+	if prep.backupMap != "" {
+		mapLine = fmt.Sprintf(L("地図の控え：%s"), prep.backupMap)
+	}
+	text := fmt.Sprintf(L("ムッピーの計画で、GB メモリカートリッジに書き込みます。\n\nゲーム：%s\n書く場所：ブロック %d から %d ブロック（番地 0x%X、%d バイト）\n\n控え（今のカートの中身）を保存しました：\n%s\n%s\n\n書くのは空いている所だけです。消すことも、やり直すこともしません。書いたあと読み直して確かめ、違えばそこで止めます。\n\n書き込みますか？"),
+		plan.title, plan.firstBlock, plan.blockCount, plan.flashStart, plan.flashLen, prep.backupROM, mapLine)
+	// Owner: Muppi's active window on this (Muppi's) thread, so the
+	// question comes up in front of Muppi.
+	owner, _, _ := pMuppiGetActiveWindow.Call()
+	if !msgBoxYesNo(owner, text, L("GB メモリに書く — ムッピー")) {
+		return muppiFail(msg, mcap, errors.New("書き込みを取りやめました。何も書いていません"))
+	}
+	err = muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
+		return muppiWriteW1(call, p, sess, host, plan)
+	})
+	if err != nil {
+		logf("muppi: write failed: %v", err)
+		return muppiFail(msg, mcap, err)
+	}
+	logf("muppi: wrote %q at 0x%X (%d bytes, verified)", plan.title, plan.flashStart, plan.flashLen)
+	muppiCPut(msg, mcap, fmt.Sprintf("書いて、読み戻しで全部のバイトが合うことを確かめました。控え：%s", prep.backupROM))
+	return 0
+}

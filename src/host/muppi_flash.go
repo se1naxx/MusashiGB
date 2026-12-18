@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -91,25 +92,23 @@ type muppiPrepared struct {
 	sourcePath string
 }
 
-// muppiPrepare runs on an open session: read the whole flash and the
-// map, keep them in backupDir, and plan rom into the first free
-// blocks. It never writes to the cart.
-func muppiPrepare(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, rom []byte, sourcePath, backupDir string, now time.Time) (*muppiPrepared, error) {
-	if err := muppiCheckSourceROM(rom); err != nil {
-		return nil, err
-	}
+// muppiReadAndKeep reads the whole flash and the map on an open
+// session and writes both to backupDir (the 控え). It checks that the
+// cart reads as a GB Memory cartridge with its menu. Nothing is
+// written to the cart.
+func muppiReadAndKeep(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, backupDir string, now time.Time) ([]byte, *muppiPrepared, error) {
 	if p == nil || !p.hasFlash() || !p.hasRom() {
-		return nil, errors.New("この吸い出し機は書き込みに対応していません")
+		return nil, nil, errors.New("この吸い出し機は書き込みに対応していません")
 	}
 	cart := dumperCartForSystem(nil, 0, "gb")
 	flash, err := dumperCallBuf(muppiWEnd, func(buf []byte) (int, error) {
 		return call.dumpRom(host, sess, cart, buf)
 	})
 	if err != nil {
-		return nil, fmt.Errorf("カートを読めなかったため、書き込みの準備をやめました: %w", err)
+		return nil, nil, fmt.Errorf("カートを読めなかったため、書き込みの準備をやめました: %w", err)
 	}
 	if !isGBMemoryMenuDump(flash) {
-		return nil, errors.New("挿さっているカートが、メニューつきの GB メモリカートリッジとして読めませんでした。何も書いていません")
+		return nil, nil, errors.New("挿さっているカートが、メニューつきの GB メモリカートリッジとして読めませんでした。何も書いていません")
 	}
 	var mapData []byte
 	if p.hasMap() {
@@ -117,23 +116,38 @@ func muppiPrepare(call dumperCaller, p *dumperPlugin, sess dumperSession, host *
 			return call.dumpMap(host, sess, cart, buf)
 		})
 		if err != nil {
-			return nil, fmt.Errorf("地図を読めなかったため、書き込みの準備をやめました: %w", err)
+			return nil, nil, fmt.Errorf("地図を読めなかったため、書き込みの準備をやめました: %w", err)
 		}
 	}
 	if err := os.MkdirAll(backupDir, 0o755); err != nil {
-		return nil, fmt.Errorf("控えのフォルダを作れませんでした: %w", err)
+		return nil, nil, fmt.Errorf("控えのフォルダを作れませんでした: %w", err)
 	}
 	base := filepath.Join(backupDir, "gbmem-"+now.Format("20060102-150405"))
-	out := &muppiPrepared{backupROM: base + ".gb", sourcePath: sourcePath}
+	out := &muppiPrepared{backupROM: base + ".gb"}
 	if err := os.WriteFile(out.backupROM, flash, 0o644); err != nil {
-		return nil, fmt.Errorf("控え（カートの中身）を保存できませんでした: %w", err)
+		return nil, nil, fmt.Errorf("控え（カートの中身）を保存できませんでした: %w", err)
 	}
 	if mapData != nil {
 		out.backupMap = base + ".map"
 		if err := os.WriteFile(out.backupMap, mapData, 0o644); err != nil {
-			return nil, fmt.Errorf("控え（地図）を保存できませんでした: %w", err)
+			return nil, nil, fmt.Errorf("控え（地図）を保存できませんでした: %w", err)
 		}
 	}
+	return flash, out, nil
+}
+
+// muppiPrepare runs on an open session: read the whole flash and the
+// map, keep them in backupDir, and plan rom into the first free
+// blocks. It never writes to the cart.
+func muppiPrepare(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, rom []byte, sourcePath, backupDir string, now time.Time) (*muppiPrepared, error) {
+	if err := muppiCheckSourceROM(rom); err != nil {
+		return nil, err
+	}
+	flash, out, err := muppiReadAndKeep(call, p, sess, host, backupDir, now)
+	if err != nil {
+		return nil, err
+	}
+	out.sourcePath = sourcePath
 	start, ok := muppiFindFree(flash, len(rom))
 	if !ok {
 		return nil, fmt.Errorf("この ROM（%d ブロック分）が入る空きブロックがありません。何も書いていません", muppiBlocksFor(len(rom)))
@@ -147,3 +161,30 @@ func muppiPrepare(call dumperCaller, p *dumperPlugin, sess dumperSession, host *
 	}
 	return out, nil
 }
+
+// muppiPrepareForPlan is the same preparation for a plan that Muppi
+// made (submit): keep the backups, then check the plan against the
+// cart as read now. same=true when the plan is already on the cart.
+func muppiPrepareForPlan(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, plan *muppiWritePlan, backupDir string, now time.Time) (*muppiPrepared, bool, error) {
+	if err := validateMuppiW1(plan); err != nil {
+		return nil, false, err
+	}
+	flash, out, err := muppiReadAndKeep(call, p, sess, host, backupDir, now)
+	if err != nil {
+		return nil, false, err
+	}
+	out.plan = plan
+	same, conflict, err := muppiPrecheck(flash, plan)
+	if err != nil {
+		return nil, false, err
+	}
+	if conflict != 0 {
+		return nil, false, fmt.Errorf("書き込み先（0x%X）に空いていない場所があるため、何も書いていません", conflict)
+	}
+	return out, same, nil
+}
+
+// isMuppiDLLName reports whether a DLL in plugins is Muppi (a tool,
+// not an emulation core): loadPlugins skips it and loadMuppiTool
+// loads it, so it is no longer listed as "not a plugin API v1".
+func isMuppiDLLName(name string) bool { return strings.EqualFold(name, "muppi.dll") }
