@@ -38,7 +38,9 @@ type muppiTool struct {
 }
 
 // muppiWriterC is MuppiWriter on 64-bit Windows: structSize (4), pad
-// (4), user, submit, portName, readCart, readBackup (8 each) = 48.
+// (4), user, submit, portName, readCart, readBackup (8 each), then
+// language (4, appended 2026-12-19: 0 = Japanese, 1 = English, for
+// the custom menu) and pad = 56.
 type muppiWriterC struct {
 	structSize uint32
 	_          uint32
@@ -47,6 +49,8 @@ type muppiWriterC struct {
 	portName   uintptr
 	readCart   uintptr
 	readBackup uintptr
+	language   uint32
+	_          uint32
 }
 
 var pMuppiGetActiveWindow = user32.NewProc("GetActiveWindow")
@@ -103,6 +107,13 @@ func muppiOpenWindow(t *muppiTool) {
 			readBackup: syscall.NewCallback(muppiCbReadBackup),
 		}
 	})
+	// The custom menu follows the host's language setting; refresh
+	// it on every open (the setting may have changed since last time).
+	if app.cfg.Lang == 1 {
+		muppiWriterMem.language = 1
+	} else {
+		muppiWriterMem.language = 0
+	}
 	owner := app.hwnd
 	go func() {
 		defer atomic.StoreInt32(&t.open, 0)
@@ -264,6 +275,13 @@ func muppiPlanFromC(ptr uintptr) (*muppiWritePlan, error) {
 			pl.dirRecord = append([]byte(nil), unsafe.Slice((*byte)(unsafe.Pointer(rec)), muppiDirSlotSz)...)
 		}
 	}
+	if pl.structSize >= 88 { // appended 2026-12-19: mapData (72), mapLen (80)
+		mapPtr := *(*uintptr)(unsafe.Pointer(ptr + 72))
+		mapLen := u32(80)
+		if mapPtr != 0 && mapLen > 0 && mapLen <= 4096 {
+			pl.mapData = append([]byte(nil), unsafe.Slice((*byte)(unsafe.Pointer(mapPtr)), mapLen)...)
+		}
+	}
 	return pl, nil
 }
 
@@ -273,6 +291,9 @@ func muppiCbSubmit(user, planPtr, msg, mcap uintptr) uintptr {
 	plan, err := muppiPlanFromC(planPtr)
 	if err == nil && plan.flags == muppiWHasMap|muppiWHasDir {
 		return muppiCbSubmitW2W3(plan, msg, mcap)
+	}
+	if err == nil && plan.flags == muppiWCustomMenu {
+		return muppiCbSubmitCustomMenu(plan, msg, mcap)
 	}
 	if err == nil && plan.flags&muppiWDelete != 0 {
 		return muppiCbSubmitRewrite(plan, msg, mcap)
@@ -419,5 +440,59 @@ func muppiCbSubmitRewrite(sub *muppiWritePlan, msg, mcap uintptr) uintptr {
 	}
 	logf("muppi: rewrote the cart (%s, verified)", what)
 	muppiCPut(msg, mcap, fmt.Sprintf("まるごと書き直して、読み戻しで全部合うことを確かめました。控え：%s", prep.backupROM))
+	return 0
+}
+
+// muppiCbSubmitCustomMenu: write Muppi's own menu onto a GB Memory
+// cartridge that has no menu (2026-12-19). Same shape as the
+// delete/replace rewrite: the 控え 3点セット is kept first (the map
+// must be readable -- that is also the proof this is a GB Memory
+// cartridge), the plan is validated against the 控え, the user
+// confirms, then muppiExecuteRewrite re-reads, refuses on any
+// change, and runs the dumper's rewriteAll. The menu's language is
+// the host's setting, passed to Muppi in MuppiWriter.language.
+func muppiCbSubmitCustomMenu(sub *muppiWritePlan, msg, mcap uintptr) uintptr {
+	var prep *muppiPrepared
+	err := muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
+		if !p.hasRewrite() {
+			return errors.New("この吸い出し機は、まるごと消して書き直すことに対応していません（チビ 0.8.0 から）。何も消していません")
+		}
+		var e error
+		_, prep, e = muppiReadAndKeepNoMenu(call, p, sess, host, muppiBackupDir(app.exeDir), time.Now())
+		return e
+	})
+	if err != nil {
+		return muppiFail(msg, mcap, err)
+	}
+	if prep.backupMap == "" {
+		return muppiFail(msg, mcap, errors.New("地図の控えを取れなかったため、何も消していません"))
+	}
+	flash, mapData, err := muppiLoadBackup(prep)
+	if err != nil {
+		return muppiFail(msg, mcap, err)
+	}
+	sav, err := os.ReadFile(prep.backupSav)
+	if err != nil {
+		return muppiFail(msg, mcap, fmt.Errorf("控え（セーブ）を読めませんでした。何も消していません: %w", err))
+	}
+	plan, what, err := muppiCustomMenuPlanFor(sub, flash, sav, mapData)
+	if err != nil {
+		return muppiFail(msg, mcap, err)
+	}
+	text := fmt.Sprintf(L("ムッピーの計画で、メニューがない GB メモリカートリッジに自作のメニューを書きます。\n\nすること：%s\n\n控え（rom・sav・mapの3点セット）を保存しました：\n%s\nセーブの控え：%s\n地図の控え：%s\n\nカートを一度まるごと消してから、自作のメニューとゲームを全部書き直します。今の中身は消えます（控えから戻せます）。\nチビはいっぱい頑張るので、数分かかります。終わるまでケーブルを抜かないでください。\nセーブ（SRAM）には触りません。\n\n書き直しますか？"),
+		what, prep.backupROM, prep.backupSav, prep.backupMap)
+	owner, _, _ := pMuppiGetActiveWindow.Call()
+	if !msgBoxYesNo(owner, text, L("自作のメニューを書く — ムッピー")) {
+		return muppiFail(msg, mcap, errors.New("書き直しを取りやめました。何も消していません"))
+	}
+	err = muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
+		return muppiExecuteRewrite(call, p, sess, host, plan, flash, mapData, time.Now())
+	})
+	if err != nil {
+		logf("muppi: custom menu rewrite failed: %v", err)
+		return muppiFail(msg, mcap, err)
+	}
+	logf("muppi: wrote the custom menu (%s, verified)", what)
+	muppiCPut(msg, mcap, fmt.Sprintf("自作のメニューを書いて、読み戻しで全部合うことを確かめました。控え：%s", prep.backupROM))
 	return 0
 }

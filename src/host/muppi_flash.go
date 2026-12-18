@@ -184,6 +184,19 @@ func muppiLoadBackup(prep *muppiPrepared) (flash, mapData []byte, err error) {
 // cart reads as a GB Memory cartridge with its menu. Nothing is
 // written to the cart.
 func muppiReadAndKeep(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, backupDir string, now time.Time) ([]byte, *muppiPrepared, error) {
+	return muppiReadAndKeepMode(call, p, sess, host, backupDir, now, false)
+}
+
+// muppiReadAndKeepNoMenu is muppiReadAndKeep for the custom-menu
+// write: the cart has no menu (a single game over all 8 blocks,
+// say), so the menu check is replaced by a header check, and the
+// map must be readable -- reading it is the proof that this really
+// is a GB Memory cartridge, and its tail (0x6E-) is preserved.
+func muppiReadAndKeepNoMenu(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, backupDir string, now time.Time) ([]byte, *muppiPrepared, error) {
+	return muppiReadAndKeepMode(call, p, sess, host, backupDir, now, true)
+}
+
+func muppiReadAndKeepMode(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, backupDir string, now time.Time, allowNoMenu bool) ([]byte, *muppiPrepared, error) {
 	if p == nil || !p.hasFlash() || !p.hasRom() {
 		return nil, nil, errors.New("この吸い出し機は書き込みに対応していません")
 	}
@@ -194,7 +207,17 @@ func muppiReadAndKeep(call dumperCaller, p *dumperPlugin, sess dumperSession, ho
 	if err != nil {
 		return nil, nil, fmt.Errorf("カートを読めなかったため、書き込みの準備をやめました: %w", err)
 	}
-	if !isGBMemoryMenuDump(flash) {
+	if allowNoMenu {
+		if muppiMenuKind(flash) != muppiMenuNone {
+			return nil, nil, errors.New("挿さっているカートには、もうメニューがあります。自作のメニューは書きません。何も書いていません")
+		}
+		if err := validateGBHeader(flash); err != nil {
+			return nil, nil, fmt.Errorf("挿さっているカートのヘッダーが読めませんでした。何も書いていません: %v", err)
+		}
+		if !p.hasMap() {
+			return nil, nil, errors.New("この吸い出し機は地図を読めないため、GB メモリカートリッジかどうか確かめられません。何も書いていません")
+		}
+	} else if !isGBMemoryMenuDump(flash) {
 		return nil, nil, errors.New("挿さっているカートが、メニューつきの GB メモリカートリッジとして読めませんでした。何も書いていません")
 	}
 	// The SRAM is part of the 控え 3点セット: without it a rollback
