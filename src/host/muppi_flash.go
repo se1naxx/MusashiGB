@@ -4,9 +4,11 @@
 // wiring are in muppi_flash_windows.go.
 //
 // Two sessions, with the user's confirmation between them:
-//  1. prepare: read the whole GB Memory flash (1 MiB) and the hidden
-//     map, write both to the map/ folder (the "控え", リコ 2026-12-18:
-//     keep the backup in a map folder, just in case), find free blocks for
+//  1. prepare: read the whole GB Memory flash (1 MiB), the whole
+//     SRAM (128 KiB) and the hidden map, write all three to the
+//     map/ folder (the "控え" 3点セット, リコ 2026-12-18: rom・sav・
+//     map together, so a rollback cannot leave the menu, the games
+//     and the saves out of step), find free blocks for
 //     the chosen ROM, and build a W1 plan. Nothing is written to the
 //     cart.
 //  2. write: muppiWriteW1 (muppi_write.go) — read again, precheck,
@@ -90,12 +92,13 @@ func muppiBuildPlan(rom []byte, start uint32, title string) *muppiWritePlan {
 type muppiPrepared struct {
 	plan       *muppiWritePlan
 	backupROM  string // map/gbmem-YYYYMMDD-HHMMSS.gb (the whole flash)
+	backupSav  string // same base + .sav (the whole SRAM, 128 KiB)
 	backupMap  string // same base + .map (256 bytes), "" when the dumper cannot read the map
 	sourcePath string
 }
 
 // muppiBackupDir is where the pre-write backup (控え) lives: a map/
-// folder next to the exe. The .gb and .map share a base name there,
+// folder next to the exe. The .gb, .sav and .map share a base name there,
 // so opening the backup ROM in MusashiGB finds its .map beside it
 // (applyCartMapFile) and the menu boots as it did on the cart.
 func muppiBackupDir(exeDir string) string { return filepath.Join(exeDir, "map") }
@@ -154,6 +157,16 @@ func muppiLoadBackup(prep *muppiPrepared) (flash, mapData []byte, err error) {
 	if len(flash) != muppiWEnd {
 		return nil, nil, fmt.Errorf("控え（カートの中身）が1MBではありません（%dバイト）。書き込みを開始しませんでした", len(flash))
 	}
+	if prep.backupSav == "" {
+		return nil, nil, errors.New("控え（セーブ）がありません。書き込みを開始しませんでした")
+	}
+	sav, err := os.ReadFile(prep.backupSav)
+	if err != nil {
+		return nil, nil, fmt.Errorf("控え（セーブ）を読めませんでした。書き込みを開始しませんでした: %w", err)
+	}
+	if len(sav) != gbMemorySaveSize {
+		return nil, nil, fmt.Errorf("控え（セーブ）が128KBではありません（%dバイト）。書き込みを開始しませんでした", len(sav))
+	}
 	if prep.backupMap != "" {
 		mapData, err = os.ReadFile(prep.backupMap)
 		if err != nil {
@@ -184,6 +197,22 @@ func muppiReadAndKeep(call dumperCaller, p *dumperPlugin, sess dumperSession, ho
 	if !isGBMemoryMenuDump(flash) {
 		return nil, nil, errors.New("挿さっているカートが、メニューつきの GB メモリカートリッジとして読めませんでした。何も書いていません")
 	}
+	// The SRAM is part of the 控え 3点セット: without it a rollback
+	// could restore the menu and games but not the saves, so a cart
+	// whose save cannot be read stops the preparation here.
+	if !p.hasSave() {
+		return nil, nil, errors.New("この吸い出し機はセーブデータを読めないため、控え（rom・sav・mapの3点セット）を取れません。何も書いていません")
+	}
+	saveCart := dumperCartForSystem(flash, gbMemorySaveSize, "gb")
+	sav, err := dumperCallBuf(gbMemorySaveSize, func(buf []byte) (int, error) {
+		return call.dumpSave(host, sess, saveCart, buf)
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("セーブデータを読めなかったため、書き込みの準備をやめました: %w", err)
+	}
+	if len(sav) != gbMemorySaveSize {
+		return nil, nil, fmt.Errorf("セーブデータの読み戻しが128KBではありません（%dバイト）。書き込みの準備をやめました", len(sav))
+	}
 	var mapData []byte
 	if p.hasMap() {
 		mapData, err = dumperCallBuf(muppiMapSize, func(buf []byte) (int, error) {
@@ -209,9 +238,11 @@ func muppiReadAndKeep(call dumperCaller, p *dumperPlugin, sess dumperSession, ho
 		}
 		cand := filepath.Join(backupDir, name)
 		if _, err := os.Stat(cand + ".gb"); os.IsNotExist(err) {
-			if _, err := os.Stat(cand + ".map"); os.IsNotExist(err) {
-				base = cand
-				break
+			if _, err := os.Stat(cand + ".sav"); os.IsNotExist(err) {
+				if _, err := os.Stat(cand + ".map"); os.IsNotExist(err) {
+					base = cand
+					break
+				}
 			}
 		}
 		if i > 99 {
@@ -221,6 +252,10 @@ func muppiReadAndKeep(call dumperCaller, p *dumperPlugin, sess dumperSession, ho
 	out := &muppiPrepared{backupROM: base + ".gb"}
 	if err := muppiWriteBackupFile(out.backupROM, flash); err != nil {
 		return nil, nil, fmt.Errorf("控え（カートの中身）を保存できませんでした: %w", err)
+	}
+	out.backupSav = base + ".sav"
+	if err := muppiWriteBackupFile(out.backupSav, sav); err != nil {
+		return nil, nil, fmt.Errorf("控え（セーブ）を保存できませんでした: %w", err)
 	}
 	if mapData != nil {
 		out.backupMap = base + ".map"

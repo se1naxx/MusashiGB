@@ -9,15 +9,19 @@ import (
 // test plants bytes. writeFlash only writes erased pages.
 type fakeFlashCaller struct {
 	flash     []byte
+	sav       []byte
 	writes    int
 	mapData   []byte
 	mapWrites int
 }
 
 func newFakeFlashCaller() *fakeFlashCaller {
-	f := &fakeFlashCaller{flash: make([]byte, muppiWEnd)}
+	f := &fakeFlashCaller{flash: make([]byte, muppiWEnd), sav: make([]byte, gbMemorySaveSize)}
 	for i := range f.flash {
 		f.flash[i] = 0xFF
+	}
+	for i := range f.sav {
+		f.sav[i] = byte(i * 3)
 	}
 	return f
 }
@@ -33,7 +37,11 @@ func (f *fakeFlashCaller) dumpRom(h *dumperHost, s dumperSession, cart dumperCar
 	return len(f.flash), nil
 }
 func (f *fakeFlashCaller) dumpSave(h *dumperHost, s dumperSession, cart dumperCartArg, buf []byte) (int, error) {
-	return 0, dumperErrText(dumperEUnsupported, "")
+	if len(buf) < len(f.sav) {
+		return 0, &dumperTooSmallError{need: uint32(len(f.sav))}
+	}
+	copy(buf, f.sav)
+	return len(f.sav), nil
 }
 func (f *fakeFlashCaller) dumpClock(h *dumperHost, s dumperSession, cart dumperCartArg, buf []byte) (int, error) {
 	return 0, dumperErrText(dumperEUnsupported, "")
@@ -81,8 +89,8 @@ func testPlan() *muppiWritePlan {
 }
 
 func flashPlugin() *dumperPlugin {
-	p := &dumperPlugin{caps: dumperCapROM | dumperCapFlash | dumperCapMap}
-	p.funcs[2], p.funcs[6], p.funcs[7] = true, true, true
+	p := &dumperPlugin{caps: dumperCapROM | dumperCapSave | dumperCapFlash | dumperCapMap}
+	p.funcs[2], p.funcs[3], p.funcs[6], p.funcs[7] = true, true, true, true
 	return p
 }
 

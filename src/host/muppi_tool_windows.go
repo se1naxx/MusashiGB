@@ -297,8 +297,8 @@ func muppiCbSubmit(user, planPtr, msg, mcap uintptr) uintptr {
 	if prep.backupMap != "" {
 		mapLine = fmt.Sprintf(L("地図の控え：%s"), prep.backupMap)
 	}
-	text := fmt.Sprintf(L("ムッピーの計画で、GB メモリカートリッジに書き込みます。\n\nゲーム：%s\n書く場所：ブロック %d から %d ブロック（番地 0x%X、%d バイト）\n\n控え（今のカートの中身）を保存しました：\n%s\n%s\n\n書くのは空いている所だけです。消すことも、やり直すこともしません。書いたあと読み直して確かめ、違えばそこで止めます。\n\n書き込みますか？"),
-		plan.title, plan.firstBlock, plan.blockCount, plan.flashStart, plan.flashLen, prep.backupROM, mapLine)
+	text := fmt.Sprintf(L("ムッピーの計画で、GB メモリカートリッジに書き込みます。\n\nゲーム：%s\n書く場所：ブロック %d から %d ブロック（番地 0x%X、%d バイト）\n\n控え（rom・sav・mapの3点セット）を保存しました：\n%s\nセーブの控え：%s\n%s\n\n書くのは空いている所だけです。消すことも、やり直すこともしません。書いたあと読み直して確かめ、違えばそこで止めます。\n\n書き込みますか？"),
+		plan.title, plan.firstBlock, plan.blockCount, plan.flashStart, plan.flashLen, prep.backupROM, prep.backupSav, mapLine)
 	// Owner: Muppi's active window on this (Muppi's) thread, so the
 	// question comes up in front of Muppi.
 	owner, _, _ := pMuppiGetActiveWindow.Call()
@@ -344,8 +344,8 @@ func muppiCbSubmitW2W3(plan *muppiWritePlan, msg, mcap uintptr) uintptr {
 		return muppiFail(msg, mcap, errors.New("地図の控えを取れなかったため、登録しませんでした。何も書いていません"))
 	}
 	mapLine := fmt.Sprintf(L("地図の控え：%s"), prep.backupMap)
-	text := fmt.Sprintf(L("ムッピーの計画で、GB メモリカートリッジのメニューに登録します。\n\nゲーム：%s（ブロック %d から %d ブロック）\n登録先：名前一覧の欄 %d と地図の項目 %d（どちらも空いている所だけ）\n\n控え（今のカートの中身）を保存しました：\n%s\n%s\n\n消すことはしません。空きでなければ何も書かずに止めます。書いたあと読み直して確かめ、欄と項目の外が変わっていれば止めます。\n\n登録しますか？"),
-		plan.title, plan.firstBlock, plan.blockCount, plan.dirSlot, plan.mapIndex, prep.backupROM, mapLine)
+	text := fmt.Sprintf(L("ムッピーの計画で、GB メモリカートリッジのメニューに登録します。\n\nゲーム：%s（ブロック %d から %d ブロック）\n登録先：名前一覧の欄 %d と地図の項目 %d（どちらも空いている所だけ）\n\n控え（rom・sav・mapの3点セット）を保存しました：\n%s\nセーブの控え：%s\n%s\n\n消すことはしません。空きでなければ何も書かずに止めます。書いたあと読み直して確かめ、欄と項目の外が変わっていれば止めます。\n\n登録しますか？"),
+		plan.title, plan.firstBlock, plan.blockCount, plan.dirSlot, plan.mapIndex, prep.backupROM, prep.backupSav, mapLine)
 	owner, _, _ := pMuppiGetActiveWindow.Call()
 	if !msgBoxYesNo(owner, text, L("メニューに登録する — ムッピー")) {
 		return muppiFail(msg, mcap, errors.New("登録を取りやめました。何も書いていません"))

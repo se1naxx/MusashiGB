@@ -75,6 +75,13 @@ func TestMuppiPrepareAndWrite(t *testing.T) {
 	if filepath.Base(prep.backupROM) != "gbmem-20261218-223000.gb" || prep.backupMap == "" {
 		t.Fatalf("backup names: %s %s", prep.backupROM, prep.backupMap)
 	}
+	// The 控え is the rom・sav・map 3点セット, same base name.
+	if filepath.Base(prep.backupSav) != "gbmem-20261218-223000.sav" {
+		t.Fatalf("backup sav name: %s", prep.backupSav)
+	}
+	if got, _ := os.ReadFile(prep.backupSav); !bytes.Equal(got, f.sav) {
+		t.Fatal("backup of the SRAM differs from the cart")
+	}
 	if prep.plan.flashStart != 0x80000 || prep.plan.firstBlock != 4 || prep.plan.blockCount != 1 || prep.plan.title != "TETRIS" {
 		t.Fatalf("plan: %+v", prep.plan)
 	}
@@ -110,6 +117,12 @@ func TestMuppiPrepareRefuses(t *testing.T) {
 	p.funcs[6] = false
 	if _, err := muppiPrepare(g, p, 1, host, testROM(32*1024, "TETRIS"), "", dir, time.Now()); err == nil {
 		t.Fatal("a dumper without writeFlash must be refused")
+	}
+	// A dumper that cannot read the save: no 3点セット, no prepare.
+	p2 := flashPlugin()
+	p2.funcs[3] = false
+	if _, err := muppiPrepare(g, p2, 1, host, testROM(32*1024, "TETRIS"), "", dir, time.Now()); err == nil {
+		t.Fatal("a dumper without dumpSave must be refused (控え 3点セット)")
 	}
 	if g.writes != 0 || f.writes != 0 {
 		t.Fatal("refusals must not write")
@@ -200,6 +213,10 @@ func TestMuppiBackupMapFolder(t *testing.T) {
 		t.Fatal("refused checked write must not write")
 	}
 	// A missing backup file refuses the load (no write without 控え).
+	os.Remove(prep.backupSav)
+	if _, _, err := muppiLoadBackup(prep); err == nil {
+		t.Fatal("a missing sav backup must be refused")
+	}
 	os.Remove(prep.backupMap)
 	if _, _, err := muppiLoadBackup(prep); err == nil {
 		t.Fatal("a missing map backup must be refused")

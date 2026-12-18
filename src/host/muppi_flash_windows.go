@@ -94,8 +94,8 @@ func muppiTick(snap dumpSnapshot) {
 	if prep.backupMap != "" {
 		mapLine = fmt.Sprintf(L("地図の控え：%s"), prep.backupMap)
 	}
-	text := fmt.Sprintf(L("GB メモリカートリッジに書き込みます。\n\nROM：%s（%s）\n書く場所：ブロック %d から %d ブロック（番地 0x%X、%d バイト）\n\n控え（今のカートの中身）を保存しました：\n%s\n%s\n\n書くのは空いているブロックだけです。消すことも、やり直すこともしません。書いたあと読み直して確かめ、違えばそこで止めます。\n地図は書かないので、書いたゲームはまだメニューに出ません。\n\n書き込みますか？"),
-		p.title, filepath.Base(prep.sourcePath), p.firstBlock, p.blockCount, p.flashStart, p.flashLen, prep.backupROM, mapLine)
+	text := fmt.Sprintf(L("GB メモリカートリッジに書き込みます。\n\nROM：%s（%s）\n書く場所：ブロック %d から %d ブロック（番地 0x%X、%d バイト）\n\n控え（rom・sav・mapの3点セット）を保存しました：\n%s\nセーブの控え：%s\n%s\n\n書くのは空いているブロックだけです。消すことも、やり直すこともしません。書いたあと読み直して確かめ、違えばそこで止めます。\n地図は書かないので、書いたゲームはまだメニューに出ません。\n\n書き込みますか？"),
+		p.title, filepath.Base(prep.sourcePath), p.firstBlock, p.blockCount, p.flashStart, p.flashLen, prep.backupROM, prep.backupSav, mapLine)
 	if !msgBoxYesNo(dumpDialogOwner(), text, L("GB メモリに書く")) {
 		logf("muppi: write cancelled by the user (nothing written)")
 		return
