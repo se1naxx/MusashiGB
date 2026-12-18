@@ -32,6 +32,20 @@ jobs:
       - name: ビルド（src/build.sh）
         run: sh src/build.sh
 
+      # cart_mmm01.dll を同梱する（リコの決定、2026-12-18）。
+      # 0.8.9c のあとのコアは MMM01 をメニューのヘッダーで見分けるので、
+      # cart_mmm01 がないと MMM01 のカートが動かない（gb.dll とセットで配る）。
+      # どの成果物を入れるか固定するため、etc_Plug-in のコミットを決め打ちにする。
+      - name: etc_Plug-in を取る（cart_mmm01 の同梱用）
+        uses: actions/checkout@v4
+        with:
+          repository: se1naxx/etc_Plug-in
+          ref: 77eba65377f25a45551f079afad7f58fedfb2fa0
+          path: etc_Plug-in
+
+      - name: cart_mmm01.dll を作って plugins に入れる
+        run: OUT="$GITHUB_WORKSPACE/dist/MusashiGB/plugins" sh etc_Plug-in/plugins/cart_mmm01/build.sh
+
       - name: できたものを残す
         uses: actions/upload-artifact@v4
         with:
