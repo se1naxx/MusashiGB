@@ -228,3 +228,44 @@ func TestMuppiRewritePlanFor(t *testing.T) {
 		}
 	}
 }
+
+func TestMuppiRestore(t *testing.T) {
+	flash, sav, mapData := testGBMemImages()
+	dir := t.TempDir()
+	rom := filepath.Join(dir, "gbmem-20261219-054000.gb")
+	if err := os.WriteFile(rom, flash, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := muppiLoadRestoreSet(rom); err == nil {
+		t.Fatal("must refuse without the .map")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "gbmem-20261219-054000.map"), mapData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kf, km, err := muppiLoadRestoreSet(rom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a rewrite went wrong and left the cart empty
+	f := newFakeFlashCaller()
+	f.mapData = bytes.Repeat([]byte{0xFF}, muppiMapSize)
+	_ = sav
+	if err := muppiExecuteRestore(f, rewritePlugin(), 1, nil, kf, km); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(f.flash, flash) || !bytes.Equal(f.mapData[:muppiWPage], mapData[:muppiWPage]) {
+		t.Fatal("cart not back as kept")
+	}
+	// the map's write record goes back as kept (no MUPPI stamp)
+	if !bytes.Equal(f.mapData[0x54:0x6E], mapData[0x54:0x6E]) {
+		t.Fatal("write record must be the kept one")
+	}
+	// a kept menu block alone cannot restore
+	menu := filepath.Join(dir, "gbmem-menu-20261219-054000.gb")
+	if err := os.WriteFile(menu, flash[:muppiWBlock], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := muppiLoadRestoreSet(menu); err == nil {
+		t.Fatal("menu-only backup must be refused")
+	}
+}

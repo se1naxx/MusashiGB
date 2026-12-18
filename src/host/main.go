@@ -68,6 +68,7 @@ const (
 	idPluginDir        = 590
 	idPluginInfo       = 591 // プラグイン情報... (all four sections, 0.8.3)
 	idMuppi            = 592 // ムッピー（GB メモリの書き込み）... (2026-12-18)
+	idMuppiRestore     = 593 // GB メモリを控えから戻す... (2026-12-19)
 	idKeys             = 600
 	idAbout            = 601
 	idRecentBase       = 700
@@ -673,6 +674,7 @@ func buildMenu() uintptr {
 	addSep(pl)
 	if app.muppi != nil {
 		addItem(pl, idMuppi, L("ムッピー（GB メモリの書き込み）..."))
+		addItem(pl, idMuppiRestore, L("GB メモリを控えから戻す..."))
 	}
 	addItem(pl, idPluginInfo, L("プラグイン情報..."))
 	addItem(pl, idPluginDir, L("plugins フォルダを開く"))
@@ -1914,6 +1916,8 @@ func command(id int) {
 		msgBox(app.hwnd, fmt.Sprintf(L("%s\n\nファイル: %s\n対応拡張子: %s"), p.Name, p.Path, strings.Join(p.Exts, ", ")), L("プラグイン情報"), MB_ICONINFORMATION)
 	case id == idMuppi:
 		muppiOpenWindow(app.muppi)
+	case id == idMuppiRestore:
+		muppiRestoreStart()
 	case id == idPluginInfo:
 		info := pluginInfoFrom(app.plugins, app.cartExts, app.cartExt, app.dumperPlugins, app.filterPlugins, app.pluginErrs, app.cartExtErrs, app.dumperErrs, app.filterErrs)
 		if app.muppi != nil {

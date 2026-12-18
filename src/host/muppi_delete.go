@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -392,6 +393,74 @@ func muppiExecuteRewrite(call dumperCaller, p *dumperPlugin, sess dumperSession,
 	}
 	if !bytes.Equal(mapAfter[:muppiWPage], newMap) {
 		return errors.New("書き直したあとの地図が計画と合いません。控え（rom・sav・map）は残っています")
+	}
+	return nil
+}
+
+// ---- restore from a 控え (2026-12-19) ----
+//
+// リコ: 控えから戻す. A 控え set kept before a write (map/gbmem-
+// YYYYMMDD-HHMMSS.gb + .map) is written back whole with rewriteAll:
+// the flash and the map go back exactly as kept, with the store's own
+// write record (no MUPPI stamp). The save is not touched. This also
+// works on a cart left empty by a failed rewrite (Chibi 0.8.1 does
+// not compare the parts that are erased).
+
+// muppiLoadRestoreSet reads a 控え .gb (the whole 1 MiB flash with its
+// menu) and its .map beside it. A kept menu block alone
+// (gbmem-menu-*.gb, 128 KiB) is not enough to restore and is refused.
+func muppiLoadRestoreSet(romPath string) (flash, mapData []byte, err error) {
+	flash, err = os.ReadFile(romPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("控えを読めませんでした: %w", err)
+	}
+	if len(flash) != muppiWEnd || !isGBMemoryMenuDump(flash) {
+		return nil, nil, errors.New("この控えは、メニューつきの GB メモリカートリッジ 1MB まるごとではありません（メニューだけの控えでは戻せません）")
+	}
+	mapPath := strings.TrimSuffix(romPath, filepath.Ext(romPath)) + ".map"
+	mapData, err = os.ReadFile(mapPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("控えの地図（%s）を読めませんでした。地図がないと戻せません: %w", filepath.Base(mapPath), err)
+	}
+	if len(mapData) != muppiMapSize {
+		return nil, nil, fmt.Errorf("控えの地図が256バイトではありません（%dバイト）", len(mapData))
+	}
+	if _, err := muppiListSlots(flash, mapData); err != nil {
+		return nil, nil, fmt.Errorf("控えのメニューと地図が合いません: %w", err)
+	}
+	return flash, mapData, nil
+}
+
+// muppiExecuteRestore writes a 控え set back to the cart whole and
+// reads it back. The map's first 128 bytes go back as kept.
+func muppiExecuteRestore(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, flash, mapData []byte) error {
+	if p == nil || !p.hasRewrite() || !p.hasRom() || !p.hasMap() {
+		return errors.New("この吸い出し機は、まるごと書き直すことに対応していません（チビ 0.8.1 から）。何もしていません")
+	}
+	if len(flash) != muppiWEnd || len(mapData) != muppiMapSize {
+		return errors.New("控えの大きさが合いません。何もしていません")
+	}
+	cart := dumperCartForSystem(nil, 0, "gb")
+	written, err := call.rewriteAll(host, sess, cart, flash, mapData[:muppiWPage])
+	if err != nil {
+		return fmt.Errorf("控えから戻す途中で止まりました。控えはそのまま残っているので、もう一度試せます: %w", err)
+	}
+	if written != muppiWEnd {
+		return fmt.Errorf("控えから戻す途中で止まりました（%d / %dバイト）。もう一度試せます", written, muppiWEnd)
+	}
+	after, err := dumperCallBuf(muppiWEnd, func(buf []byte) (int, error) { return call.dumpRom(host, sess, cart, buf) })
+	if err != nil {
+		return fmt.Errorf("戻したあとの読み直しに失敗しました: %w", err)
+	}
+	if !bytes.Equal(after, flash) {
+		return errors.New("戻したあとの中身が控えと合いません。もう一度試せます")
+	}
+	mapAfter, err := dumperCallBuf(muppiMapSize, func(buf []byte) (int, error) { return call.dumpMap(host, sess, cart, buf) })
+	if err != nil {
+		return fmt.Errorf("戻したあとの地図を読めませんでした: %w", err)
+	}
+	if !bytes.Equal(mapAfter[:muppiWPage], mapData[:muppiWPage]) {
+		return errors.New("戻したあとの地図が控えと合いません。もう一度試せます")
 	}
 	return nil
 }
