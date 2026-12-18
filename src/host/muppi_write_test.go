@@ -13,6 +13,7 @@ type fakeFlashCaller struct {
 	writes    int
 	mapData   []byte
 	mapWrites int
+	rewrites  int
 }
 
 func newFakeFlashCaller() *fakeFlashCaller {
@@ -77,6 +78,18 @@ func (f *fakeFlashCaller) writeMap(h *dumperHost, s dumperSession, cart dumperCa
 	}
 	copy(f.mapData, data)
 	return len(data), nil
+}
+func (f *fakeFlashCaller) rewriteAll(h *dumperHost, s dumperSession, cart dumperCartArg, flash, mapData []byte) (int, error) {
+	f.rewrites++
+	copy(f.flash, flash)
+	if f.mapData == nil {
+		f.mapData = make([]byte, 256)
+	}
+	for i := range f.mapData {
+		f.mapData[i] = 0xFF
+	}
+	copy(f.mapData, mapData)
+	return len(flash), nil
 }
 
 func testPlan() *muppiWritePlan {
@@ -145,7 +158,11 @@ func TestDumperFuncsPresentAppended(t *testing.T) {
 	if old[6] || old[7] || old[8] {
 		t.Errorf("old table funcs = %v, want appended absent", old)
 	}
-	full := dumperFuncsPresent(80)
+	w2 := dumperFuncsPresent(80) // 2026-12-18 table, before rewriteAll
+	if !w2[8] || w2[9] {
+		t.Errorf("2026-12-18 table funcs = %v, want writeMap present and rewriteAll absent", w2)
+	}
+	full := dumperFuncsPresent(dumperApiSize)
 	for i, ok := range full {
 		if !ok {
 			t.Errorf("full funcs[%d] = false", i)

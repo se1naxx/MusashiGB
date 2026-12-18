@@ -20,9 +20,12 @@
 
 #define MUPPI_W_HAS_MAP 0x01u   /* W2：地図（W1 の本体は断る） */
 #define MUPPI_W_HAS_DIR 0x02u   /* W3：ディレクトリ（W1 の本体は断る） */
-#define MUPPI_W_DELETE  0x04u   /* 削除/書き換え：消去が要る。本体は
-                                 * 仮想計画だけ作り、実カート消去は断る
-                                 * （2026-12-18、消去の口は別決定） */
+#define MUPPI_W_DELETE  0x04u   /* 消す・入れ替える：カートをまるごと消して
+                                 * 書き直す（ダンパーの rewriteAll）。
+                                 * DELETE だけ＝dirSlot の欄のゲームを消す。
+                                 * DELETE|HAS_MAP|HAS_DIR＋data＝入れ替え
+                                 * （mapIndex は dirSlot と同じ）。
+                                 * 本体が控えと確認画面のあとで書く（2026-12-19） */
 
 #define MUPPI_W_BLOCK 0x20000u  /* 128 KB */
 #define MUPPI_W_PAGE  128u

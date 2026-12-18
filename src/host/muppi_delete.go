@@ -20,12 +20,11 @@
 // SRAM needs no erase (byte-writable); clearing a save region is
 // optional and only with an explicit 8 KiB-unit range.
 //
-// This file only builds and checks plans against the 控え 3点セット
-// images in memory (virtual). There is no erase call in the dumper
-// API, and muppiExecuteDelete refuses: real-cartridge erase/write
-// is a separate リコ decision, after the plugin/firmware grow an
-// explicit erase opening with the same safeguards (3点セット控え,
-// read-back match before, verify after, stop on mismatch).
+// Plans are built and checked against the 控え 3点セット images in
+// memory. muppiExecuteRewrite (below) runs a plan on the real cart
+// with the dumper's rewriteAll: the whole chip and the map are
+// erased and written again (リコ 2026-12-19, the FlashGBX way), so
+// eraseSectors is only shown to the user, not used for the erase.
 
 package main
 
@@ -267,12 +266,134 @@ func muppiPlanReplace(flash, sav, mapData []byte, slot int, rom, dirRecord []byt
 	return plan, nil
 }
 
-// muppiExecuteDelete is the real-cartridge gate: always refused
-// for now. The dumper API has no erase opening, and real erase is
-// a separate リコ decision. The plan stays usable virtually
-// (menu/boot check on the new images) until then.
-func muppiExecuteDelete(plan *muppiDeletePlan) error {
-	return errors.New("実カートの削除（消去）はまだできません。消去の口と実機手順は別に決めます（計画は仮想確認用です）")
+// ---- real cartridge: erase whole, write whole (2026-12-19) ----
+//
+// リコ 2026-12-19: 「1それでいい（画面に一度チビはいっぱい頑張るので
+// 数分かかりますの表記つき）」— the FlashGBX way: erase the whole
+// chip and the map, write the whole new image, verify. The dumper's
+// rewriteAll does erase+write+verify in one call; this side keeps the
+// 控え 3点セット first (muppiReadAndKeep), re-reads the cart right
+// before and refuses if it no longer matches the 控え, stamps the
+// map's write record, and reads the cart back once more after.
+
+// muppiKioskID is written into the map's kiosk field (8 ASCII bytes,
+// FF-padded), so a cartridge rewritten here is told apart from one
+// written in a store (リコ: 転売対策).
+const muppiKioskID = "MUPPI"
+
+// muppiStampMap writes the write time (18 ASCII, DD/MM/YYYYhh:mm:ss,
+// the PC's clock) and the kiosk name into a map image in place. Only
+// 0x54-0x6D change; the entries and 0x6E- stay as they are.
+func muppiStampMap(m []byte, now time.Time, kiosk string) {
+	ts := now.Format("02/01/200615:04:05")
+	copy(m[0x54:0x66], ts)
+	for i := 0x66; i < 0x6E; i++ {
+		m[i] = 0xFF
+	}
+	if len(kiosk) > 8 {
+		kiosk = kiosk[:8]
+	}
+	copy(m[0x66:0x6E], kiosk)
+}
+
+// muppiRewritePlanFor turns a Muppi submit with MUPPI_W_DELETE into
+// a delete/replace plan against the 控え images:
+//   - flags == DELETE: delete the game in dirSlot;
+//   - flags == DELETE|MAP|DIR with data: replace the game in dirSlot
+//     with data (dirRecord + mapEntry from Muppi, mapIndex == dirSlot).
+//
+// Anything else is refused. what is a one-line description for the
+// confirmation.
+func muppiRewritePlanFor(sub *muppiWritePlan, flash, sav, mapData []byte) (plan *muppiDeletePlan, what string, err error) {
+	if sub == nil || sub.structSize < 72 {
+		return nil, "", errors.New("消す・入れ替える計画の形が古いため、受け付けません")
+	}
+	slot := int(sub.dirSlot)
+	if slot < 1 || slot > 7 {
+		return nil, "", fmt.Errorf("欄の番号が範囲の外です（%d）", slot)
+	}
+	switch sub.flags {
+	case muppiWDelete:
+		if len(sub.data) != 0 || sub.flashLen != 0 {
+			return nil, "", errors.New("消すだけの計画に、書くデータがついています。受け付けません")
+		}
+		plan, err = muppiPlanDelete(flash, sav, mapData, slot, false, 0, 0)
+		what = fmt.Sprintf("欄 %d のゲームを消す", slot)
+	case muppiWDelete | muppiWHasMap | muppiWHasDir:
+		if int(sub.mapIndex) != slot || len(sub.data) == 0 || len(sub.dirRecord) != muppiDirSlotSz {
+			return nil, "", errors.New("入れ替えの計画の欄・地図・データがそろっていません。受け付けません")
+		}
+		plan, err = muppiPlanReplace(flash, sav, mapData, slot, sub.data, sub.dirRecord, sub.mapEntry)
+		what = fmt.Sprintf("欄 %d のゲームを「%s」に入れ替える", slot, sub.title)
+	default:
+		return nil, "", fmt.Errorf("知らない計画の印です（0x%X）。受け付けません", sub.flags)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return plan, what, nil
+}
+
+// muppiExecuteRewrite runs one delete/replace plan on the real
+// cartridge. expectFlash/expectMap are the 控え just kept: the cart
+// must still read exactly as them, or nothing is erased. The save
+// (SRAM) is never touched here; a plan that clears a save is refused.
+func muppiExecuteRewrite(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, plan *muppiDeletePlan, expectFlash, expectMap []byte, now time.Time) error {
+	if plan == nil || len(plan.newFlash) != muppiWEnd || len(plan.newMap) != muppiMapSize {
+		return errors.New("書き直しの計画の形が合いません。何も消していません")
+	}
+	if plan.clearSave {
+		return errors.New("セーブを消す書き直しには、まだ対応していません。何も消していません")
+	}
+	if p == nil || !p.hasRewrite() || !p.hasRom() || !p.hasMap() {
+		return errors.New("この吸い出し機は、まるごと消して書き直すことに対応していません。何も消していません")
+	}
+	if len(expectFlash) != muppiWEnd || len(expectMap) != muppiMapSize {
+		return errors.New("控え（rom と map）がそろっていないため、何も消していません")
+	}
+	cart := dumperCartForSystem(nil, 0, "gb")
+	readFlash := func() ([]byte, error) {
+		return dumperCallBuf(muppiWEnd, func(buf []byte) (int, error) { return call.dumpRom(host, sess, cart, buf) })
+	}
+	readMap := func() ([]byte, error) {
+		return dumperCallBuf(muppiMapSize, func(buf []byte) (int, error) { return call.dumpMap(host, sess, cart, buf) })
+	}
+	flash, err := readFlash()
+	if err != nil {
+		return fmt.Errorf("消す前の読み直しに失敗したため、何も消していません: %w", err)
+	}
+	mapNow, err := readMap()
+	if err != nil {
+		return fmt.Errorf("消す前に地図を読めなかったため、何も消していません: %w", err)
+	}
+	if !bytes.Equal(flash, expectFlash) || !bytes.Equal(mapNow, expectMap) {
+		return errors.New("カートの中身が控えと合いません（控えを取ったあとにカートが変わった可能性があります）。何も消していません")
+	}
+	newMap := append([]byte(nil), plan.newMap[:muppiWPage]...)
+	muppiStampMap(newMap, now, muppiKioskID)
+	written, err := call.rewriteAll(host, sess, cart, plan.newFlash, newMap)
+	if err != nil {
+		return fmt.Errorf("書き直しが途中で止まりました。控え（rom・sav・map）は残っています: %w", err)
+	}
+	if written != muppiWEnd {
+		return fmt.Errorf("書き直しが途中で止まりました（%d / %dバイト）。控え（rom・sav・map）は残っています", written, muppiWEnd)
+	}
+	// 二重の守り：本体でももう一度読んで確かめる
+	after, err := readFlash()
+	if err != nil {
+		return fmt.Errorf("書き直したあとの読み直しに失敗しました: %w", err)
+	}
+	if !bytes.Equal(after, plan.newFlash) {
+		return errors.New("書き直したあとの中身が計画と合いません。控え（rom・sav・map）は残っています")
+	}
+	mapAfter, err := readMap()
+	if err != nil {
+		return fmt.Errorf("書き直したあとの地図を読めませんでした: %w", err)
+	}
+	if !bytes.Equal(mapAfter[:muppiWPage], newMap) {
+		return errors.New("書き直したあとの地図が計画と合いません。控え（rom・sav・map）は残っています")
+	}
+	return nil
 }
 
 // ---- menu kept at dump time ----

@@ -27,6 +27,7 @@ const (
 	muppiWriteVersion = 1
 	muppiWHasMap      = 0x01 // W2; refused by the W1 host
 	muppiWHasDir      = 0x02 // W3; refused by the W1 host
+	muppiWDelete      = 0x04 // delete/replace: erase the whole cart and write it again (rewriteAll)
 
 	muppiWBlock = 0x20000  // 128 KiB
 	muppiWPage  = 128      // flash page

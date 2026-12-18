@@ -179,7 +179,7 @@ func TestDumpPluginWindowsCallerShort(t *testing.T) {
 	// clock or restore function, so the dialog must not offer them
 	// and the driver must never call them.
 	p := loadTestDumperDLL(t, "dumper_fake_short.dll")
-	if p.funcs != [9]bool{true, true, true, true, false, false} {
+	if p.funcs != [10]bool{true, true, true, true, false, false} {
 		t.Fatalf("short funcs = %v", p.funcs)
 	}
 	rom, save, restore, port := dumperPluginButtons(p)
@@ -298,7 +298,7 @@ func TestDumpPluginWindowsCallerCheapDumperJP(t *testing.T) {
 	if p.caps != wantCaps {
 		t.Errorf("CheapDumperJP caps = %05b, want %05b", p.caps, wantCaps)
 	}
-	if p.funcs != [9]bool{true, true, true, true, true, true} {
+	if p.funcs != [10]bool{true, true, true, true, true, true} {
 		t.Errorf("CheapDumperJP funcs = %v, want all present", p.funcs)
 	}
 	// With no device on the port, open fails cleanly (no crash,
