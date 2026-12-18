@@ -50,7 +50,7 @@ func muppiBeginPrepare(plugin *dumperPlugin, port string) {
 	if !ok {
 		return
 	}
-	backupDir := filepath.Join(app.exeDir, "backups")
+	backupDir := muppiBackupDir(app.exeDir)
 	go func() {
 		defer logPanic("muppi prepare")
 		host := newDumperHost(ctx, &dumpSess)
@@ -100,12 +100,13 @@ func muppiTick(snap dumpSnapshot) {
 		logf("muppi: write cancelled by the user (nothing written)")
 		return
 	}
-	muppiBeginWrite(plugin, port, p)
+	muppiBeginWrite(plugin, port, prep)
 }
 
 // muppiBeginWrite starts the write session: muppiWriteW1 reads the
 // cart again, prechecks, writes once and verifies (no erase, no retry).
-func muppiBeginWrite(plugin *dumperPlugin, port string, plan *muppiWritePlan) {
+func muppiBeginWrite(plugin *dumperPlugin, port string, prep *muppiPrepared) {
+	plan := prep.plan
 	ctx, ok := dumpSessionBegin(port, dumpKindFlashWrite, 0, "", "", nil)
 	if !ok {
 		return
@@ -119,7 +120,14 @@ func muppiBeginWrite(plugin *dumperPlugin, port string, plan *muppiWritePlan) {
 			dumpSess.setDone("", "", err)
 			return
 		}
-		err = muppiWriteW1(call, plugin, sess, host, plan)
+		// The backup in the map/ folder must still match the cart
+		// exactly, or nothing is written (cart swapped since 控え).
+		expect, _, e := muppiLoadBackup(prep)
+		if e != nil {
+			err = e
+		} else {
+			err = muppiWriteW1Checked(call, plugin, sess, host, plan, expect)
+		}
 		call.close(sess)
 		if err != nil {
 			logf("muppi: write failed: %v", err)

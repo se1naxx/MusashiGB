@@ -3,8 +3,10 @@
 // The host loads plugins/cart_*.dll at startup and hands a matching
 // extension's function table to the core (emu_cart_attach) before
 // emu_load_rom. The core never loads DLLs itself. Built-in cartridge
-// types always win: the host asks emu_cart_builtin first and only
-// attaches an extension for a type the core does not handle.
+// types win, except when an extension claims the ROM itself
+// (cart_handles_rom, asked before emu_cart_builtin): a claim attaches
+// with emu_cart_attach_claimed even for a built-in type -- the GB
+// Memory Cartridge's menu header reads as plain MBC5 ($19).
 //
 // This file is the platform-independent part (registry, version and
 // attach decisions) so it is exercised on any OS; the actual DLL
@@ -15,6 +17,10 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"unsafe"
 )
 
 // emuCartAPIVersion is the cart API version this host speaks
@@ -40,6 +46,10 @@ type cartExt struct {
 	version uint32                   // cart_api_version()
 	api     uintptr                  // pointer to the EmuCartApi table (cart_api())
 	handles func(cartType byte) bool // cart_handles(type)
+	// handlesROM is cart_handles_rom(hdr, romSize) when the DLL
+	// exports it (GB Memory), nil for older DLLs. hdr is the 80
+	// header bytes at $0100-$014F.
+	handlesROM func(hdr []byte, romSize uint32) bool
 }
 
 // cartExtFor returns the first extension (in load order, i.e. file
@@ -47,6 +57,21 @@ type cartExt struct {
 func cartExtFor(exts []*cartExt, cartType byte) *cartExt {
 	for _, e := range exts {
 		if e != nil && e.handles != nil && e.handles(cartType) {
+			return e
+		}
+	}
+	return nil
+}
+
+// cartExtClaiming returns the first extension (load order) that
+// claims this ROM through cart_handles_rom, or nil. Only asked when
+// the ROM carries a full header ($0150 bytes).
+func cartExtClaiming(exts []*cartExt, data []byte) *cartExt {
+	if len(data) < 0x150 {
+		return nil
+	}
+	for _, e := range exts {
+		if e != nil && e.handlesROM != nil && e.handlesROM(data[0x100:0x150], uint32(len(data))) {
 			return e
 		}
 	}
@@ -98,18 +123,34 @@ func mmm01MenuType(data []byte) (byte, bool) {
 // core's API version differs from the extension's, or when the core
 // refuses the table. The reason string is for the log.
 func cartAttach(core cartCore, ext *cartExt) (bool, string) {
+	return cartAttachMode(core, ext, false)
+}
+
+// cartAttachClaimed attaches an extension that claimed the ROM
+// through cart_handles_rom. A core without emu_cart_attach_claimed
+// (before 2026-12-18) would ignore the table for a built-in header
+// type, so the claim is refused instead of silently not working.
+func cartAttachClaimed(core cartCore, ext *cartExt) (bool, string) {
+	return cartAttachMode(core, ext, true)
+}
+
+func cartAttachMode(core cartCore, ext *cartExt, claimed bool) (bool, string) {
 	if core == nil || ext == nil {
 		return false, "no extension"
 	}
-	if !core.Has("emu_cart_attach") {
-		return false, "core has no cart API"
+	fn := "emu_cart_attach"
+	if claimed {
+		fn = "emu_cart_attach_claimed"
+	}
+	if !core.Has(fn) {
+		return false, "core has no " + fn
 	}
 	if core.Has("emu_cart_api_version") {
 		if v := uint32(core.Call("emu_cart_api_version")); v != ext.version {
 			return false, "version mismatch"
 		}
 	}
-	if core.Call("emu_cart_attach", ext.api) == 0 {
+	if core.Call(fn, ext.api) == 0 {
 		return false, "core refused the table"
 	}
 	return true, ""
@@ -142,6 +183,16 @@ func attachCartExtForROM(core cartCore, exts []*cartExt, data []byte) (*cartExt,
 	if core == nil {
 		return nil, ""
 	}
+	// A claim (cart_handles_rom) is asked before the built-in check:
+	// the GB Memory menu header is plain MBC5, so by type alone the
+	// core would run it as MBC5 and menu selection would white-screen.
+	if ext := cartExtClaiming(exts, data); ext != nil {
+		if ok, why := cartAttachClaimed(core, ext); !ok {
+			cartDetach(core)
+			return nil, fmt.Sprintf("cart: %s claimed this ROM but was not attached (%s)", ext.name, why)
+		}
+		return ext, fmt.Sprintf("cart: %s attached (claimed this ROM)", ext.name)
+	}
 	t, ok := cartTypeOf(data)
 	if !ok {
 		cartDetach(core) // no header type to match: leave nothing attached
@@ -161,6 +212,41 @@ func attachCartExtForROM(core cartCore, exts []*cartExt, data []byte) (*cartExt,
 		return nil, fmt.Sprintf("cart: %s not attached for type $%02X (%s)", ext.name, t, why)
 	}
 	return ext, fmt.Sprintf("cart: %s attached for type $%02X", ext.name, t)
+}
+
+// cartMapCandidates are the <ROM name>.map paths tried next to a
+// ROM, in order: the ROM name with its extension replaced (the pair
+// the dumper backup writes, gbmem-....gb + gbmem-....map), then the
+// full file name plus .map.
+func cartMapCandidates(romPath string) []string {
+	ext := filepath.Ext(romPath)
+	return []string{
+		strings.TrimSuffix(romPath, ext) + ".map",
+		romPath + ".map",
+	}
+}
+
+// applyCartMapFile hands a <ROM name>.map next to the ROM to the
+// core (emu_cart_set_map), once per ROM load after emu_load_rom.
+// Only a 256-byte file is passed: anything else is logged and the
+// extension keeps its rebuilt map. No file is the normal case and
+// stays silent. The map bytes are never logged.
+func applyCartMapFile(core cartCore, romPath string) string {
+	if core == nil || romPath == "" || !core.Has("emu_cart_set_map") {
+		return ""
+	}
+	for _, cand := range cartMapCandidates(romPath) {
+		b, err := os.ReadFile(cand)
+		if err != nil {
+			continue
+		}
+		if len(b) != 256 {
+			return fmt.Sprintf("cart: %s is %d bytes, not a 256-byte map; ignored", filepath.Base(cand), len(b))
+		}
+		core.Call("emu_cart_set_map", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
+		return fmt.Sprintf("cart: map from %s", filepath.Base(cand))
+	}
+	return ""
 }
 
 // ------------------------------------------------------------------ states

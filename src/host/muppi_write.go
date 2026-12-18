@@ -120,6 +120,14 @@ func muppiPrecheck(flash []byte, p *muppiWritePlan) (same bool, conflictAt uint3
 // job and must happen before this is called. On mismatch it stops
 // without erasing or retrying.
 func muppiWriteW1(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, plan *muppiWritePlan) error {
+	return muppiWriteW1Checked(call, p, sess, host, plan, nil)
+}
+
+// muppiWriteW1Checked is muppiWriteW1 with the backup check: when
+// expectFlash is non-nil (the 控え as kept in the map/ folder), the
+// cart as read now must match it byte for byte, or nothing is
+// written -- the cart may have been swapped since the backup.
+func muppiWriteW1Checked(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, plan *muppiWritePlan, expectFlash []byte) error {
 	if err := validateMuppiW1(plan); err != nil {
 		return err
 	}
@@ -135,6 +143,9 @@ func muppiWriteW1(call dumperCaller, p *dumperPlugin, sess dumperSession, host *
 	before, err := readFlash()
 	if err != nil {
 		return fmt.Errorf("書く前の読み戻しに失敗したため、書き込みを開始しませんでした: %w", err)
+	}
+	if expectFlash != nil && !bytes.Equal(before, expectFlash) {
+		return errors.New("カートの中身が控えと合いません（控えを取ったあとにカートが変わった可能性があります）。何も書いていません")
 	}
 	same, conflictAt, err := muppiPrecheck(before, plan)
 	if err != nil {
@@ -260,6 +271,13 @@ func emptyOrSame(cur, want []byte) (same bool, ok bool) {
 // filled), then read both back and verify nothing else changed.
 // Backup existence and user confirmation are the caller's job.
 func muppiWriteW2W3(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, plan *muppiWritePlan) error {
+	return muppiWriteW2W3Checked(call, p, sess, host, plan, nil, nil)
+}
+
+// muppiWriteW2W3Checked is muppiWriteW2W3 with the backup check:
+// non-nil expectFlash/expectMap (the 控え) must match the cart as
+// read now, byte for byte, or nothing is written.
+func muppiWriteW2W3Checked(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost, plan *muppiWritePlan, expectFlash, expectMap []byte) error {
 	if err := validateMuppiW2W3(plan); err != nil {
 		return err
 	}
@@ -290,6 +308,12 @@ func muppiWriteW2W3(call dumperCaller, p *dumperPlugin, sess dumperSession, host
 	}
 	if len(mapBefore) != muppiMapSize {
 		return fmt.Errorf("地図の読み戻しが256バイトではありません（%dバイト）", len(mapBefore))
+	}
+	if expectFlash != nil && !bytes.Equal(flash, expectFlash) {
+		return errors.New("カートの中身が控えと合いません（控えを取ったあとにカートが変わった可能性があります）。何も書いていません")
+	}
+	if expectMap != nil && !bytes.Equal(mapBefore, expectMap) {
+		return errors.New("地図が控えと合いません（控えを取ったあとにカートが変わった可能性があります）。何も書いていません")
 	}
 	dirOff := int(muppiDirBase + muppiDirSlotSz*plan.dirSlot)
 	dirSame, dirOK := emptyOrSame(flash[dirOff:dirOff+muppiDirSlotSz], plan.dirRecord)

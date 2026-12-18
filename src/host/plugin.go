@@ -42,6 +42,7 @@ var pluginFuncs = []string{
 	// without them simply has no extension support (Call returns 0
 	// for a missing export, Has reports false).
 	"emu_cart_api_version", "emu_cart_builtin", "emu_cart_attach", "emu_cart_input",
+	"emu_cart_attach_claimed", "emu_cart_set_map", // GB Memory claim + map (2026-12-18)
 }
 
 var requiredFuncs = []string{"emu_name", "emu_extensions", "emu_width", "emu_height", "emu_load_rom", "emu_run_frame", "emu_framebuffer"}

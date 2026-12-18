@@ -5,7 +5,8 @@
 //
 // Two sessions, with the user's confirmation between them:
 //  1. prepare: read the whole GB Memory flash (1 MiB) and the hidden
-//     map, write both to backups/ (the "控え"), find free blocks for
+//     map, write both to the map/ folder (the "控え", リコ 2026-12-18:
+//     keep the backup in a map folder, just in case), find free blocks for
 //     the chosen ROM, and build a W1 plan. Nothing is written to the
 //     cart.
 //  2. write: muppiWriteW1 (muppi_write.go) — read again, precheck,
@@ -16,6 +17,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -87,9 +89,81 @@ func muppiBuildPlan(rom []byte, start uint32, title string) *muppiWritePlan {
 // main thread for the confirmation.
 type muppiPrepared struct {
 	plan       *muppiWritePlan
-	backupROM  string // backups/gbmem-YYYYMMDD-HHMMSS.gb (the whole flash)
-	backupMap  string // .map (256 bytes), "" when the dumper cannot read the map
+	backupROM  string // map/gbmem-YYYYMMDD-HHMMSS.gb (the whole flash)
+	backupMap  string // same base + .map (256 bytes), "" when the dumper cannot read the map
 	sourcePath string
+}
+
+// muppiBackupDir is where the pre-write backup (控え) lives: a map/
+// folder next to the exe. The .gb and .map share a base name there,
+// so opening the backup ROM in MusashiGB finds its .map beside it
+// (applyCartMapFile) and the menu boots as it did on the cart.
+func muppiBackupDir(exeDir string) string { return filepath.Join(exeDir, "map") }
+
+// muppiWriteBackupFile writes data to path and reads it back,
+// byte for byte. The write goes to a temp file in the same folder,
+// is synced, then renamed, so a crash mid-write never leaves a
+// truncated file under the backup name. path must not exist yet:
+// an earlier backup is never overwritten.
+func muppiWriteBackupFile(path string, data []byte) error {
+	if _, err := os.Stat(path); err == nil {
+		return fmt.Errorf("控えのファイルがもうあります: %s", path)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".gbmem-backup-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, data) {
+		return fmt.Errorf("控えを読み直したら中身が合いませんでした: %s", path)
+	}
+	return nil
+}
+
+// muppiLoadBackup reads a kept backup back from disk, for the
+// write-time check that the cart still matches it exactly. A
+// missing or wrong-size backup is an error: the write must not
+// start without a usable 控え.
+func muppiLoadBackup(prep *muppiPrepared) (flash, mapData []byte, err error) {
+	if prep == nil || prep.backupROM == "" {
+		return nil, nil, errors.New("控えがありません。書き込みを開始しませんでした")
+	}
+	flash, err = os.ReadFile(prep.backupROM)
+	if err != nil {
+		return nil, nil, fmt.Errorf("控え（カートの中身）を読めませんでした。書き込みを開始しませんでした: %w", err)
+	}
+	if len(flash) != muppiWEnd {
+		return nil, nil, fmt.Errorf("控え（カートの中身）が1MBではありません（%dバイト）。書き込みを開始しませんでした", len(flash))
+	}
+	if prep.backupMap != "" {
+		mapData, err = os.ReadFile(prep.backupMap)
+		if err != nil {
+			return nil, nil, fmt.Errorf("控え（地図）を読めませんでした。書き込みを開始しませんでした: %w", err)
+		}
+		if len(mapData) != muppiMapSize {
+			return nil, nil, fmt.Errorf("控え（地図）が256バイトではありません（%dバイト）。書き込みを開始しませんでした", len(mapData))
+		}
+	}
+	return flash, mapData, nil
 }
 
 // muppiReadAndKeep reads the whole flash and the map on an open
@@ -112,24 +186,45 @@ func muppiReadAndKeep(call dumperCaller, p *dumperPlugin, sess dumperSession, ho
 	}
 	var mapData []byte
 	if p.hasMap() {
-		mapData, err = dumperCallBuf(256, func(buf []byte) (int, error) {
+		mapData, err = dumperCallBuf(muppiMapSize, func(buf []byte) (int, error) {
 			return call.dumpMap(host, sess, cart, buf)
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("地図を読めなかったため、書き込みの準備をやめました: %w", err)
 		}
+		if len(mapData) != muppiMapSize {
+			return nil, nil, fmt.Errorf("地図の読み戻しが256バイトではありません（%dバイト）。書き込みの準備をやめました", len(mapData))
+		}
 	}
 	if err := os.MkdirAll(backupDir, 0o755); err != nil {
 		return nil, nil, fmt.Errorf("控えのフォルダを作れませんでした: %w", err)
 	}
-	base := filepath.Join(backupDir, "gbmem-"+now.Format("20060102-150405"))
+	// A fresh base name, never overwriting an earlier backup (two
+	// preparations in the same second get -2, -3, ...).
+	base := ""
+	for i := 1; ; i++ {
+		name := "gbmem-" + now.Format("20060102-150405")
+		if i > 1 {
+			name += fmt.Sprintf("-%d", i)
+		}
+		cand := filepath.Join(backupDir, name)
+		if _, err := os.Stat(cand + ".gb"); os.IsNotExist(err) {
+			if _, err := os.Stat(cand + ".map"); os.IsNotExist(err) {
+				base = cand
+				break
+			}
+		}
+		if i > 99 {
+			return nil, nil, errors.New("控えのファイル名を決められませんでした。書き込みの準備をやめました")
+		}
+	}
 	out := &muppiPrepared{backupROM: base + ".gb"}
-	if err := os.WriteFile(out.backupROM, flash, 0o644); err != nil {
+	if err := muppiWriteBackupFile(out.backupROM, flash); err != nil {
 		return nil, nil, fmt.Errorf("控え（カートの中身）を保存できませんでした: %w", err)
 	}
 	if mapData != nil {
 		out.backupMap = base + ".map"
-		if err := os.WriteFile(out.backupMap, mapData, 0o644); err != nil {
+		if err := muppiWriteBackupFile(out.backupMap, mapData); err != nil {
 			return nil, nil, fmt.Errorf("控え（地図）を保存できませんでした: %w", err)
 		}
 	}

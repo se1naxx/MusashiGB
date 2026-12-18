@@ -151,3 +151,57 @@ func TestIsMuppiDLLName(t *testing.T) {
 		}
 	}
 }
+
+// TestMuppiBackupMapFolder: the backup lands in a map/ folder with
+// a shared .gb/.map base, a second preparation in the same second
+// does not overwrite the first, the backup loads back exactly, and
+// a write whose cart no longer matches the backup writes nothing.
+func TestMuppiBackupMapFolder(t *testing.T) {
+	if got := muppiBackupDir("exe"); got != filepath.Join("exe", "map") {
+		t.Fatalf("backup dir: %s", got)
+	}
+	dir := muppiBackupDir(t.TempDir())
+	host := newDumperHost(context.Background(), &recDumperSink{})
+	f := gbmemFlash()
+	now := time.Date(2026, 12, 18, 23, 3, 0, 0, time.UTC)
+	rom := testROM(32*1024, "TETRIS")
+	prep, err := muppiPrepare(f, flashPlugin(), 1, host, rom, "tetris.gb", dir, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(prep.backupROM) != dir ||
+		filepath.Base(prep.backupMap) != "gbmem-20261218-230300.map" {
+		t.Fatalf("backup pair: %s %s", prep.backupROM, prep.backupMap)
+	}
+	// Same second again: a new name, the first backup untouched.
+	first, _ := os.ReadFile(prep.backupROM)
+	prep2, err := muppiPrepare(f, flashPlugin(), 1, host, rom, "tetris.gb", dir, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prep2.backupROM == prep.backupROM {
+		t.Fatal("second backup overwrote the first")
+	}
+	if got, _ := os.ReadFile(prep.backupROM); !bytes.Equal(got, first) {
+		t.Fatal("first backup changed")
+	}
+	// The backup loads back and matches the cart.
+	expect, expectMap, err := muppiLoadBackup(prep)
+	if err != nil || !bytes.Equal(expect, f.flash) || len(expectMap) != 256 {
+		t.Fatalf("load backup: %v map %d bytes", err, len(expectMap))
+	}
+	// Cart changed since the backup (swapped / written elsewhere):
+	// the checked write refuses and writes nothing.
+	f.flash[0x90000] = 0x00
+	if err := muppiWriteW1Checked(f, flashPlugin(), 1, host, prep.plan, expect); err == nil {
+		t.Fatal("a cart that no longer matches the backup must be refused")
+	}
+	if f.writes != 0 {
+		t.Fatal("refused checked write must not write")
+	}
+	// A missing backup file refuses the load (no write without 控え).
+	os.Remove(prep.backupMap)
+	if _, _, err := muppiLoadBackup(prep); err == nil {
+		t.Fatal("a missing map backup must be refused")
+	}
+}

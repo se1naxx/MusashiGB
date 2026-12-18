@@ -283,7 +283,7 @@ func muppiCbSubmit(user, planPtr, msg, mcap uintptr) uintptr {
 	var same bool
 	err = muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
 		var e error
-		prep, same, e = muppiPrepareForPlan(call, p, sess, host, plan, filepath.Join(app.exeDir, "backups"), time.Now())
+		prep, same, e = muppiPrepareForPlan(call, p, sess, host, plan, muppiBackupDir(app.exeDir), time.Now())
 		return e
 	})
 	if err != nil {
@@ -305,8 +305,12 @@ func muppiCbSubmit(user, planPtr, msg, mcap uintptr) uintptr {
 	if !msgBoxYesNo(owner, text, L("GB メモリに書く — ムッピー")) {
 		return muppiFail(msg, mcap, errors.New("書き込みを取りやめました。何も書いていません"))
 	}
+	expect, _, e := muppiLoadBackup(prep)
+	if e != nil {
+		return muppiFail(msg, mcap, e)
+	}
 	err = muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
-		return muppiWriteW1(call, p, sess, host, plan)
+		return muppiWriteW1Checked(call, p, sess, host, plan, expect)
 	})
 	if err != nil {
 		logf("muppi: write failed: %v", err)
@@ -328,24 +332,30 @@ func muppiCbSubmitW2W3(plan *muppiWritePlan, msg, mcap uintptr) uintptr {
 	var prep *muppiPrepared
 	err := muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
 		var e error
-		_, prep, e = muppiReadAndKeep(call, p, sess, host, filepath.Join(app.exeDir, "backups"), time.Now())
+		_, prep, e = muppiReadAndKeep(call, p, sess, host, muppiBackupDir(app.exeDir), time.Now())
 		return e
 	})
 	if err != nil {
 		return muppiFail(msg, mcap, err)
 	}
-	mapLine := L("地図：読めなかったので控えはありません")
-	if prep.backupMap != "" {
-		mapLine = fmt.Sprintf(L("地図の控え：%s"), prep.backupMap)
+	// Registration writes the map itself, so a map backup in the
+	// map/ folder is required before anything is written.
+	if prep.backupMap == "" {
+		return muppiFail(msg, mcap, errors.New("地図の控えを取れなかったため、登録しませんでした。何も書いていません"))
 	}
+	mapLine := fmt.Sprintf(L("地図の控え：%s"), prep.backupMap)
 	text := fmt.Sprintf(L("ムッピーの計画で、GB メモリカートリッジのメニューに登録します。\n\nゲーム：%s（ブロック %d から %d ブロック）\n登録先：名前一覧の欄 %d と地図の項目 %d（どちらも空いている所だけ）\n\n控え（今のカートの中身）を保存しました：\n%s\n%s\n\n消すことはしません。空きでなければ何も書かずに止めます。書いたあと読み直して確かめ、欄と項目の外が変わっていれば止めます。\n\n登録しますか？"),
 		plan.title, plan.firstBlock, plan.blockCount, plan.dirSlot, plan.mapIndex, prep.backupROM, mapLine)
 	owner, _, _ := pMuppiGetActiveWindow.Call()
 	if !msgBoxYesNo(owner, text, L("メニューに登録する — ムッピー")) {
 		return muppiFail(msg, mcap, errors.New("登録を取りやめました。何も書いていません"))
 	}
+	expect, expectMap, e := muppiLoadBackup(prep)
+	if e != nil {
+		return muppiFail(msg, mcap, e)
+	}
 	err = muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
-		return muppiWriteW2W3(call, p, sess, host, plan)
+		return muppiWriteW2W3Checked(call, p, sess, host, plan, expect, expectMap)
 	})
 	if err != nil {
 		logf("muppi: register failed: %v", err)

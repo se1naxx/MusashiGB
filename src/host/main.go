@@ -1001,6 +1001,11 @@ func loadROM(path string) {
 		msgBox(app.hwnd, L("このROMは読み込めませんでした（サイズまたは形式が不正）。"), appName, MB_ICONERROR)
 		return
 	}
+	if attached != nil {
+		if note := applyCartMapFile(p, path); note != "" {
+			logf("%s", note)
+		}
+	}
 	app.core = p
 	app.cartExt = attached
 	app.romPath = path
