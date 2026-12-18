@@ -132,8 +132,9 @@ enum {
    ことを防ぐためのもの（違法に手に入れたデータの書き込みと転売の対策。リコの決定、2026-12-12）。
    暗号ではないので、コードを直せば外せる・まねできる。その限界は README に書いてある */
 #define MUPPI_MARK "MUPPI001"
+#define MUPPI_DIR_TITLE_BYTES 256   /* 名前の絵：8×8 の字 × 16（本家のメニューは頭の 16 字を出す。2026-12-19） */
 int muppi_dir_record(uint32_t index, const uint8_t entry[3], const char code[12],
-                     const uint8_t *sjis, uint32_t sjisLen, const uint8_t bitmap[256],
+                     const uint8_t *sjis, uint32_t sjisLen, const uint8_t bitmap[MUPPI_DIR_TITLE_BYTES],
                      uint32_t year, uint32_t month, uint32_t day, uint32_t hour, uint32_t minute, uint32_t second,
                      uint8_t out[512]);
 /* 欄（512 バイト）にムッピーの印があるか。1 = 記録の後ろ 8 字が MUPPI と数字 3 けた、前の 18 字が日付・時刻の形 */
