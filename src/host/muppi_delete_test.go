@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -267,5 +268,208 @@ func TestMuppiRestore(t *testing.T) {
 	}
 	if _, _, err := muppiLoadRestoreSet(menu); err == nil {
 		t.Fatal("menu-only backup must be refused")
+	}
+}
+
+// Unregistered blocks: junk in blocks 5-6, no slot, no map entry.
+func testUnregisteredImages() (flash, sav, mapData []byte) {
+	flash, sav, mapData = testGBMemImages()
+	for i := 5 * muppiWBlock; i < 7*muppiWBlock; i++ {
+		flash[i] = 0x77
+	}
+	return flash, sav, mapData
+}
+
+func testNewROM() []byte {
+	rom := make([]byte, 32768)
+	copy(rom[0x134:], "NEWGAME")
+	rom[0x147], rom[0x148] = 0x00, 0x00
+	var cs byte
+	for i := 0x134; i <= 0x14C; i++ {
+		cs = cs - rom[i] - 1
+	}
+	rom[0x14D] = cs
+	copy(rom[0x104:], gbNintendoLogo[:])
+	return rom
+}
+
+func TestMuppiDeleteUnregistered(t *testing.T) {
+	flash, sav, mapData := testUnregisteredImages()
+	sub := &muppiWritePlan{version: 1, structSize: 72, flags: muppiWDelete,
+		dirSlot: 0, firstBlock: 5, blockCount: 2, title: "OLDGAME"}
+	plan, what, err := muppiRewritePlanFor(sub, flash, sav, mapData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.slot != 0 || !strings.Contains(what, "未登録") || !strings.Contains(what, "OLDGAME") {
+		t.Fatalf("slot/what = %d %q", plan.slot, what)
+	}
+	if !allFF(plan.newFlash[5*muppiWBlock : 7*muppiWBlock]) {
+		t.Fatal("unregistered blocks not erased")
+	}
+	// Menu and map unchanged; registered games kept.
+	if !bytes.Equal(plan.newFlash[:muppiWBlock], flash[:muppiWBlock]) ||
+		!bytes.Equal(plan.newMap, mapData) {
+		t.Fatal("menu/map must be unchanged")
+	}
+	slots, err := muppiListSlots(plan.newFlash, plan.newMap)
+	if err != nil || len(slots) != 2 {
+		t.Fatalf("slots after = %v %v", slots, err)
+	}
+	if len(plan.eraseSectors) != 2 || plan.eraseSectors[0] != 5 || plan.eraseSectors[1] != 6 {
+		t.Fatalf("eraseSectors = %v, want [5 6]", plan.eraseSectors)
+	}
+}
+
+func TestMuppiDeleteUnregisteredRefusals(t *testing.T) {
+	flash, sav, mapData := testUnregisteredImages()
+	for name, sub := range map[string]*muppiWritePlan{
+		"overlap registered": {version: 1, structSize: 72, flags: muppiWDelete, dirSlot: 0, firstBlock: 3, blockCount: 1},
+		"overlap tail":       {version: 1, structSize: 72, flags: muppiWDelete, dirSlot: 0, firstBlock: 4, blockCount: 2},
+		"block 0":            {version: 1, structSize: 72, flags: muppiWDelete, dirSlot: 0, firstBlock: 0, blockCount: 1},
+		"past end":           {version: 1, structSize: 72, flags: muppiWDelete, dirSlot: 0, firstBlock: 7, blockCount: 2},
+		"no range":           {version: 1, structSize: 72, flags: muppiWDelete, dirSlot: 0},
+		"all FF":             {version: 1, structSize: 72, flags: muppiWDelete, dirSlot: 0, firstBlock: 7, blockCount: 1},
+	} {
+		if _, _, err := muppiRewritePlanFor(sub, flash, sav, mapData); err == nil {
+			t.Errorf("%s: want refusal", name)
+		}
+	}
+	// All-FF says there is nothing to delete.
+	_, _, err := muppiRewritePlanFor(&muppiWritePlan{version: 1, structSize: 72,
+		flags: muppiWDelete, dirSlot: 0, firstBlock: 7, blockCount: 1}, flash, sav, mapData)
+	if err == nil || !strings.Contains(err.Error(), "消すものがありません") {
+		t.Fatalf("all FF error = %v", err)
+	}
+	// A half-registered slot still refuses, unregistered or not.
+	mapData[6], mapData[7], mapData[8] = 0xFF, 0xFF, 0xFF
+	sub := &muppiWritePlan{version: 1, structSize: 72, flags: muppiWDelete,
+		dirSlot: 0, firstBlock: 5, blockCount: 2}
+	if _, _, err := muppiRewritePlanFor(sub, flash, sav, mapData); err == nil {
+		t.Fatal("half state should refuse")
+	}
+}
+
+// Replace unregistered blocks 5-6 with a 32 KiB game in new slot 1.
+func testReplaceUnregisteredSub() *muppiWritePlan {
+	rec := bytes.Repeat([]byte{0xFF}, muppiDirSlotSz)
+	rec[0], rec[1], rec[3] = 1, 5, 1 // slot1, block5, 1 block
+	return &muppiWritePlan{version: 1, structSize: 72,
+		flags:   muppiWDelete | muppiWHasMap | muppiWHasDir,
+		dirSlot: 0, mapIndex: 1, firstBlock: 5, blockCount: 2,
+		flashLen: 32768, data: testNewROM(), title: "NEWGAME",
+		mapEntry: [3]byte{0x00, 5 * 4, 0x00}, dirRecord: rec}
+}
+
+func TestMuppiReplaceUnregistered(t *testing.T) {
+	flash, sav, mapData := testUnregisteredImages()
+	sub := testReplaceUnregisteredSub()
+	plan, what, err := muppiRewritePlanFor(sub, flash, sav, mapData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.slot != 1 || !strings.Contains(what, "欄 1") {
+		t.Fatalf("slot/what = %d %q", plan.slot, what)
+	}
+	if !bytes.Equal(plan.newFlash[5*muppiWBlock:5*muppiWBlock+len(sub.data)], sub.data) {
+		t.Fatal("new ROM not placed at the unregistered block")
+	}
+	// The rest of the erase range is FF, including block 6.
+	if !allFF(plan.newFlash[5*muppiWBlock+len(sub.data) : 7*muppiWBlock]) {
+		t.Fatal("old unregistered tail not erased")
+	}
+	dirOff := int(muppiDirBase + muppiDirSlotSz*1)
+	if !bytes.Equal(plan.newFlash[dirOff:dirOff+muppiDirSlotSz], sub.dirRecord) {
+		t.Fatal("directory record not in the new slot")
+	}
+	if !bytes.Equal(plan.newMap[3:6], sub.mapEntry[:]) ||
+		!bytes.Equal(plan.newMap[0x6E:0x78], mapData[0x6E:0x78]) {
+		t.Fatal("map entry / 0x6E-0x77 wrong")
+	}
+	slots, err := muppiListSlots(plan.newFlash, plan.newMap)
+	if err != nil || len(slots) != 3 || slots[0].slot != 1 {
+		t.Fatalf("slots after = %v %v", slots, err)
+	}
+	// blockCount == the new game's blocks also works (block 6 kept).
+	sub2 := testReplaceUnregisteredSub()
+	sub2.blockCount = 1
+	plan2, _, err := muppiRewritePlanFor(sub2, flash, sav, mapData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allFF(plan2.newFlash[6*muppiWBlock : 7*muppiWBlock]) {
+		t.Fatal("block 6 outside the erase range must be kept")
+	}
+}
+
+func TestMuppiReplaceUnregisteredRefusals(t *testing.T) {
+	flash, sav, mapData := testUnregisteredImages()
+	mut := func(f func(*muppiWritePlan)) *muppiWritePlan {
+		p := testReplaceUnregisteredSub()
+		f(p)
+		return p
+	}
+	for name, sub := range map[string]*muppiWritePlan{
+		"occupied new slot": mut(func(p *muppiWritePlan) {
+			p.mapIndex = 2
+			p.dirRecord[0] = 2
+		}),
+		"mapIndex 0": mut(func(p *muppiWritePlan) { p.mapIndex = 0 }),
+		"mapIndex 8": mut(func(p *muppiWritePlan) { p.mapIndex = 8 }),
+		"placement elsewhere": mut(func(p *muppiWritePlan) {
+			p.dirRecord[1] = 7
+			p.mapEntry[1] = 7 * 4
+		}),
+		"overlap registered": mut(func(p *muppiWritePlan) {
+			p.firstBlock = 3
+			p.blockCount = 1
+			p.dirRecord[1] = 3
+			p.mapEntry[1] = 3 * 4
+		}),
+		"range smaller than game": mut(func(p *muppiWritePlan) {
+			p.blockCount = 1
+			p.dirRecord[3] = 2
+			p.mapEntry[0] = 3 << 2 // 256 KiB = 2 blocks
+		}),
+		"all FF": mut(func(p *muppiWritePlan) {
+			p.firstBlock = 7
+			p.blockCount = 1
+			p.dirRecord[1] = 7
+			p.mapEntry[1] = 7 * 4
+		}),
+		"no data": mut(func(p *muppiWritePlan) { p.data = nil; p.flashLen = 0 }),
+	} {
+		if _, _, err := muppiRewritePlanFor(sub, flash, sav, mapData); err == nil {
+			t.Errorf("%s: want refusal", name)
+		}
+	}
+}
+
+func TestMuppiHalfPlanMessages(t *testing.T) {
+	flash, sav, mapData := testGBMemImages()
+	// flags = HAS_MAP alone reaches the W1 check: say what is missing.
+	p := testPlan()
+	p.flags = muppiWHasMap
+	err := validateMuppiW1(p)
+	if err == nil || !strings.Contains(err.Error(), "地図だけの計画は受け付けません") ||
+		!strings.Contains(err.Error(), "名前一覧とそろえてください") ||
+		strings.Contains(err.Error(), "まだ書けません") {
+		t.Fatalf("HAS_MAP only = %v", err)
+	}
+	p.flags = muppiWHasDir
+	if err := validateMuppiW1(p); err == nil ||
+		!strings.Contains(err.Error(), "名前一覧だけの計画は受け付けません") {
+		t.Fatalf("HAS_DIR only = %v", err)
+	}
+	// DELETE with only one of map/dir, through the rewrite path.
+	for flags, want := range map[uint32]string{
+		muppiWDelete | muppiWHasMap: "地図だけ",
+		muppiWDelete | muppiWHasDir: "名前一覧だけ",
+	} {
+		sub := &muppiWritePlan{version: 1, structSize: 72, flags: flags, dirSlot: 2}
+		if _, _, err := muppiRewritePlanFor(sub, flash, sav, mapData); err == nil ||
+			!strings.Contains(err.Error(), want) {
+			t.Errorf("flags 0x%X = %v, want %q", flags, err, want)
+		}
 	}
 }

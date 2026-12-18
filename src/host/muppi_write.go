@@ -61,6 +61,34 @@ type muppiWritePlan struct {
 // the host accepts (through title). Larger is fine (append-only).
 const muppiPlanMinStructSize = 48
 
+// muppiPlanFlagsError says why a plan whose flags are not one whole
+// agreed shape is refused (リコ 2026-12-19: 「地図やディレクトリを
+// 含む計画は、まだ書けません」では何が足りないか分からない). The
+// agreed shapes: 0 (W1 body), HAS_MAP|HAS_DIR (register), DELETE
+// (delete), DELETE|HAS_MAP|HAS_DIR (replace), CUSTOM_MENU.
+func muppiPlanFlagsError(flags uint32) error {
+	switch flags {
+	case muppiWHasMap:
+		return errors.New("地図だけの計画は受け付けません。名前一覧とそろえてください（登録には地図と名前一覧の両方が要ります）")
+	case muppiWHasDir:
+		return errors.New("名前一覧だけの計画は受け付けません。地図とそろえてください（登録には地図と名前一覧の両方が要ります）")
+	case muppiWHasMap | muppiWHasDir:
+		return errors.New("地図と名前一覧の登録計画は、本体を書く計画とは別に送ってください")
+	case muppiWDelete, muppiWDelete | muppiWHasMap | muppiWHasDir:
+		return errors.New("消す・入れ替える計画は、本体を書く計画とは別に送ってください")
+	case muppiWDelete | muppiWHasMap:
+		return errors.New("消す計画に地図だけがついています。入れ替えなら名前一覧と新しいデータもそろえてください")
+	case muppiWDelete | muppiWHasDir:
+		return errors.New("消す計画に名前一覧だけがついています。入れ替えなら地図と新しいデータもそろえてください")
+	case muppiWCustomMenu:
+		return errors.New("自作のメニューの計画は、本体を書く計画とは別に送ってください")
+	}
+	if flags&muppiWCustomMenu != 0 {
+		return fmt.Errorf("自作のメニューの印にほかの印が混ざっています（0x%X）。受け付けません", flags)
+	}
+	return fmt.Errorf("知らない計画の印です（0x%X）。受け付けません", flags)
+}
+
 // validateMuppiW1 checks the plan shape and W1 range. It mirrors
 // muppi_write_check_w1 in etc_Plug-in; the plugin/firmware checks
 // remain separate and are not replaced by this.
@@ -69,7 +97,7 @@ func validateMuppiW1(p *muppiWritePlan) error {
 		return errors.New("書き込み計画の形が合いません")
 	}
 	if p.flags != 0 {
-		return errors.New("地図やディレクトリを含む計画は、まだ書けません")
+		return muppiPlanFlagsError(p.flags)
 	}
 	if p.flashLen == 0 || len(p.data) != int(p.flashLen) {
 		return errors.New("書き込み計画のデータの長さが合いません")

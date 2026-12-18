@@ -186,7 +186,19 @@ func muppiEraseSectors(oldImg, newImg []byte) []int {
 
 // muppiCheckDeleteInvariants: menu outside the one directory slot
 // unchanged, other slots/entries unchanged, 0x6E-0x77 preserved.
+// plan.slot == 0 is deleting unregistered blocks: the menu and the
+// map must not change at all (the write stamp in muppiExecuteRewrite
+// is the only map change, and it happens after this check).
 func muppiCheckDeleteInvariants(flash, mapData []byte, plan *muppiDeletePlan) error {
+	if plan.slot == 0 {
+		if !bytes.Equal(plan.newFlash[:muppiWBlock], flash[:muppiWBlock]) {
+			return errors.New("メニューが変わっています。削除計画を作りません")
+		}
+		if !bytes.Equal(plan.newMap, mapData) {
+			return errors.New("地図が変わっています（0x6E〜含む）。削除計画を作りません")
+		}
+		return nil
+	}
 	dirOff := int(muppiDirBase + muppiDirSlotSz*uint32(plan.slot))
 	for i := 0; i < muppiWBlock; i++ { // sector 0 = menu block
 		if i >= dirOff && i < dirOff+muppiDirSlotSz {
@@ -267,6 +279,157 @@ func muppiPlanReplace(flash, sav, mapData []byte, slot int, rom, dirRecord []byt
 	return plan, nil
 }
 
+// ---- unregistered blocks (dirSlot == 0, 2026-12-19) ----
+//
+// リコ 2026-12-19: a game can sit in blocks 1..7 with no directory
+// slot and no map entry (written by W1 alone, say). Muppi names it
+// with dirSlot == 0 and firstBlock/blockCount = the blocks to erase:
+//   - DELETE alone: erase just those blocks. Menu and map do not
+//     change (apart from the write stamp at execute time).
+//   - DELETE|HAS_MAP|HAS_DIR with data: erase those blocks, write
+//     the new ROM at firstBlock, and register it in mapIndex, a new
+//     slot that must be empty in both the directory and the map.
+//     blockCount is the erase range; the new game (dirRecord /
+//     mapEntry) must start at firstBlock and fit inside it, so a
+//     smaller new game still leaves the rest of the old one erased.
+// Either way the range must stay in blocks 1..7, must not overlap a
+// registered title, and must hold something: all-FF blocks have
+// nothing to delete. muppiListSlots still refuses a half-registered
+// slot first, so a half state is never mistaken for unregistered.
+
+// muppiCheckUnregisteredRange validates an unregistered erase range
+// against the 控え images and returns the registered slots.
+func muppiCheckUnregisteredRange(flash, sav, mapData []byte, first, count int) ([]muppiSlotInfo, error) {
+	if len(sav) != gbMemorySaveSize {
+		return nil, errors.New("控え（セーブ）が128KBではありません")
+	}
+	if first < 1 || count < 1 || first+count > 8 {
+		return nil, fmt.Errorf("メニュー未登録ブロックの範囲が外です（ブロック%dから%dブロック。ブロック1〜7の中で指定してください）", first, count)
+	}
+	slots, err := muppiListSlots(flash, mapData)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range slots {
+		if first < s.firstBlock+s.blockCount && s.firstBlock < first+count {
+			return nil, fmt.Errorf("ブロック%dから%dブロックは、登録済みの欄%dと重なっています。受け付けません", first, count, s.slot)
+		}
+	}
+	if allFF(flash[first*muppiWBlock : (first+count)*muppiWBlock]) {
+		return nil, fmt.Errorf("ブロック%dから%dブロックは空いています。消すものがありません", first, count)
+	}
+	return slots, nil
+}
+
+// muppiPlanDeleteUnregistered builds the plan that erases only the
+// named unregistered blocks. plan.slot is 0.
+func muppiPlanDeleteUnregistered(flash, sav, mapData []byte, first, count int) (*muppiDeletePlan, error) {
+	if _, err := muppiCheckUnregisteredRange(flash, sav, mapData, first, count); err != nil {
+		return nil, err
+	}
+	plan := &muppiDeletePlan{slot: 0}
+	plan.newFlash = append([]byte(nil), flash...)
+	for i := first * muppiWBlock; i < (first+count)*muppiWBlock; i++ {
+		plan.newFlash[i] = 0xFF
+	}
+	plan.newMap = append([]byte(nil), mapData...)
+	plan.newSav = append([]byte(nil), sav...)
+	plan.eraseSectors = muppiEraseSectors(flash, plan.newFlash)
+	if err := muppiCheckDeleteInvariants(flash, mapData, plan); err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+// muppiPlanReplaceUnregistered builds the plan that erases the named
+// unregistered blocks and registers sub.data as a new game in the
+// empty slot sub.mapIndex. plan.slot is that new slot.
+func muppiPlanReplaceUnregistered(flash, sav, mapData []byte, sub *muppiWritePlan) (*muppiDeletePlan, error) {
+	slot := int(sub.mapIndex)
+	if slot < 1 || slot > 7 {
+		return nil, fmt.Errorf("新しい欄の番号が範囲の外です（%d）", slot)
+	}
+	slots, err := muppiCheckUnregisteredRange(flash, sav, mapData, int(sub.firstBlock), int(sub.blockCount))
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range slots {
+		if s.slot == slot {
+			return nil, fmt.Errorf("欄%dは空いていません。新しい欄として使えません", slot)
+		}
+	}
+	// muppiListSlots has already refused a half state, so an
+	// unlisted slot is empty in both; check anyway, stated not assumed.
+	dirOff := int(muppiDirBase + muppiDirSlotSz*uint32(slot))
+	if !allFF(flash[dirOff:dirOff+muppiDirSlotSz]) || !allFF(mapData[slot*3:slot*3+3]) {
+		return nil, fmt.Errorf("欄%dは空いていません。新しい欄として使えません", slot)
+	}
+	if err := muppiCheckSourceROM(sub.data); err != nil {
+		return nil, err
+	}
+	if len(sub.dirRecord) != muppiDirSlotSz {
+		return nil, errors.New("名前一覧の欄の大きさが合いません")
+	}
+	title := sub.title
+	if title == "" {
+		title = "replace"
+	}
+	probe := &muppiWritePlan{
+		version: muppiWriteVersion, structSize: 72,
+		flags:    muppiWHasMap | muppiWHasDir,
+		mapIndex: uint32(slot), mapEntry: sub.mapEntry,
+		dirSlot: uint32(slot), dirRecord: sub.dirRecord, title: title,
+		firstBlock: uint32(sub.dirRecord[1]), blockCount: uint32(sub.dirRecord[3]),
+	}
+	if err := validateMuppiW2W3(probe); err != nil {
+		return nil, err
+	}
+	if probe.firstBlock != sub.firstBlock {
+		return nil, fmt.Errorf("新しいROMの場所（ブロック%d）が、消す未登録ブロック（ブロック%d）と合いません", probe.firstBlock, sub.firstBlock)
+	}
+	if probe.blockCount > sub.blockCount {
+		return nil, errors.New("新しいROMが、消す未登録ブロックの範囲に入りません")
+	}
+	if len(sub.data) > int(probe.blockCount)*muppiWBlock {
+		return nil, errors.New("新しいROMが、登録するブロックに入りません")
+	}
+	// The new game's save frames must not overlap a registered
+	// title's (the unregistered game held no save allocation).
+	if _, units := muppiEntrySaveCode(sub.mapEntry[:]); units > 0 {
+		if sub.mapEntry[2]&3 != 0 {
+			return nil, errors.New("地図の項目のセーブの場所が合いません")
+		}
+		ramOff := int(sub.mapEntry[2]) / 4
+		if ramOff+units > 16 || (units == 4 && ramOff%4 != 0) {
+			return nil, errors.New("地図の項目のセーブの場所が範囲の外です")
+		}
+		for _, s := range slots {
+			e := mapData[s.slot*3 : s.slot*3+3]
+			if _, u := muppiEntrySaveCode(e); u > 0 {
+				o := int(e[2]) / 4
+				if ramOff < o+u && o < ramOff+units {
+					return nil, fmt.Errorf("新しいROMのセーブの場所が欄%dと重なっています", s.slot)
+				}
+			}
+		}
+	}
+	plan := &muppiDeletePlan{slot: slot, eraseMap: true}
+	plan.newFlash = append([]byte(nil), flash...)
+	for i := int(sub.firstBlock) * muppiWBlock; i < int(sub.firstBlock+sub.blockCount)*muppiWBlock; i++ {
+		plan.newFlash[i] = 0xFF
+	}
+	copy(plan.newFlash[int(sub.firstBlock)*muppiWBlock:], sub.data)
+	copy(plan.newFlash[dirOff:], sub.dirRecord)
+	plan.newMap = append([]byte(nil), mapData...)
+	copy(plan.newMap[slot*3:], sub.mapEntry[:])
+	plan.newSav = append([]byte(nil), sav...)
+	plan.eraseSectors = muppiEraseSectors(flash, plan.newFlash)
+	if err := muppiCheckDeleteInvariants(flash, mapData, plan); err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
 // ---- real cartridge: erase whole, write whole (2026-12-19) ----
 //
 // リコ 2026-12-19: 「1それでいい（画面に一度チビはいっぱい頑張るので
@@ -299,9 +462,14 @@ func muppiStampMap(m []byte, now time.Time, kiosk string) {
 
 // muppiRewritePlanFor turns a Muppi submit with MUPPI_W_DELETE into
 // a delete/replace plan against the 控え images:
-//   - flags == DELETE: delete the game in dirSlot;
-//   - flags == DELETE|MAP|DIR with data: replace the game in dirSlot
-//     with data (dirRecord + mapEntry from Muppi, mapIndex == dirSlot).
+//   - flags == DELETE, dirSlot 1..7: delete the game in dirSlot;
+//   - flags == DELETE|MAP|DIR with data, dirSlot 1..7: replace the
+//     game in dirSlot with data (dirRecord + mapEntry from Muppi,
+//     mapIndex == dirSlot);
+//   - dirSlot == 0: the game is in no slot (unregistered blocks
+//     firstBlock..+blockCount). DELETE alone erases just those
+//     blocks; DELETE|MAP|DIR with data erases them, writes data at
+//     firstBlock and registers it in the new empty slot mapIndex.
 //
 // Anything else is refused. what is a one-line description for the
 // confirmation.
@@ -310,7 +478,7 @@ func muppiRewritePlanFor(sub *muppiWritePlan, flash, sav, mapData []byte) (plan 
 		return nil, "", errors.New("消す・入れ替える計画の形が古いため、受け付けません")
 	}
 	slot := int(sub.dirSlot)
-	if slot < 1 || slot > 7 {
+	if slot < 0 || slot > 7 {
 		return nil, "", fmt.Errorf("欄の番号が範囲の外です（%d）", slot)
 	}
 	switch sub.flags {
@@ -318,16 +486,36 @@ func muppiRewritePlanFor(sub *muppiWritePlan, flash, sav, mapData []byte) (plan 
 		if len(sub.data) != 0 || sub.flashLen != 0 {
 			return nil, "", errors.New("消すだけの計画に、書くデータがついています。受け付けません")
 		}
-		plan, err = muppiPlanDelete(flash, sav, mapData, slot, false, 0, 0)
-		what = fmt.Sprintf("欄 %d のゲームを消す", slot)
+		if slot == 0 {
+			plan, err = muppiPlanDeleteUnregistered(flash, sav, mapData, int(sub.firstBlock), int(sub.blockCount))
+			if sub.title != "" {
+				what = fmt.Sprintf("メニュー未登録の「%s」（ブロック %d から %d ブロック）を消す", sub.title, sub.firstBlock, sub.blockCount)
+			} else {
+				what = fmt.Sprintf("メニュー未登録のブロック %d から %d ブロックを消す", sub.firstBlock, sub.blockCount)
+			}
+		} else {
+			plan, err = muppiPlanDelete(flash, sav, mapData, slot, false, 0, 0)
+			what = fmt.Sprintf("欄 %d のゲームを消す", slot)
+		}
 	case muppiWDelete | muppiWHasMap | muppiWHasDir:
-		if int(sub.mapIndex) != slot || len(sub.data) == 0 || len(sub.dirRecord) != muppiDirSlotSz {
+		if len(sub.data) == 0 || len(sub.dirRecord) != muppiDirSlotSz {
 			return nil, "", errors.New("入れ替えの計画の欄・地図・データがそろっていません。受け付けません")
 		}
-		plan, err = muppiPlanReplace(flash, sav, mapData, slot, sub.data, sub.dirRecord, sub.mapEntry)
-		what = fmt.Sprintf("欄 %d のゲームを「%s」に入れ替える", slot, sub.title)
+		if slot == 0 {
+			if sub.mapIndex < 1 || sub.mapIndex > 7 {
+				return nil, "", errors.New("入れ替えの計画の欄・地図・データがそろっていません（新しい欄の番号が範囲の外です）。受け付けません")
+			}
+			plan, err = muppiPlanReplaceUnregistered(flash, sav, mapData, sub)
+			what = fmt.Sprintf("メニュー未登録のブロック %d を「%s」に入れ替えて、欄 %d に登録する", sub.firstBlock, sub.title, sub.mapIndex)
+		} else {
+			if int(sub.mapIndex) != slot {
+				return nil, "", errors.New("入れ替えの計画の欄・地図・データがそろっていません。受け付けません")
+			}
+			plan, err = muppiPlanReplace(flash, sav, mapData, slot, sub.data, sub.dirRecord, sub.mapEntry)
+			what = fmt.Sprintf("欄 %d のゲームを「%s」に入れ替える", slot, sub.title)
+		}
 	default:
-		return nil, "", fmt.Errorf("知らない計画の印です（0x%X）。受け付けません", sub.flags)
+		return nil, "", muppiPlanFlagsError(sub.flags)
 	}
 	if err != nil {
 		return nil, "", err
