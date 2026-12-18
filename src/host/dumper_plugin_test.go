@@ -320,9 +320,9 @@ func testPlugin(full bool) *dumperPlugin {
 	}
 	if full {
 		p.caps |= dumperCapClock | dumperCapRestore
-		p.funcs = [6]bool{true, true, true, true, true, true}
+		p.funcs = [9]bool{true, true, true, true, true, true}
 	} else {
-		p.funcs = [6]bool{true, true, true, true, false, false}
+		p.funcs = [9]bool{true, true, true, true, false, false}
 	}
 	return p
 }
@@ -377,12 +377,27 @@ func assertCalls(t *testing.T, call *fakeDumperCaller, wantClose int, want ...st
 	}
 }
 
+func (f *fakeDumperCaller) writeFlash(h *dumperHost, s dumperSession, cart dumperCartArg, start uint32, data []byte) (int, error) {
+	f.calls = append(f.calls, "writeFlash")
+	return 0, f.failLog(h, "偽：書き込みは未対応です", dumperEUnsupported)
+}
+
+func (f *fakeDumperCaller) dumpMap(h *dumperHost, s dumperSession, cart dumperCartArg, buf []byte) (int, error) {
+	f.calls = append(f.calls, "dumpMap")
+	return 0, f.failLog(h, "偽：地図は未対応です", dumperEUnsupported)
+}
+
+func (f *fakeDumperCaller) writeMap(h *dumperHost, s dumperSession, cart dumperCartArg, data []byte) (int, error) {
+	f.calls = append(f.calls, "writeMap")
+	return 0, f.failLog(h, "偽：地図書き込みは未対応です", dumperEUnsupported)
+}
+
 // ------------------------------------------------------------------
 // registry / table / systems / buttons / error text
 
 func TestDumperFuncsPresent(t *testing.T) {
 	full := dumperFuncsPresent(56)
-	for i, want := range [6]bool{true, true, true, true, true, true} {
+	for i, want := range [9]bool{true, true, true, true, true, true} {
 		if full[i] != want {
 			t.Errorf("full funcs[%d] = %v, want %v", i, full[i], want)
 		}
@@ -390,12 +405,12 @@ func TestDumperFuncsPresent(t *testing.T) {
 	// Short table (structSize 40, up to dumpSave): the last two are
 	// absent, and the host must still load the DLL.
 	short := dumperFuncsPresent(40)
-	for i, want := range [6]bool{true, true, true, true, false, false} {
+	for i, want := range [9]bool{true, true, true, true, false, false} {
 		if short[i] != want {
 			t.Errorf("short funcs[%d] = %v, want %v", i, short[i], want)
 		}
 	}
-	if got := dumperFuncsPresent(0); got != [6]bool{} {
+	if got := dumperFuncsPresent(0); got != [9]bool{} {
 		t.Errorf("empty funcs = %v, want all false", got)
 	}
 }

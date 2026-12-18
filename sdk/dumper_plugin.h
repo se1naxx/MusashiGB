@@ -40,6 +40,9 @@ extern "C" {
 #define DUMPER_CAP_CLOCK   0x04u  /* カートの時計の吸い出し */
 #define DUMPER_CAP_RESTORE 0x08u  /* セーブの書き戻し */
 #define DUMPER_CAP_PORT    0x10u  /* ポートの選択が要る（COM ポートなど） */
+#define DUMPER_CAP_FLASH   0x20u  /* カートのフラッシュに書く（gb は GB メモリの空きブロックだけ、W1） */
+#define DUMPER_CAP_MAP     0x40u  /* GB メモリの隠れた地図（256 バイト）を読む */
+#define DUMPER_CAP_MAPW    0x80u  /* GB メモリの隠れた地図に書く（W2。本体はまだ呼ばない） */
 
 #define DUMPER_OK             0
 #define DUMPER_E_NO_DEVICE   -1  /* ポートが開けない・機械が答えない */
@@ -102,6 +105,32 @@ typedef struct DumperApi {
     /* セーブの書き戻し。*written に本当に書いた大きさ。退避と確認は本体がする。 */
     int (*restoreSave)(DumperSession *s, const DumperHost *h, const DumperCart *cart,
                        const uint8_t *data, uint32_t size, uint32_t *written);
+
+    /* ここから後ろは 2026-12-18 に v1 のまま末尾へ追加（append-only）。
+     * 並びは writeFlash、dumpMap、writeMap で固定。古い DLL は structSize が
+     * 短いので、本体は DUMPER_HAS で確かめてからだけ呼ぶ。欄があることと
+     * 本体が呼ぶことは別で、writeMap は W2 の約束が決まるまで本体は呼ばない。 */
+
+    /* カートのフラッシュに書く。gb では GB メモリカートリッジの空きブロック
+     * （0x60000 以上）だけ（W1）。start・size は 128 の倍数。
+     * *written に、書けて読み戻しの照合も合った大きさ。
+     * 書く前の確認（計画の検証・控え・確認画面）は本体がする。
+     * DLL とファームは、書いてよいカートか・範囲の中か・書く先が空いているかを
+     * それぞれもう一度確かめ、違えば何も書かずに DUMPER_E_UNSUPPORTED。
+     * 読み戻しが合わなければ、その場で止めて DUMPER_E_DEVICE（再試行しない）。 */
+    int (*writeFlash)(DumperSession *s, const DumperHost *h, const DumperCart *cart,
+                      uint32_t start, const uint8_t *data, uint32_t size, uint32_t *written);
+
+    /* GB メモリカートリッジの隠れた地図（256 バイト）を読む。読むだけ。
+     * GB メモリ以外は DUMPER_E_UNSUPPORTED。
+     * cap が 256 より小さければ DUMPER_E_TOO_SMALL（*size = 256）。 */
+    int (*dumpMap)(DumperSession *s, const DumperHost *h, const DumperCart *cart,
+                   uint8_t *buf, uint32_t cap, uint32_t *size);
+
+    /* GB メモリの隠れた地図に書く（W2）。形だけ先に固定し、本体はまだ呼ばない。
+     * 約束（消してから丸ごと書く形かどうか）が決まってから中身を決める。 */
+    int (*writeMap)(DumperSession *s, const DumperHost *h, const DumperCart *cart,
+                    const uint8_t *data, uint32_t size, uint32_t *written);
 } DumperApi;
 
 /* 表・構造体に欄があるかを確かめる */

@@ -83,9 +83,8 @@ type dumperInfoC struct {
 }
 
 // dumperApiC is the C DumperApi layout (sdk/dumper_plugin.h, v4):
-// apiVersion(4) + structSize(4) + six 8-byte function pointers = 56
-// bytes. v4 keeps the v3 offsets; only dumpRtc became dumpClock
-// (same slot, 40).
+// apiVersion(4) + structSize(4) + nine 8-byte function pointers = 80
+// bytes (56 before writeFlash/dumpMap/writeMap were appended).
 type dumperApiC struct {
 	apiVersion  uint32
 	structSize  uint32
@@ -95,6 +94,21 @@ type dumperApiC struct {
 	dumpSave    uintptr
 	dumpClock   uintptr
 	restoreSave uintptr
+	// Appended 2026-12-18. An old DLL's table ends before these;
+	// never read them unless structSize covers them (dumperApiPtr).
+	writeFlash uintptr
+	dumpMap    uintptr
+	writeMap   uintptr
+}
+
+// dumperApiPtr reads the function pointer at off only when the
+// DLL's table is long enough to hold it. Reading past structSize
+// would read whatever follows the table in the DLL.
+func dumperApiPtr(apiPtr uintptr, structSize uint32, off uintptr) uintptr {
+	if uint32(off)+8 > structSize {
+		return 0
+	}
+	return *(*uintptr)(unsafe.Pointer(apiPtr + off))
 }
 
 // dumperHostC is the C DumperHost layout (sdk/dumper_plugin.h): four
@@ -232,7 +246,10 @@ func loadDumperPluginDLL(path string) (*dumperPlugin, error) {
 		return fail("DumperApi too short (%d bytes)", api.structSize)
 	}
 	present := dumperFuncsPresent(api.structSize)
-	ptrs := [6]uintptr{api.open, api.close, api.dumpRom, api.dumpSave, api.dumpClock, api.restoreSave}
+	ptrs := [9]uintptr{}
+	for i, off := range []uintptr{dumperApiOffOpen, dumperApiOffClose, dumperApiOffDumpRom, dumperApiOffDumpSave, dumperApiOffDumpClock, dumperApiOffRestoreSave, dumperApiOffWriteFlash, dumperApiOffDumpMap, dumperApiOffWriteMap} {
+		ptrs[i] = dumperApiPtr(apiPtr, api.structSize, off)
+	}
 	for i := range present {
 		present[i] = present[i] && ptrs[i] != 0
 	}
@@ -306,19 +323,26 @@ type dumperWindowsCaller struct {
 	fnDumpSave    uintptr
 	fnDumpClock   uintptr
 	fnRestoreSave uintptr
+	fnWriteFlash  uintptr
+	fnDumpMap     uintptr
+	fnWriteMap    uintptr
 	mem           *dumperCallMem // heap; see dumperCallMem
 }
 
 // newDumperWindowsCaller builds the caller for a loaded plugin.
 func newDumperWindowsCaller(p *dumperPlugin) *dumperWindowsCaller {
 	api := (*dumperApiC)(unsafe.Pointer(p.api))
+	ptr := func(off uintptr) uintptr { return dumperApiPtr(p.api, api.structSize, off) }
 	return &dumperWindowsCaller{
-		fnOpen:        api.open,
-		fnClose:       api.close,
-		fnDumpRom:     api.dumpRom,
-		fnDumpSave:    api.dumpSave,
-		fnDumpClock:   api.dumpClock,
-		fnRestoreSave: api.restoreSave,
+		fnOpen:        ptr(dumperApiOffOpen),
+		fnClose:       ptr(dumperApiOffClose),
+		fnDumpRom:     ptr(dumperApiOffDumpRom),
+		fnDumpSave:    ptr(dumperApiOffDumpSave),
+		fnDumpClock:   ptr(dumperApiOffDumpClock),
+		fnRestoreSave: ptr(dumperApiOffRestoreSave),
+		fnWriteFlash:  ptr(dumperApiOffWriteFlash),
+		fnDumpMap:     ptr(dumperApiOffDumpMap),
+		fnWriteMap:    ptr(dumperApiOffWriteMap),
 		mem:           new(dumperCallMem),
 	}
 }
@@ -503,6 +527,46 @@ func (c *dumperWindowsCaller) restoreSave(h *dumperHost, s dumperSession, cart d
 		return 0, fmt.Errorf("吸い出し機が送ったデータより大きい書き込みサイズを返しました（%d バイト、送信 %d バイト）", written, len(data))
 	}
 	return int(written), nil
+}
+
+func (c *dumperWindowsCaller) writeFlash(h *dumperHost, s dumperSession, cart dumperCartArg, start uint32, data []byte) (int, error) {
+	if c.fnWriteFlash == 0 {
+		return 0, dumperErrText(dumperEUnsupported, "")
+	}
+	h.state.resetLog()
+	m := c.mem
+	m.host = dumperHostCFor(h)
+	var sysBytes *byte
+	m.cart, sysBytes = dumperCartCFor(cart)
+	m.out = 0
+	dataPtr := uintptr(0)
+	if len(data) > 0 {
+		dataPtr = uintptr(unsafe.Pointer(&data[0]))
+	}
+	r, _, _ := syscall.SyscallN(c.fnWriteFlash, uintptr(s), uintptr(unsafe.Pointer(&m.host)), uintptr(unsafe.Pointer(&m.cart)), uintptr(start), dataPtr, uintptr(len(data)), uintptr(unsafe.Pointer(&m.out)))
+	runtime.KeepAlive(sysBytes)
+	runtime.KeepAlive(cart.header)
+	runtime.KeepAlive(data)
+	runtime.KeepAlive(m)
+	written := m.out
+	if err := dumperCodeErr(int(int32(r)), written, h.state.lastLogLine()); err != nil {
+		return int(written), err
+	}
+	if int(written) > len(data) {
+		return 0, fmt.Errorf("吸い出し機が送ったデータより大きい書き込みサイズを返しました（%d バイト、送信 %d バイト）", written, len(data))
+	}
+	return int(written), nil
+}
+
+func (c *dumperWindowsCaller) dumpMap(h *dumperHost, s dumperSession, cart dumperCartArg, buf []byte) (int, error) {
+	return c.dumperCallDump(c.fnDumpMap, h, s, cart, buf)
+}
+
+// writeMap is in the table so the layout matches etc_Plug-in, but
+// the host does not call it yet (W2 promise undecided). The method
+// exists only to satisfy dumperCaller; it always refuses.
+func (c *dumperWindowsCaller) writeMap(h *dumperHost, s dumperSession, cart dumperCartArg, data []byte) (int, error) {
+	return 0, dumperErrText(dumperEUnsupported, "")
 }
 
 // dumpStartPluginKind is the plugin entry point (mirrors
