@@ -398,6 +398,10 @@ func dumpValidateRestore() (dumpRestoreParams, bool) {
 		msgBox(app.hwnd, L("MBC6 カートのセーブ書き戻しは未対応です。\nMBC6 のセーブはフラッシュ書き込みが必要で、転送が途中で止まると復旧できないため、書き戻しはできません（吸い出しはできます）。"), L("セーブデータの書き戻し"), MB_ICONERROR)
 		return out, false
 	}
+	if isGBMemoryMenuDump(data) {
+		msgBox(app.hwnd, L("GB メモリカートリッジのセーブ書き戻しは未対応です。\nGB メモリのセーブは中のゲームごとに分けて使われていて、書き戻しにはまだ確かめていない手順が要るため、書き戻しはできません（吸い出しはできます）。"), L("セーブデータの書き戻し"), MB_ICONERROR)
+		return out, false
+	}
 	if len(data) > 0x147 && (data[0x147] == 0xFD || data[0x147] == 0xFE) {
 		msgBox(app.hwnd, L("TAMA5・HuC3 カートのセーブ書き戻しは未対応です。\nファームウェアが書き込みにまだ対応していないため、書き戻しはできません（吸い出しはできます）。"), L("セーブデータの書き戻し"), MB_ICONERROR)
 		return out, false
