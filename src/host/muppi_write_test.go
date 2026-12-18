@@ -69,6 +69,9 @@ func (f *fakeFlashCaller) dumpMap(h *dumperHost, s dumperSession, cart dumperCar
 	return 256, nil
 }
 func (f *fakeFlashCaller) writeMap(h *dumperHost, s dumperSession, cart dumperCartArg, data []byte) (int, error) {
+	if len(data) != muppiWPage { // like Chibi: the map's first 128 bytes only
+		return 0, dumperErrText(dumperEUnsupported, "")
+	}
 	f.mapWrites++
 	if f.mapData == nil {
 		f.mapData = make([]byte, 256)

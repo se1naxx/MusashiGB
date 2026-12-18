@@ -339,14 +339,17 @@ func muppiWriteW2W3Checked(call dumperCaller, p *dumperPlugin, sess dumperSessio
 		}
 	}
 	if !mapSame {
-		newMap := append([]byte(nil), mapBefore...)
+		// The dumper's writeMap takes the map's first 128 bytes (one
+		// flash page: the 8 entries and the write record); the read
+		// gives 256. Chibi refuses any other size.
+		newMap := append([]byte(nil), mapBefore[:muppiWPage]...)
 		copy(newMap[entryOff:entryOff+3], plan.mapEntry[:])
 		written, err := call.writeMap(host, sess, cart, newMap)
 		if err != nil {
 			return fmt.Errorf("地図の項目を書けませんでした。名前一覧は書いてあるので、同じ計画でもう一度実行すれば続きから登録できます: %w", err)
 		}
-		if written != muppiMapSize {
-			return fmt.Errorf("地図の書き込みが途中で止まりました（%d / %dバイト）。消去や再試行はしていません", written, muppiMapSize)
+		if written != muppiWPage {
+			return fmt.Errorf("地図の書き込みが途中で止まりました（%d / %dバイト）。消去や再試行はしていません", written, muppiWPage)
 		}
 	}
 	// Read back: planned bytes present, and nothing else changed.
