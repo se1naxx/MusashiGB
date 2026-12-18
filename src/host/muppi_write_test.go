@@ -8,8 +8,10 @@ import (
 // fakeFlashCaller is a 1 MiB GB Memory image, all FF except where a
 // test plants bytes. writeFlash only writes erased pages.
 type fakeFlashCaller struct {
-	flash  []byte
-	writes int
+	flash     []byte
+	writes    int
+	mapData   []byte
+	mapWrites int
 }
 
 func newFakeFlashCaller() *fakeFlashCaller {
@@ -48,13 +50,25 @@ func (f *fakeFlashCaller) dumpMap(h *dumperHost, s dumperSession, cart dumperCar
 	if len(buf) < 256 {
 		return 0, &dumperTooSmallError{need: 256}
 	}
-	for i := 0; i < 256; i++ {
-		buf[i] = 0xFF
+	if f.mapData == nil {
+		f.mapData = make([]byte, 256)
+		for i := range f.mapData {
+			f.mapData[i] = 0xFF
+		}
 	}
+	copy(buf, f.mapData)
 	return 256, nil
 }
 func (f *fakeFlashCaller) writeMap(h *dumperHost, s dumperSession, cart dumperCartArg, data []byte) (int, error) {
-	return 0, dumperErrText(dumperEUnsupported, "")
+	f.mapWrites++
+	if f.mapData == nil {
+		f.mapData = make([]byte, 256)
+		for i := range f.mapData {
+			f.mapData[i] = 0xFF
+		}
+	}
+	copy(f.mapData, data)
+	return len(data), nil
 }
 
 func testPlan() *muppiWritePlan {
@@ -128,5 +142,88 @@ func TestDumperFuncsPresentAppended(t *testing.T) {
 		if !ok {
 			t.Errorf("full funcs[%d] = false", i)
 		}
+	}
+}
+
+func testW2W3Plan() *muppiWritePlan {
+	rec := make([]byte, 512)
+	for i := range rec {
+		rec[i] = 0xFF
+	}
+	rec[0], rec[1], rec[2], rec[3], rec[4] = 2, 3, 0, 1, 0 // slot2, block3, 1 block
+	return &muppiWritePlan{version: 1, structSize: 72,
+		flags: muppiWHasMap | muppiWHasDir, firstBlock: 3, blockCount: 1,
+		title: "TETRIS", mapIndex: 2, mapEntry: [3]byte{0x00, 0x0C, 0x00},
+		dirSlot: 2, dirRecord: rec}
+}
+
+func w2w3Plugin() *dumperPlugin {
+	p := &dumperPlugin{caps: dumperCapROM | dumperCapFlash | dumperCapMap | dumperCapMapW}
+	p.funcs[2], p.funcs[6], p.funcs[7], p.funcs[8] = true, true, true, true
+	return p
+}
+
+func TestMuppiWriteW2W3EmptyOnly(t *testing.T) {
+	host := newDumperHost(context.Background(), &recDumperSink{})
+	f := newFakeFlashCaller()
+	plan := testW2W3Plan()
+	if err := muppiWriteW2W3(f, w2w3Plugin(), 1, host, plan); err != nil {
+		t.Fatal(err)
+	}
+	if f.writes != 1 || f.mapWrites != 1 {
+		t.Errorf("writes=%d mapWrites=%d, want 1/1", f.writes, f.mapWrites)
+	}
+	// Resume: already registered, must not write again.
+	if err := muppiWriteW2W3(f, w2w3Plugin(), 1, host, plan); err != nil {
+		t.Fatal(err)
+	}
+	if f.writes != 1 || f.mapWrites != 1 {
+		t.Errorf("after same: writes=%d mapWrites=%d, want 1/1", f.writes, f.mapWrites)
+	}
+}
+
+func TestMuppiWriteW2W3RefusesUsedSlot(t *testing.T) {
+	host := newDumperHost(context.Background(), &recDumperSink{})
+	f := newFakeFlashCaller()
+	f.flash[muppiDirBase+0x400] = 2 // slot 2 already used, different record
+	if err := muppiWriteW2W3(f, w2w3Plugin(), 1, host, testW2W3Plan()); err == nil {
+		t.Fatal("used directory slot must be refused")
+	}
+	if f.writes != 0 || f.mapWrites != 0 {
+		t.Errorf("writes=%d mapWrites=%d, want 0/0", f.writes, f.mapWrites)
+	}
+	// Used map entry likewise.
+	f2 := newFakeFlashCaller()
+	f2.mapData = make([]byte, 256)
+	for i := range f2.mapData {
+		f2.mapData[i] = 0xFF
+	}
+	f2.mapData[6] = 0x00
+	if err := muppiWriteW2W3(f2, w2w3Plugin(), 1, host, testW2W3Plan()); err == nil {
+		t.Fatal("used map entry must be refused")
+	}
+	if f2.writes != 0 || f2.mapWrites != 0 {
+		t.Errorf("writes=%d mapWrites=%d, want 0/0", f2.writes, f2.mapWrites)
+	}
+}
+
+func TestValidateMuppiW2W3(t *testing.T) {
+	if err := validateMuppiW2W3(testW2W3Plan()); err != nil {
+		t.Fatal(err)
+	}
+	p := testW2W3Plan()
+	p.flags = muppiWHasMap // map only: not the combined empty-only form
+	if err := validateMuppiW2W3(p); err == nil {
+		t.Error("map-only plan must be refused")
+	}
+	p = testW2W3Plan()
+	p.dirSlot = 3
+	if err := validateMuppiW2W3(p); err == nil {
+		t.Error("slot/index mismatch must be refused")
+	}
+	p = testW2W3Plan()
+	p.firstBlock = 4
+	if err := validateMuppiW2W3(p); err == nil {
+		t.Error("block mismatch must be refused")
 	}
 }

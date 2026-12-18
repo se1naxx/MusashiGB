@@ -252,6 +252,17 @@ func muppiPlanFromC(ptr uintptr) (*muppiWritePlan, error) {
 		pl.data = append([]byte(nil), unsafe.Slice((*byte)(unsafe.Pointer(data)), pl.flashLen)...)
 	}
 	pl.title = cstr(*(*uintptr)(unsafe.Pointer(ptr + 40)))
+	if pl.structSize >= 72 {
+		pl.mapIndex = u32(48)
+		for i := 0; i < 3; i++ {
+			pl.mapEntry[i] = *(*byte)(unsafe.Pointer(ptr + 52 + uintptr(i)))
+		}
+		pl.dirSlot = u32(56)
+		rec := *(*uintptr)(unsafe.Pointer(ptr + 64))
+		if rec != 0 {
+			pl.dirRecord = append([]byte(nil), unsafe.Slice((*byte)(unsafe.Pointer(rec)), muppiDirSlotSz)...)
+		}
+	}
 	return pl, nil
 }
 
@@ -259,6 +270,9 @@ func muppiPlanFromC(ptr uintptr) (*muppiWritePlan, error) {
 // Synchronous: Muppi waits and shows the answer itself.
 func muppiCbSubmit(user, planPtr, msg, mcap uintptr) uintptr {
 	plan, err := muppiPlanFromC(planPtr)
+	if err == nil && plan.flags == muppiWHasMap|muppiWHasDir {
+		return muppiCbSubmitW2W3(plan, msg, mcap)
+	}
 	if err == nil {
 		err = validateMuppiW1(plan)
 	}
@@ -300,5 +314,44 @@ func muppiCbSubmit(user, planPtr, msg, mcap uintptr) uintptr {
 	}
 	logf("muppi: wrote %q at 0x%X (%d bytes, verified)", plan.title, plan.flashStart, plan.flashLen)
 	muppiCPut(msg, mcap, fmt.Sprintf("書いて、読み戻しで全部のバイトが合うことを確かめました。控え：%s", prep.backupROM))
+	return 0
+}
+
+// muppiCbSubmitW2W3: register an already-written game into an
+// empty directory slot + empty map entry (no erase). Backups are
+// kept first, the user confirms, then muppiWriteW2W3 re-reads and
+// checks both slots are still empty before writing anything.
+func muppiCbSubmitW2W3(plan *muppiWritePlan, msg, mcap uintptr) uintptr {
+	if err := validateMuppiW2W3(plan); err != nil {
+		return muppiFail(msg, mcap, err)
+	}
+	var prep *muppiPrepared
+	err := muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
+		var e error
+		_, prep, e = muppiReadAndKeep(call, p, sess, host, filepath.Join(app.exeDir, "backups"), time.Now())
+		return e
+	})
+	if err != nil {
+		return muppiFail(msg, mcap, err)
+	}
+	mapLine := L("地図：読めなかったので控えはありません")
+	if prep.backupMap != "" {
+		mapLine = fmt.Sprintf(L("地図の控え：%s"), prep.backupMap)
+	}
+	text := fmt.Sprintf(L("ムッピーの計画で、GB メモリカートリッジのメニューに登録します。\n\nゲーム：%s（ブロック %d から %d ブロック）\n登録先：名前一覧の欄 %d と地図の項目 %d（どちらも空いている所だけ）\n\n控え（今のカートの中身）を保存しました：\n%s\n%s\n\n消すことはしません。空きでなければ何も書かずに止めます。書いたあと読み直して確かめ、欄と項目の外が変わっていれば止めます。\n\n登録しますか？"),
+		plan.title, plan.firstBlock, plan.blockCount, plan.dirSlot, plan.mapIndex, prep.backupROM, mapLine)
+	owner, _, _ := pMuppiGetActiveWindow.Call()
+	if !msgBoxYesNo(owner, text, L("メニューに登録する — ムッピー")) {
+		return muppiFail(msg, mcap, errors.New("登録を取りやめました。何も書いていません"))
+	}
+	err = muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
+		return muppiWriteW2W3(call, p, sess, host, plan)
+	})
+	if err != nil {
+		logf("muppi: register failed: %v", err)
+		return muppiFail(msg, mcap, err)
+	}
+	logf("muppi: registered %q in slot %d (verified)", plan.title, plan.dirSlot)
+	muppiCPut(msg, mcap, fmt.Sprintf("メニューに登録して、読み戻しで確かめました。控え：%s", prep.backupROM))
 	return 0
 }
