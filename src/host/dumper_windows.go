@@ -99,6 +99,7 @@ type dumperApiC struct {
 	writeFlash uintptr
 	dumpMap    uintptr
 	writeMap   uintptr
+	rewriteAll uintptr // appended 2026-12-19
 }
 
 // dumperApiPtr reads the function pointer at off only when the
@@ -246,8 +247,8 @@ func loadDumperPluginDLL(path string) (*dumperPlugin, error) {
 		return fail("DumperApi too short (%d bytes)", api.structSize)
 	}
 	present := dumperFuncsPresent(api.structSize)
-	ptrs := [9]uintptr{}
-	for i, off := range []uintptr{dumperApiOffOpen, dumperApiOffClose, dumperApiOffDumpRom, dumperApiOffDumpSave, dumperApiOffDumpClock, dumperApiOffRestoreSave, dumperApiOffWriteFlash, dumperApiOffDumpMap, dumperApiOffWriteMap} {
+	ptrs := [10]uintptr{}
+	for i, off := range dumperApiOffs {
 		ptrs[i] = dumperApiPtr(apiPtr, api.structSize, off)
 	}
 	for i := range present {
@@ -326,6 +327,7 @@ type dumperWindowsCaller struct {
 	fnWriteFlash  uintptr
 	fnDumpMap     uintptr
 	fnWriteMap    uintptr
+	fnRewriteAll  uintptr
 	mem           *dumperCallMem // heap; see dumperCallMem
 }
 
@@ -343,6 +345,7 @@ func newDumperWindowsCaller(p *dumperPlugin) *dumperWindowsCaller {
 		fnWriteFlash:  ptr(dumperApiOffWriteFlash),
 		fnDumpMap:     ptr(dumperApiOffDumpMap),
 		fnWriteMap:    ptr(dumperApiOffWriteMap),
+		fnRewriteAll:  ptr(dumperApiOffRewriteAll),
 		mem:           new(dumperCallMem),
 	}
 }
@@ -567,6 +570,37 @@ func (c *dumperWindowsCaller) dumpMap(h *dumperHost, s dumperSession, cart dumpe
 // exists only to satisfy dumperCaller; it always refuses.
 func (c *dumperWindowsCaller) writeMap(h *dumperHost, s dumperSession, cart dumperCartArg, data []byte) (int, error) {
 	return 0, dumperErrText(dumperEUnsupported, "")
+}
+
+// rewriteAll erases a GB Memory cartridge whole (chip + map) and
+// writes flash (1 MiB) and the map's first 128 bytes, then verifies
+// (sdk/dumper_plugin.h). The caller keeps the 3点セット backup and
+// asks the user first; this is only the call.
+func (c *dumperWindowsCaller) rewriteAll(h *dumperHost, s dumperSession, cart dumperCartArg, flash, mapData []byte) (int, error) {
+	if c.fnRewriteAll == 0 || len(flash) == 0 || len(mapData) == 0 {
+		return 0, dumperErrText(dumperEUnsupported, "")
+	}
+	h.state.resetLog()
+	m := c.mem
+	m.host = dumperHostCFor(h)
+	var sysBytes *byte
+	m.cart, sysBytes = dumperCartCFor(cart)
+	m.out = 0
+	r, _, _ := syscall.SyscallN(c.fnRewriteAll, uintptr(s), uintptr(unsafe.Pointer(&m.host)), uintptr(unsafe.Pointer(&m.cart)),
+		uintptr(unsafe.Pointer(&flash[0])), uintptr(len(flash)), uintptr(unsafe.Pointer(&mapData[0])), uintptr(len(mapData)), uintptr(unsafe.Pointer(&m.out)))
+	runtime.KeepAlive(sysBytes)
+	runtime.KeepAlive(cart.header)
+	runtime.KeepAlive(flash)
+	runtime.KeepAlive(mapData)
+	runtime.KeepAlive(m)
+	written := m.out
+	if err := dumperCodeErr(int(int32(r)), written, h.state.lastLogLine()); err != nil {
+		return int(written), err
+	}
+	if int(written) > len(flash) {
+		return 0, fmt.Errorf("吸い出し機が送ったデータより大きい書き込みサイズを返しました（%d バイト、送信 %d バイト）", written, len(flash))
+	}
+	return int(written), nil
 }
 
 // dumpStartPluginKind is the plugin entry point (mirrors

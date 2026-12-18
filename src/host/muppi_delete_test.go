@@ -66,8 +66,76 @@ func TestMuppiPlanDeleteVirtual(t *testing.T) {
 	if err != nil || len(slots) != 1 || slots[0].slot != 3 {
 		t.Fatalf("after delete slots = %v, %v", slots, err)
 	}
-	if err := muppiExecuteDelete(plan); err == nil {
-		t.Fatal("real delete must be refused")
+}
+
+func rewritePlugin() *dumperPlugin {
+	return &dumperPlugin{caps: dumperCapROM | dumperCapMap | dumperCapRewrite,
+		funcs: [10]bool{true, true, true, true, false, false, false, true, false, true}}
+}
+
+func TestMuppiExecuteRewrite(t *testing.T) {
+	flash, sav, mapData := testGBMemImages()
+	plan, err := muppiPlanDelete(flash, sav, mapData, 2, false, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeFlashCaller()
+	copy(f.flash, flash)
+	f.mapData = append([]byte(nil), mapData...)
+	now := time.Date(2026, 12, 19, 5, 40, 7, 0, time.Local)
+	if err := muppiExecuteRewrite(f, rewritePlugin(), 1, nil, plan, flash, mapData, now); err != nil {
+		t.Fatal(err)
+	}
+	if f.rewrites != 1 || !bytes.Equal(f.flash, plan.newFlash) {
+		t.Fatal("flash not rewritten as planned")
+	}
+	if string(f.mapData[0x54:0x66]) != "19/12/202605:40:07" || string(f.mapData[0x66:0x6B]) != "MUPPI" || !allFF(f.mapData[0x6B:0x6E]) {
+		t.Fatalf("map stamp = %q %x", f.mapData[0x54:0x66], f.mapData[0x66:0x6E])
+	}
+	if !bytes.Equal(f.mapData[:0x54], plan.newMap[:0x54]) || !bytes.Equal(f.mapData[0x6E:0x80], mapData[0x6E:0x80]) {
+		t.Fatal("map outside the stamp must be the plan's")
+	}
+}
+
+func TestMuppiExecuteRewriteRefusals(t *testing.T) {
+	flash, sav, mapData := testGBMemImages()
+	plan, err := muppiPlanDelete(flash, sav, mapData, 2, false, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	fresh := func() *fakeFlashCaller {
+		f := newFakeFlashCaller()
+		copy(f.flash, flash)
+		f.mapData = append([]byte(nil), mapData...)
+		return f
+	}
+	// cart changed after the 控え
+	f := fresh()
+	f.flash[0x70000] = 0
+	if err := muppiExecuteRewrite(f, rewritePlugin(), 1, nil, plan, flash, mapData, now); err == nil || f.rewrites != 0 {
+		t.Fatal("must refuse when the cart no longer matches the 控え")
+	}
+	// no 控え
+	f = fresh()
+	if err := muppiExecuteRewrite(f, rewritePlugin(), 1, nil, plan, nil, mapData, now); err == nil || f.rewrites != 0 {
+		t.Fatal("must refuse without the 控え")
+	}
+	// dumper without rewriteAll
+	f = fresh()
+	p := rewritePlugin()
+	p.caps &^= dumperCapRewrite
+	if err := muppiExecuteRewrite(f, p, 1, nil, plan, flash, mapData, now); err == nil || f.rewrites != 0 {
+		t.Fatal("must refuse when the dumper cannot rewrite")
+	}
+	// clearing a save is not supported yet
+	f = fresh()
+	pc, err := muppiPlanDelete(flash, sav, mapData, 2, true, 0, 0x2000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := muppiExecuteRewrite(f, rewritePlugin(), 1, nil, pc, flash, mapData, now); err == nil || f.rewrites != 0 {
+		t.Fatal("must refuse a save-clearing plan")
 	}
 }
 
@@ -138,5 +206,25 @@ func TestMuppiKeepMenuAtDump(t *testing.T) {
 	kept2, err := muppiKeepMenu(flash, mapData, dir, now)
 	if err != nil || filepath.Base(kept2) != "gbmem-menu-20261218-234700-2.gb" {
 		t.Fatalf("second keep must not overwrite: %s %v", kept2, err)
+	}
+}
+
+func TestMuppiRewritePlanFor(t *testing.T) {
+	flash, sav, mapData := testGBMemImages()
+	del := &muppiWritePlan{version: 1, structSize: 72, flags: muppiWDelete, dirSlot: 2}
+	plan, what, err := muppiRewritePlanFor(del, flash, sav, mapData)
+	if err != nil || plan.slot != 2 || what == "" {
+		t.Fatalf("delete: %v %q", err, what)
+	}
+	for _, bad := range []*muppiWritePlan{
+		{version: 1, structSize: 48, flags: muppiWDelete, dirSlot: 2},
+		{version: 1, structSize: 72, flags: muppiWDelete, dirSlot: 0},
+		{version: 1, structSize: 72, flags: muppiWDelete, dirSlot: 2, flashLen: 128, data: make([]byte, 128)},
+		{version: 1, structSize: 72, flags: muppiWDelete | muppiWHasMap, dirSlot: 2},
+		{version: 1, structSize: 72, flags: muppiWDelete | muppiWHasMap | muppiWHasDir, dirSlot: 2, mapIndex: 3},
+	} {
+		if _, _, err := muppiRewritePlanFor(bad, flash, sav, mapData); err == nil {
+			t.Errorf("want refusal for %+v", bad)
+		}
 	}
 }

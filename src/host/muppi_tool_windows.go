@@ -19,6 +19,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -273,6 +274,9 @@ func muppiCbSubmit(user, planPtr, msg, mcap uintptr) uintptr {
 	if err == nil && plan.flags == muppiWHasMap|muppiWHasDir {
 		return muppiCbSubmitW2W3(plan, msg, mcap)
 	}
+	if err == nil && plan.flags&muppiWDelete != 0 {
+		return muppiCbSubmitRewrite(plan, msg, mcap)
+	}
 	if err == nil {
 		err = validateMuppiW1(plan)
 	}
@@ -363,5 +367,57 @@ func muppiCbSubmitW2W3(plan *muppiWritePlan, msg, mcap uintptr) uintptr {
 	}
 	logf("muppi: registered %q in slot %d (verified)", plan.title, plan.dirSlot)
 	muppiCPut(msg, mcap, fmt.Sprintf("メニューに登録して、読み戻しで確かめました。控え：%s", prep.backupROM))
+	return 0
+}
+
+// muppiCbSubmitRewrite: delete or replace a game by erasing the whole
+// cartridge and writing it again (リコ 2026-12-19, the FlashGBX way).
+// The 控え 3点セット is kept first; the plan is built from the 控え;
+// the user confirms (with the "it takes a few minutes" note); then
+// muppiExecuteRewrite re-reads, refuses on any change, and runs the
+// dumper's rewriteAll.
+func muppiCbSubmitRewrite(sub *muppiWritePlan, msg, mcap uintptr) uintptr {
+	var prep *muppiPrepared
+	err := muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
+		if !p.hasRewrite() {
+			return errors.New("この吸い出し機は、まるごと消して書き直すことに対応していません（チビ 0.8.0 から）。何も消していません")
+		}
+		var e error
+		_, prep, e = muppiReadAndKeep(call, p, sess, host, muppiBackupDir(app.exeDir), time.Now())
+		return e
+	})
+	if err != nil {
+		return muppiFail(msg, mcap, err)
+	}
+	if prep.backupMap == "" {
+		return muppiFail(msg, mcap, errors.New("地図の控えを取れなかったため、何も消していません"))
+	}
+	flash, mapData, err := muppiLoadBackup(prep)
+	if err != nil {
+		return muppiFail(msg, mcap, err)
+	}
+	sav, err := os.ReadFile(prep.backupSav)
+	if err != nil {
+		return muppiFail(msg, mcap, fmt.Errorf("控え（セーブ）を読めませんでした。何も消していません: %w", err))
+	}
+	plan, what, err := muppiRewritePlanFor(sub, flash, sav, mapData)
+	if err != nil {
+		return muppiFail(msg, mcap, err)
+	}
+	text := fmt.Sprintf(L("ムッピーの計画で、GB メモリカートリッジをまるごと消して書き直します。\n\nすること：%s\n\n控え（rom・sav・mapの3点セット）を保存しました：\n%s\nセーブの控え：%s\n地図の控え：%s\n\nカートを一度まるごと消してから、全部を書き直します。\nチビはいっぱい頑張るので、数分かかります。終わるまでケーブルを抜かないでください。\nセーブ（SRAM）には触りません。\n\n書き直しますか？"),
+		what, prep.backupROM, prep.backupSav, prep.backupMap)
+	owner, _, _ := pMuppiGetActiveWindow.Call()
+	if !msgBoxYesNo(owner, text, L("まるごと書き直す — ムッピー")) {
+		return muppiFail(msg, mcap, errors.New("書き直しを取りやめました。何も消していません"))
+	}
+	err = muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
+		return muppiExecuteRewrite(call, p, sess, host, plan, flash, mapData, time.Now())
+	})
+	if err != nil {
+		logf("muppi: rewrite failed: %v", err)
+		return muppiFail(msg, mcap, err)
+	}
+	logf("muppi: rewrote the cart (%s, verified)", what)
+	muppiCPut(msg, mcap, fmt.Sprintf("まるごと書き直して、読み戻しで全部合うことを確かめました。控え：%s", prep.backupROM))
 	return 0
 }
