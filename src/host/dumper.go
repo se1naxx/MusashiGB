@@ -575,6 +575,9 @@ func dumpTick() {
 			logf("dump: cancelled by user")
 			return
 		}
+		if snap.kind == dumpKindMuppi {
+			return // Muppi shows the result in its own window
+		}
 		title := L("ROM吸い出し")
 		switch snap.kind {
 		case dumpKindSave:
@@ -586,6 +589,9 @@ func dumpTick() {
 		}
 		msgBox(dumpDialogOwner(), snap.err.Error(), title, MB_ICONERROR)
 		return
+	}
+	if snap.kind == dumpKindMuppi {
+		return // Muppi shows the result in its own window
 	}
 	if snap.kind == dumpKindFlashPrep || snap.kind == dumpKindFlashWrite {
 		muppiTick(snap)

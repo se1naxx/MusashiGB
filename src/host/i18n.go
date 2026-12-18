@@ -41,8 +41,16 @@ func setLanguage(l int) {
 }
 
 var trEN = map[string]string{
-	"GB メモリに書く ROM を選ぶ": "Choose the ROM to write to GB Memory",
-	"GB メモリに書く":         "Write to GB Memory",
+	"ムッピー（GB メモリの書き込み）...": "Muppi (GB Memory writer)...",
+	"ムッピー": "Muppi",
+	"道具":   "Tools",
+	"道具（読み込まなかったもの）":                            "Tools (not loaded)",
+	"GB メモリに書く — ムッピー":                          "Write to GB Memory — Muppi",
+	"ムッピーの頼みごとが終わりました（結果はムッピーの窓に出ます）":           "Muppi's request finished (the result is shown in the Muppi window)",
+	"ムッピーの窓を開く関数（MuppiPreview）がありません":           "MuppiPreview (opens the Muppi window) is missing",
+	"本体の口を渡す関数（muppi_set_write_callback）がありません": "muppi_set_write_callback (registers the host) is missing",
+	"GB メモリに書く ROM を選ぶ":                         "Choose the ROM to write to GB Memory",
+	"GB メモリに書く":                                 "Write to GB Memory",
 	"GB メモリに「%s」を書きました。読み戻しで全部のバイトが合うことも確かめました。\n地図はまだ書いていないので、メニューにはまだ出ません。": "Wrote \"%s\" to GB Memory, and every byte matched on reading back.\nThe map is not written yet, so it does not appear in the menu yet.",
 	"地図：読めなかったので控えはありません": "Map: could not be read, so there is no backup of it",
 	"地図の控え：%s": "Map backup: %s",

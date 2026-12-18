@@ -115,3 +115,39 @@ func TestMuppiPrepareRefuses(t *testing.T) {
 		t.Fatal("refusals must not write")
 	}
 }
+
+func TestMuppiPrepareForPlan(t *testing.T) {
+	dir := t.TempDir()
+	host := newDumperHost(context.Background(), &recDumperSink{})
+	f := gbmemFlash()
+	rom := testROM(32*1024, "TETRIS")
+	plan := muppiBuildPlan(rom, 0x80000, "TETRIS")
+	prep, same, err := muppiPrepareForPlan(f, flashPlugin(), 1, host, plan, dir, time.Now())
+	if err != nil || same || prep.backupROM == "" || f.writes != 0 {
+		t.Fatalf("prepare for a Muppi plan: %v same=%v writes=%d", err, same, f.writes)
+	}
+	// Into the taken block 3: refused, nothing written.
+	bad := muppiBuildPlan(rom, 0x60000, "TETRIS")
+	if _, _, err := muppiPrepareForPlan(f, flashPlugin(), 1, host, bad, dir, time.Now()); err == nil || f.writes != 0 {
+		t.Fatal("a plan into a taken block must be refused")
+	}
+	// A W2 (map) plan: refused by the W1 host.
+	w2 := muppiBuildPlan(rom, 0x80000, "TETRIS")
+	w2.flags = muppiWHasMap
+	if _, _, err := muppiPrepareForPlan(f, flashPlugin(), 1, host, w2, dir, time.Now()); err == nil {
+		t.Fatal("a W2 plan must be refused")
+	}
+	// Already written: same.
+	copy(f.flash[0x80000:], plan.data)
+	if _, same, err := muppiPrepareForPlan(f, flashPlugin(), 1, host, plan, dir, time.Now()); err != nil || !same {
+		t.Fatalf("already written: same=%v err=%v", same, err)
+	}
+}
+
+func TestIsMuppiDLLName(t *testing.T) {
+	for name, want := range map[string]bool{"muppi.dll": true, "MUPPI.DLL": true, "Muppi.dll": true, "muppi2.dll": false, "gb.dll": false} {
+		if isMuppiDLLName(name) != want {
+			t.Fatalf("%s: want %v", name, want)
+		}
+	}
+}

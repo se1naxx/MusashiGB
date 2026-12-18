@@ -417,6 +417,7 @@ const (
 	dumpKindRestore
 	dumpKindFlashPrep  // Muppi W1: read the GB Memory flash and map, keep backups, plan (no write)
 	dumpKindFlashWrite // Muppi W1: write the plan to free blocks and verify
+	dumpKindMuppi      // a read or write asked by the Muppi window (Muppi shows the result itself)
 )
 
 // dumpRTCMasks are the write masks gb.c applies to the MBC3 RTC

@@ -133,8 +133,8 @@ func loadPlugins(dir string) ([]*Plugin, []string) {
 		// export, not a DLL at all) is still skipped here — its
 		// loader logs the reason — so a stray DLL never breaks the
 		// host (robustness, 0.8.3).
-		if isExtensionDLLName(filepath.Base(f)) {
-			continue
+		if isExtensionDLLName(filepath.Base(f)) || isMuppiDLLName(filepath.Base(f)) {
+			continue // muppi.dll is a tool: loadMuppiTool loads it
 		}
 		p, err := openPlugin(f)
 		if err != nil {
