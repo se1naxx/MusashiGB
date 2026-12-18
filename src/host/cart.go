@@ -54,11 +54,43 @@ func cartExtFor(exts []*cartExt, cartType byte) *cartExt {
 }
 
 // cartTypeOf reads the cartridge type (header $0147) from ROM data.
+// For an MMM01 multi-game cart the header at the start is the first
+// game's (MBC1-looking); the cartridge's own header is the menu's, in
+// the last 32 KB (Pan Docs). When that header is an MMM01 header with
+// the Nintendo logo and a correct checksum, its type is returned, so
+// the cart_mmm01 extension is attached (the core makes the same choice
+// in cartInit). Same test as gbROMSizeForDump.
 func cartTypeOf(data []byte) (byte, bool) {
 	if len(data) <= 0x147 {
 		return 0, false
 	}
+	if t, ok := mmm01MenuType(data); ok {
+		return t, true
+	}
 	return data[0x147], true
+}
+
+// mmm01MenuType returns the menu header's cartridge type ($0B-$0D)
+// when the last 32 KB holds a valid MMM01 header.
+func mmm01MenuType(data []byte) (byte, bool) {
+	const menuSize = 32 * 1024
+	if len(data) < menuSize+0x150 {
+		return 0, false
+	}
+	menu := len(data) - menuSize
+	t := data[menu+0x147]
+	if t < 0x0B || t > 0x0D {
+		return 0, false
+	}
+	for i, b := range gbNintendoLogo {
+		if data[menu+0x104+i] != b {
+			return 0, false
+		}
+	}
+	if gbHeaderChecksum(data[menu:]) != data[menu+0x14D] {
+		return 0, false
+	}
+	return t, true
 }
 
 // cartAttach attaches an extension's table to a core. It returns false

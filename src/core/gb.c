@@ -1845,8 +1845,24 @@ static void cartRamWrite(uint16_t a, uint8_t v) {
     sramDirty = 1;
 }
 
+/* MMM01 (multi-game carts): the header at the start of the ROM is the first
+   game's (it looks like MBC1); the cartridge's own header is the menu's, in
+   the last 32 KB at (size - 32 KB) + $100 (Pan Docs). Return the menu's type
+   ($0B-$0D) when that header is an MMM01 header with a correct header
+   checksum, else 0. Used so a whole-cart dump (menu at the end) runs as
+   MMM01 (through the cart_mmm01 extension) instead of as its first game. */
+static uint8_t cartMMM01Type(void) {
+    if (romSize < 0x8000 + 0x150) return 0;
+    const uint8_t *h = &rom[romSize - 0x8000];
+    uint8_t t = h[0x147], x = 0;
+    if (t < 0x0B || t > 0x0D) return 0;
+    for (int i = 0x134; i < 0x14D; i++) x = (uint8_t)(x - h[i] - 1);
+    return x == h[0x14D] ? t : 0;
+}
+
 static void cartInit(void) {
     uint8_t t = rom[0x147];
+    if (cartMMM01Type()) t = cartMMM01Type();
     int ram = 0;
     switch (rom[0x149]) {
     case 1: ram = 0x800; break;
