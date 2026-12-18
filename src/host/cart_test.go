@@ -706,3 +706,27 @@ func TestPS4AccelParse(t *testing.T) {
 		t.Fatalf("short bluetooth hasAccel: got true, want false")
 	}
 }
+
+// An MMM01 whole-cart dump: the start header is the first game's
+// (MBC1), the menu header in the last 32 KB says MMM01. cartTypeOf
+// returns the menu's type so cart_mmm01 is attached.
+func TestCartTypeOfMMM01(t *testing.T) {
+	const size = 1024 * 1024
+	rom := make([]byte, size)
+	copy(rom[0x104:], gbNintendoLogo[:])
+	rom[0x147] = 0x01
+	rom[0x14D] = gbHeaderChecksum(rom)
+	menu := size - 32*1024
+	copy(rom[menu+0x104:], gbNintendoLogo[:])
+	copy(rom[menu+0x134:], []byte("MOMOCOL2"))
+	rom[menu+0x147] = 0x0D
+	rom[menu+0x148] = 0x05
+	rom[menu+0x14D] = gbHeaderChecksum(rom[menu:])
+	if ty, ok := cartTypeOf(rom); !ok || ty != 0x0D {
+		t.Fatalf("MMM01 dump: type = %02X,%v want 0D", ty, ok)
+	}
+	rom[menu+0x14D] ^= 1 // bad checksum: not trusted
+	if ty, ok := cartTypeOf(rom); !ok || ty != 0x01 {
+		t.Fatalf("bad menu checksum: type = %02X,%v want 01", ty, ok)
+	}
+}
