@@ -127,8 +127,10 @@ typedef struct DumperApi {
     int (*dumpMap)(DumperSession *s, const DumperHost *h, const DumperCart *cart,
                    uint8_t *buf, uint32_t cap, uint32_t *size);
 
-    /* GB メモリの隠れた地図に書く（W2）。本体は空き項目と控えを確かめてから呼び、
-     * 書いたあと読み戻して照合する。*written に書けた大きさ。 */
+    /* GB メモリの隠れた地図に書く（W2）。data は地図の前半 128 バイトだけ（size = 128。
+     * 8 項目と書き込みの記録。dumpMap が返す 256 バイトの後半は渡さない）。ほかの大きさは
+     * DUMPER_E_UNSUPPORTED。本体は空き項目と控えを確かめてから呼び、書いたあと読み戻して
+     * 照合する。*written に書けた大きさ（128）。 */
     int (*writeMap)(DumperSession *s, const DumperHost *h, const DumperCart *cart,
                     const uint8_t *data, uint32_t size, uint32_t *written);
 

@@ -258,8 +258,9 @@ const (
 
 // isGBMemoryMenuDump reports whether data is a whole GB Memory
 // cartridge dumped with its menu: the header at the start is the
-// menu's (title starting with "NP M-MENU", an MBC5 type, ROM size
-// code 128 KiB) and the dump is exactly 1 MiB. The menu header
+// menu's (title starting with "NP M-MENU", or "MUPPI MENU" for the
+// menu Muppi writes on a cartridge that had none; an MBC5 type, ROM
+// size code 128 KiB) and the dump is exactly 1 MiB. The menu header
 // describes only the menu, so without this the 1 MiB dump would be
 // refused as "longer than the header says". Interim rule (agreed with
 // Muse, 2026-12-18): a GB Memory cartridge with a single game and no
@@ -269,7 +270,8 @@ func isGBMemoryMenuDump(data []byte) bool {
 	if len(data) != gbMemoryMenuDumpSize {
 		return false
 	}
-	if !bytes.HasPrefix(data[0x134:0x143], []byte("NP M-MENU")) {
+	title := data[0x134:0x143]
+	if !bytes.HasPrefix(title, []byte("NP M-MENU")) && !bytes.HasPrefix(title, []byte("MUPPI MENU")) {
 		return false
 	}
 	if t := data[0x147]; t < 0x19 || t > 0x1E {
