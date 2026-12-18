@@ -33,6 +33,7 @@ type muppiTool struct {
 	dll       *syscall.DLL
 	preview   *syscall.Proc
 	setWriter *syscall.Proc
+	progress  *syscall.Proc // optional muppi_progress (2026-12-19); nil in an old DLL
 	version   string
 	open      int32 // 1 while the Muppi window is open
 }
@@ -90,7 +91,49 @@ func loadMuppiTool(dir string) (*muppiTool, error) {
 		r, _, _ := v.Call()
 		t.version = cstr(r)
 	}
+	// Optional (2026-12-19, リコ: バックアップ/書き込み中メーター):
+	// an old muppi.dll without muppi_progress still works; the dump
+	// window keeps showing the progress either way.
+	if pr, err := dll.FindProc("muppi_progress"); err == nil {
+		t.progress = pr
+	}
 	return t, nil
+}
+
+// The current stage line for muppi_progress. Callbacks run one job
+// at a time (the dump session), but the stage is set on Muppi's
+// thread and read from the dumper's progress callback, so guard it.
+var (
+	muppiStageMu sync.Mutex
+	muppiStage   string
+)
+
+// muppiNotifyProgress calls muppi.dll's optional
+// muppi_progress(done, total, stageUtf8). total == 0 is a stage
+// notice only (the meter has no fraction yet).
+func muppiNotifyProgress(done, total int) {
+	t := app.muppi
+	if t == nil || t.progress == nil {
+		return
+	}
+	muppiStageMu.Lock()
+	stage := muppiStage
+	muppiStageMu.Unlock()
+	ptr, err := syscall.BytePtrFromString(stage)
+	if err != nil {
+		ptr, _ = syscall.BytePtrFromString("")
+	}
+	t.progress.Call(uintptr(done), uintptr(total), uintptr(unsafe.Pointer(ptr)))
+}
+
+// muppiSetStage starts a stage: remember its line and tell Muppi at
+// once (total 0), so the meter names what is about to happen even
+// before the first byte moves.
+func muppiSetStage(stage string) {
+	muppiStageMu.Lock()
+	muppiStage = stage
+	muppiStageMu.Unlock()
+	muppiNotifyProgress(0, 0)
 }
 
 // muppiOpenWindow opens Muppi on its own OS thread (once at a time).
@@ -155,6 +198,15 @@ func muppiRun(job func(call dumperCaller, p *dumperPlugin, sess dumperSession, h
 		return errors.New("ほかの吸い出しや書き込みが動いています。終わってからもう一度試してください")
 	}
 	host := newDumperHost(ctx, &dumpSess)
+	// Keep the dump window sink, and mirror the same progress to
+	// Muppi's meter (muppi_progress) with the current stage line.
+	sinkProgress := host.onProgress
+	host.onProgress = func(done, total int) {
+		if sinkProgress != nil {
+			sinkProgress(done, total)
+		}
+		muppiNotifyProgress(done, total)
+	}
 	call := newDumperWindowsCaller(p)
 	sess, err := call.open(host, port)
 	if err == nil {
@@ -195,7 +247,8 @@ func muppiCbPortName(user, out, cap uintptr) uintptr {
 }
 
 // muppiReadInto reads with job and copies the bytes to Muppi's buffer.
-func muppiReadInto(buf, cap, size, msg, mcap uintptr, read func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) ([]byte, error)) uintptr {
+func muppiReadInto(buf, cap, size, msg, mcap uintptr, stage string, read func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) ([]byte, error)) uintptr {
+	muppiSetStage(stage)
 	var data []byte
 	err := muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
 		var e error
@@ -222,11 +275,20 @@ func muppiReadFlash(call dumperCaller, p *dumperPlugin, sess dumperSession, host
 }
 
 func muppiCbReadCart(user, buf, cap, size, msg, mcap uintptr) uintptr {
-	return muppiReadInto(buf, cap, size, msg, mcap, muppiReadFlash)
+	return muppiReadInto(buf, cap, size, msg, mcap, L("カートを読んでいます"), muppiReadFlash)
 }
 
 func muppiCbReadBackup(user, kind, buf, cap, size, msg, mcap uintptr) uintptr {
-	return muppiReadInto(buf, cap, size, msg, mcap, func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) ([]byte, error) {
+	stage := L("控えを読んでいます")
+	switch uint32(kind) {
+	case 0:
+		stage = L("控え（カートの中身）を読んでいます")
+	case 1:
+		stage = L("控え（セーブ）を読んでいます")
+	case 2:
+		stage = L("控え（地図）を読んでいます")
+	}
+	return muppiReadInto(buf, cap, size, msg, mcap, stage, func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) ([]byte, error) {
 		switch uint32(kind) {
 		case 0: // MUPPI_BK_ROM
 			return muppiReadFlash(call, p, sess, host)
@@ -306,6 +368,7 @@ func muppiCbSubmit(user, planPtr, msg, mcap uintptr) uintptr {
 	}
 	var prep *muppiPrepared
 	var same bool
+	muppiSetStage(L("控えを取っています"))
 	err = muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
 		var e error
 		prep, same, e = muppiPrepareForPlan(call, p, sess, host, plan, muppiBackupDir(app.exeDir), time.Now())
@@ -334,6 +397,7 @@ func muppiCbSubmit(user, planPtr, msg, mcap uintptr) uintptr {
 	if e != nil {
 		return muppiFail(msg, mcap, e)
 	}
+	muppiSetStage(L("書き込んで、読み戻して確かめています"))
 	err = muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
 		return muppiWriteW1Checked(call, p, sess, host, plan, expect)
 	})
@@ -355,6 +419,7 @@ func muppiCbSubmitW2W3(plan *muppiWritePlan, msg, mcap uintptr) uintptr {
 		return muppiFail(msg, mcap, err)
 	}
 	var prep *muppiPrepared
+	muppiSetStage(L("控えを取っています"))
 	err := muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
 		var e error
 		_, prep, e = muppiReadAndKeep(call, p, sess, host, muppiBackupDir(app.exeDir), time.Now())
@@ -379,6 +444,7 @@ func muppiCbSubmitW2W3(plan *muppiWritePlan, msg, mcap uintptr) uintptr {
 	if e != nil {
 		return muppiFail(msg, mcap, e)
 	}
+	muppiSetStage(L("メニューに登録して、読み戻して確かめています"))
 	err = muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
 		return muppiWriteW2W3Checked(call, p, sess, host, plan, expect, expectMap)
 	})
@@ -399,6 +465,7 @@ func muppiCbSubmitW2W3(plan *muppiWritePlan, msg, mcap uintptr) uintptr {
 // dumper's rewriteAll.
 func muppiCbSubmitRewrite(sub *muppiWritePlan, msg, mcap uintptr) uintptr {
 	var prep *muppiPrepared
+	muppiSetStage(L("控えを取っています"))
 	err := muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
 		if !p.hasRewrite() {
 			return errors.New("この吸い出し機は、まるごと消して書き直すことに対応していません（チビ 0.8.0 から）。何も消していません")
@@ -431,6 +498,7 @@ func muppiCbSubmitRewrite(sub *muppiWritePlan, msg, mcap uintptr) uintptr {
 	if !msgBoxYesNo(owner, text, L("まるごと書き直す — ムッピー")) {
 		return muppiFail(msg, mcap, errors.New("書き直しを取りやめました。何も消していません"))
 	}
+	muppiSetStage(L("まるごと消して書き直しています（数分かかります）"))
 	err = muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
 		return muppiExecuteRewrite(call, p, sess, host, plan, flash, mapData, time.Now())
 	})
@@ -453,6 +521,7 @@ func muppiCbSubmitRewrite(sub *muppiWritePlan, msg, mcap uintptr) uintptr {
 // the host's setting, passed to Muppi in MuppiWriter.language.
 func muppiCbSubmitCustomMenu(sub *muppiWritePlan, msg, mcap uintptr) uintptr {
 	var prep *muppiPrepared
+	muppiSetStage(L("控えを取っています"))
 	err := muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
 		if !p.hasRewrite() {
 			return errors.New("この吸い出し機は、まるごと消して書き直すことに対応していません（チビ 0.8.0 から）。何も消していません")
@@ -485,6 +554,7 @@ func muppiCbSubmitCustomMenu(sub *muppiWritePlan, msg, mcap uintptr) uintptr {
 	if !msgBoxYesNo(owner, text, L("自作のメニューを書く — ムッピー")) {
 		return muppiFail(msg, mcap, errors.New("書き直しを取りやめました。何も消していません"))
 	}
+	muppiSetStage(L("まるごと消して書き直しています（数分かかります）"))
 	err = muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {
 		return muppiExecuteRewrite(call, p, sess, host, plan, flash, mapData, time.Now())
 	})

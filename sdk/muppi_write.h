@@ -23,6 +23,11 @@
 #define MUPPI_W_HAS_DIR 0x02u   /* W3：ディレクトリの欄を書く（W1 の本体は、立っていたら断る） */
 #define MUPPI_W_DELETE  0x04u   /* 消す・入れ替える（2026-12-19 本体と合意）。DELETE だけ＝dirSlot の欄を消す。
                                    DELETE|HAS_MAP|HAS_DIR＋data＝入れ替え（mapIndex は dirSlot と同じ）。
+                                   dirSlot = 0 はメニュー未登録ブロックが相手（欄はない）：
+                                   DELETE だけ＋dirSlot = 0＋firstBlock・blockCount・title＝未登録ブロックを消す。
+                                   DELETE|HAS_MAP|HAS_DIR＋dirSlot = 0＋data＝未登録ブロックを入れ替える
+                                   （mapIndex は地図・欄とも空いている番号、dirRecord はその番号の欄の記録、
+                                   firstBlock は未登録ブロックの番号）。
                                    本体が控え・確認画面のあと、まるごと消して書き直す */
 #define MUPPI_W_CUSTOM_MENU 0x08u /* 自作のメニューを書く（2026-12-19）。元のメニューがないカート
                                    （8 ブロック全部で 1 本など）だけが相手。data はフラッシュ全部（1 MB）で、
@@ -49,7 +54,8 @@ typedef struct MuppiWritePlan {
     uint32_t blockCount;   /* 確認画面用。flashStart・flashLen から出した値と違えば本体が断る */
     const char *title;     /* 確認画面に出すゲームの名前（UTF-8） */
 
-    /* W2（flags に MUPPI_W_HAS_MAP がなければ見ない）。地図に足すだけの計画は、flags = MUPPI_W_HAS_MAP、
+    /* W2（flags に MUPPI_W_HAS_MAP がなければ見ない）。地図に足すだけの計画は、flags = MUPPI_W_HAS_MAP|MUPPI_W_HAS_DIR
+       （地図の項目とディレクトリの欄の両方。dirSlot = mapIndex、dirRecord はその欄の記録）、
        flashLen = 0・data = NULL（本体はもう書いてある）。firstBlock・blockCount・title は確認画面用で、項目と合わなければ断る。
        128 バイトの地図は本体が作る（今の地図を読み、控えと照らし、この項目だけを足す。10 バイトなどを変える道を作らないため） */
     uint32_t mapIndex;     /* 項目番号（1〜7） */
@@ -107,6 +113,11 @@ typedef struct MuppiWriter {
 #define MUPPI_WRITER_HAS_FIELD(w, field) \
     ((w)->structSize >= offsetof(MuppiWriter, field) + sizeof((w)->field))
 enum { MUPPI_BK_ROM = 0, MUPPI_BK_SAVE = 1, MUPPI_BK_MAP = 2 };
+
+/* ---- 進捗の口（本体が任意で呼ぶ。muppi.dll の export：void muppi_progress(uint32_t done, uint32_t total, const char *stageUtf8)） ----
+   書き込み・バックアップの途中で、本体が進み具合をムッピーのメイン窓のメーターに出すときに呼ぶ（呼ばなくてもよい）。
+   done/total が進み具合。total = 0 なら終わりが分からない表示（マーキー）になる。
+   stageUtf8 は段階の言葉（UTF-8、NULL 可）。submit・readBackup 等を呼んだのと同じスレッドから呼ぶこと */
 #define MUPPI_WRITER_HAS(w, field) \
     ((w)->structSize >= offsetof(MuppiWriter, field) + sizeof((w)->field) && (w)->field != NULL)
 
