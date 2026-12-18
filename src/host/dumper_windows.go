@@ -565,11 +565,36 @@ func (c *dumperWindowsCaller) dumpMap(h *dumperHost, s dumperSession, cart dumpe
 	return c.dumperCallDump(c.fnDumpMap, h, s, cart, buf)
 }
 
-// writeMap is in the table so the layout matches etc_Plug-in, but
-// the host does not call it yet (W2 promise undecided). The method
-// exists only to satisfy dumperCaller; it always refuses.
+// writeMap writes the GB Memory map (W2 registration; the host
+// checks the empty slot and the backup before calling, and reads
+// back after). Same call shape as restoreSave.
 func (c *dumperWindowsCaller) writeMap(h *dumperHost, s dumperSession, cart dumperCartArg, data []byte) (int, error) {
-	return 0, dumperErrText(dumperEUnsupported, "")
+	if c.fnWriteMap == 0 {
+		return 0, dumperErrText(dumperEUnsupported, "")
+	}
+	h.state.resetLog()
+	m := c.mem
+	m.host = dumperHostCFor(h)
+	var sysBytes *byte
+	m.cart, sysBytes = dumperCartCFor(cart)
+	m.out = 0
+	dataPtr := uintptr(0)
+	if len(data) > 0 {
+		dataPtr = uintptr(unsafe.Pointer(&data[0]))
+	}
+	r, _, _ := syscall.SyscallN(c.fnWriteMap, uintptr(s), uintptr(unsafe.Pointer(&m.host)), uintptr(unsafe.Pointer(&m.cart)), dataPtr, uintptr(len(data)), uintptr(unsafe.Pointer(&m.out)))
+	runtime.KeepAlive(sysBytes)
+	runtime.KeepAlive(cart.header)
+	runtime.KeepAlive(data)
+	runtime.KeepAlive(m)
+	written := m.out
+	if err := dumperCodeErr(int(int32(r)), written, h.state.lastLogLine()); err != nil {
+		return int(written), err
+	}
+	if int(written) > len(data) {
+		return 0, fmt.Errorf("吸い出し機が送ったデータより大きい書き込みサイズを返しました（%d バイト、送信 %d バイト）", written, len(data))
+	}
+	return int(written), nil
 }
 
 // rewriteAll erases a GB Memory cartridge whole (chip + map) and
