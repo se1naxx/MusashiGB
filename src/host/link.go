@@ -132,6 +132,11 @@ func startLink() {
 		msgBox(app.hwnd, L("2P側のROMを読み込めませんでした。"), appName, MB_ICONERROR)
 		return
 	}
+	if ext2 != nil {
+		if note := applyCartMapFile(core, path); note != "" {
+			logf("%s", note)
+		}
+	}
 	app.p2 = p2
 	p2.cartExt = ext2
 	tiltReset(2) // extension carts: re-take the level (neutral) for 2P tilt

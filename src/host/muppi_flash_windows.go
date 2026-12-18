@@ -50,7 +50,7 @@ func muppiBeginPrepare(plugin *dumperPlugin, port string) {
 	if !ok {
 		return
 	}
-	backupDir := filepath.Join(app.exeDir, "backups")
+	backupDir := muppiBackupDir(app.exeDir)
 	go func() {
 		defer logPanic("muppi prepare")
 		host := newDumperHost(ctx, &dumpSess)
@@ -94,18 +94,19 @@ func muppiTick(snap dumpSnapshot) {
 	if prep.backupMap != "" {
 		mapLine = fmt.Sprintf(L("地図の控え：%s"), prep.backupMap)
 	}
-	text := fmt.Sprintf(L("GB メモリカートリッジに書き込みます。\n\nROM：%s（%s）\n書く場所：ブロック %d から %d ブロック（番地 0x%X、%d バイト）\n\n控え（今のカートの中身）を保存しました：\n%s\n%s\n\n書くのは空いているブロックだけです。消すことも、やり直すこともしません。書いたあと読み直して確かめ、違えばそこで止めます。\n地図は書かないので、書いたゲームはまだメニューに出ません。\n\n書き込みますか？"),
-		p.title, filepath.Base(prep.sourcePath), p.firstBlock, p.blockCount, p.flashStart, p.flashLen, prep.backupROM, mapLine)
+	text := fmt.Sprintf(L("GB メモリカートリッジに書き込みます。\n\nROM：%s（%s）\n書く場所：ブロック %d から %d ブロック（番地 0x%X、%d バイト）\n\n控え（rom・sav・mapの3点セット）を保存しました：\n%s\nセーブの控え：%s\n%s\n\n書くのは空いているブロックだけです。消すことも、やり直すこともしません。書いたあと読み直して確かめ、違えばそこで止めます。\n地図は書かないので、書いたゲームはまだメニューに出ません。\n\n書き込みますか？"),
+		p.title, filepath.Base(prep.sourcePath), p.firstBlock, p.blockCount, p.flashStart, p.flashLen, prep.backupROM, prep.backupSav, mapLine)
 	if !msgBoxYesNo(dumpDialogOwner(), text, L("GB メモリに書く")) {
 		logf("muppi: write cancelled by the user (nothing written)")
 		return
 	}
-	muppiBeginWrite(plugin, port, p)
+	muppiBeginWrite(plugin, port, prep)
 }
 
 // muppiBeginWrite starts the write session: muppiWriteW1 reads the
 // cart again, prechecks, writes once and verifies (no erase, no retry).
-func muppiBeginWrite(plugin *dumperPlugin, port string, plan *muppiWritePlan) {
+func muppiBeginWrite(plugin *dumperPlugin, port string, prep *muppiPrepared) {
+	plan := prep.plan
 	ctx, ok := dumpSessionBegin(port, dumpKindFlashWrite, 0, "", "", nil)
 	if !ok {
 		return
@@ -119,7 +120,14 @@ func muppiBeginWrite(plugin *dumperPlugin, port string, plan *muppiWritePlan) {
 			dumpSess.setDone("", "", err)
 			return
 		}
-		err = muppiWriteW1(call, plugin, sess, host, plan)
+		// The backup in the map/ folder must still match the cart
+		// exactly, or nothing is written (cart swapped since 控え).
+		expect, _, e := muppiLoadBackup(prep)
+		if e != nil {
+			err = e
+		} else {
+			err = muppiWriteW1Checked(call, plugin, sess, host, plan, expect)
+		}
 		call.close(sess)
 		if err != nil {
 			logf("muppi: write failed: %v", err)

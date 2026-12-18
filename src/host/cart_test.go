@@ -34,7 +34,7 @@ func (f *fakeCartCore) Call(name string, args ...uintptr) uintptr {
 	switch name {
 	case "emu_cart_api_version":
 		return uintptr(f.apiVersion)
-	case "emu_cart_attach":
+	case "emu_cart_attach", "emu_cart_attach_claimed":
 		return f.attachRet
 	case "emu_cart_builtin":
 		if len(args) > 0 && f.builtin[byte(args[0])] {
@@ -728,5 +728,82 @@ func TestCartTypeOfMMM01(t *testing.T) {
 	rom[menu+0x14D] ^= 1 // bad checksum: not trusted
 	if ty, ok := cartTypeOf(rom); !ok || ty != 0x01 {
 		t.Fatalf("bad menu checksum: type = %02X,%v want 01", ty, ok)
+	}
+}
+
+// TestAttachCartExtClaimed: an extension claiming the ROM through
+// cart_handles_rom (GB Memory, menu header $19 = built-in MBC5)
+// attaches through emu_cart_attach_claimed, beating the built-in
+// check; a core without that export refuses the claim and detaches.
+func TestAttachCartExtClaimed(t *testing.T) {
+	ext := fakeExt(1, 0x3000) // handles no type by number
+	ext.name = "cart_gbmem.dll"
+	ext.handlesROM = func(hdr []byte, romSize uint32) bool {
+		return romSize == 0x100000 && len(hdr) == 0x50 && hdr[0x47] == 0x19
+	}
+	rom := make([]byte, 0x100000)
+	rom[0x147] = 0x19
+	core := &fakeCartCore{
+		has:        map[string]bool{"emu_cart_attach": true, "emu_cart_attach_claimed": true, "emu_cart_api_version": true, "emu_cart_builtin": true},
+		apiVersion: 1,
+		attachRet:  1,
+		builtin:    map[byte]bool{0x19: true},
+	}
+	got, note := attachCartExtForROM(core, []*cartExt{ext}, rom)
+	if got != ext || note == "" {
+		t.Fatalf("claimed ROM: got %v note %q", got, note)
+	}
+	last := core.calls[len(core.calls)-1]
+	if last.name != "emu_cart_attach_claimed" || last.args[0] != 0x3000 {
+		t.Fatalf("claimed attach call: %+v", last)
+	}
+	// Old core without emu_cart_attach_claimed: refuse + detach.
+	core2 := &fakeCartCore{
+		has:        map[string]bool{"emu_cart_attach": true, "emu_cart_api_version": true, "emu_cart_builtin": true},
+		apiVersion: 1,
+		attachRet:  1,
+		builtin:    map[byte]bool{0x19: true},
+	}
+	got, note = attachCartExtForROM(core2, []*cartExt{ext}, rom)
+	if got != nil || note == "" {
+		t.Fatalf("old core claim: got %v note %q", got, note)
+	}
+	last = core2.calls[len(core2.calls)-1]
+	if last.name != "emu_cart_attach" || last.args[0] != 0 {
+		t.Fatalf("old core must detach: %+v", last)
+	}
+	// A plain MBC5 ROM the extension does not claim: built-in wins.
+	rom2 := make([]byte, 0x8000)
+	rom2[0x147] = 0x19
+	if got, _ := attachCartExtForROM(core, []*cartExt{ext}, rom2); got != nil {
+		t.Fatalf("unclaimed MBC5: got %v, want nil", got)
+	}
+}
+
+// TestApplyCartMapFile: a 256-byte <ROM name>.map beside the ROM is
+// handed to emu_cart_set_map; a wrong-size file is ignored with a
+// note; no file is silent.
+func TestApplyCartMapFile(t *testing.T) {
+	dir := t.TempDir()
+	romPath := filepath.Join(dir, "gbmem-20261218-230000.gb")
+	core := &fakeCartCore{has: map[string]bool{"emu_cart_set_map": true}}
+	if note := applyCartMapFile(core, romPath); note != "" || len(core.calls) != 0 {
+		t.Fatalf("no map file: note %q calls %v", note, core.calls)
+	}
+	mapPath := filepath.Join(dir, "gbmem-20261218-230000.map")
+	if err := os.WriteFile(mapPath, make([]byte, 128), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if note := applyCartMapFile(core, romPath); note == "" || len(core.calls) != 0 {
+		t.Fatalf("128-byte map must be ignored: note %q calls %v", note, core.calls)
+	}
+	if err := os.WriteFile(mapPath, make([]byte, 256), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if note := applyCartMapFile(core, romPath); note == "" || len(core.calls) != 1 {
+		t.Fatalf("256-byte map: note %q calls %v", note, core.calls)
+	}
+	if c := core.calls[0]; c.name != "emu_cart_set_map" || c.args[1] != 256 {
+		t.Fatalf("set_map call: %+v", c)
 	}
 }

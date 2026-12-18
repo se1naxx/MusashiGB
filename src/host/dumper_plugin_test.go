@@ -320,9 +320,9 @@ func testPlugin(full bool) *dumperPlugin {
 	}
 	if full {
 		p.caps |= dumperCapClock | dumperCapRestore
-		p.funcs = [9]bool{true, true, true, true, true, true}
+		p.funcs = [10]bool{true, true, true, true, true, true}
 	} else {
-		p.funcs = [9]bool{true, true, true, true, false, false}
+		p.funcs = [10]bool{true, true, true, true, false, false}
 	}
 	return p
 }
@@ -392,12 +392,17 @@ func (f *fakeDumperCaller) writeMap(h *dumperHost, s dumperSession, cart dumperC
 	return 0, f.failLog(h, "偽：地図書き込みは未対応です", dumperEUnsupported)
 }
 
+func (f *fakeDumperCaller) rewriteAll(h *dumperHost, s dumperSession, cart dumperCartArg, flash, mapData []byte) (int, error) {
+	f.calls = append(f.calls, "rewriteAll")
+	return 0, f.failLog(h, "偽：書き直しは未対応です", dumperEUnsupported)
+}
+
 // ------------------------------------------------------------------
 // registry / table / systems / buttons / error text
 
 func TestDumperFuncsPresent(t *testing.T) {
 	full := dumperFuncsPresent(56)
-	for i, want := range [9]bool{true, true, true, true, true, true} {
+	for i, want := range [10]bool{true, true, true, true, true, true} {
 		if full[i] != want {
 			t.Errorf("full funcs[%d] = %v, want %v", i, full[i], want)
 		}
@@ -405,12 +410,12 @@ func TestDumperFuncsPresent(t *testing.T) {
 	// Short table (structSize 40, up to dumpSave): the last two are
 	// absent, and the host must still load the DLL.
 	short := dumperFuncsPresent(40)
-	for i, want := range [9]bool{true, true, true, true, false, false} {
+	for i, want := range [10]bool{true, true, true, true, false, false} {
 		if short[i] != want {
 			t.Errorf("short funcs[%d] = %v, want %v", i, short[i], want)
 		}
 	}
-	if got := dumperFuncsPresent(0); got != [9]bool{} {
+	if got := dumperFuncsPresent(0); got != [10]bool{} {
 		t.Errorf("empty funcs = %v, want all false", got)
 	}
 }

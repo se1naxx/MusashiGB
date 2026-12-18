@@ -91,6 +91,17 @@ func loadCartExtDLL(path string) (*cartExt, error) {
 			return r != 0
 		},
 	}
+	// Optional cart_handles_rom (GB Memory): absent in older DLLs,
+	// which then simply never claim a ROM.
+	if romProc, err := dll.FindProc("cart_handles_rom"); err == nil {
+		ext.handlesROM = func(hdr []byte, romSize uint32) bool {
+			if len(hdr) == 0 {
+				return false
+			}
+			r, _, _ := romProc.Call(uintptr(unsafe.Pointer(&hdr[0])), uintptr(romSize))
+			return r != 0
+		}
+	}
 	return ext, nil
 }
 

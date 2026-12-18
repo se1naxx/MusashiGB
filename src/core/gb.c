@@ -1499,11 +1499,16 @@ static void rtcRun(int t) {
 #define MBC_EXT 7 /* the value etc_ver used: old etc_ver states keep g.mbc = 7 */
 static const EmuCartApi *cartExt;
 static int cartLoading; /* set while emu_load_rom runs emu_reset (init gets resetOnly = !cartLoading) */
+static int cartClaimed; /* attached via emu_cart_attach_claimed: owns even a built-in header type */
+static int cartChipReset; /* a wantReset reset is running: emu_reset keeps ctx->state, skips the boot animation */
 static uint32_t cartExtHas; /* cached EMU_CART_HAS bits for the optional entries */
 #define CART_HAS_RAMPEEK 0x1u
 #define CART_HAS_TICK    0x2u
 #define CART_HAS_INPUT   0x4u
 #define CART_HAS_RUMBLE  0x8u
+#define CART_HAS_WANTRESET 0x10u
+#define CART_HAS_SETMAP    0x20u
+#define CART_HAS_ROMREAD   0x40u
 static void extSetBanks(uint32_t lo, uint32_t hi) { g.lo = lo; g.hi = hi; }
 static void extSetDirty(void) { sramDirty = 1; }
 static EmuCartCtx extCtx(void) {
@@ -1512,8 +1517,8 @@ static EmuCartCtx extCtx(void) {
     return c;
 }
 EXPORT uint32_t emu_cart_api_version(void) { return EMU_CART_API_VERSION; }
-EXPORT int emu_cart_attach(const EmuCartApi *api) {
-    if (!api) { cartExt = 0; cartExtHas = 0; return 1; }
+static int cartAttach(const EmuCartApi *api, int claimed) {
+    if (!api) { cartExt = 0; cartExtHas = 0; cartClaimed = 0; return 1; }
     if (api->apiVersion != EMU_CART_API_VERSION || api->structSize < offsetof(EmuCartApi, ramPeek)) return 0;
     if (!api->init || !api->write || !api->ramRead || !api->ramWrite || !api->sramSize || !api->sramSave || !api->sramLoad) return 0;
     cartExtHas = 0;
@@ -1521,7 +1526,36 @@ EXPORT int emu_cart_attach(const EmuCartApi *api) {
     if (EMU_CART_HAS(api, tick)) cartExtHas |= CART_HAS_TICK;
     if (EMU_CART_HAS(api, input)) cartExtHas |= CART_HAS_INPUT;
     if (EMU_CART_HAS(api, rumble)) cartExtHas |= CART_HAS_RUMBLE;
-    cartExt = api; return 1;
+    if (EMU_CART_HAS(api, wantReset)) cartExtHas |= CART_HAS_WANTRESET;
+    if (EMU_CART_HAS(api, setMap)) cartExtHas |= CART_HAS_SETMAP;
+    if (EMU_CART_HAS(api, romRead)) cartExtHas |= CART_HAS_ROMREAD;
+    cartExt = api; cartClaimed = claimed; return 1;
+}
+EXPORT int emu_cart_attach(const EmuCartApi *api) { return cartAttach(api, 0); }
+/* The extension claimed this ROM through cart_handles_rom (the host
+   asked it before emu_cart_builtin), so it owns the cartridge even
+   when the header type is built-in -- the GB Memory Cartridge reads
+   as plain MBC5 ($19) in its menu header. A plain emu_cart_attach
+   table is still ignored for built-in types, so a table left
+   attached by mistake cannot take over a built-in cartridge. */
+EXPORT int emu_cart_attach_claimed(const EmuCartApi *api) { return cartAttach(api, 1); }
+/* Host-supplied block map (<ROM name>.map next to the ROM), forwarded
+   to the extension once per ROM load, after emu_load_rom. No-op when
+   no extension is attached, the extension has no setMap, or the ROM
+   is not running as an extension cartridge. */
+EXPORT void emu_cart_set_map(const uint8_t *map, uint32_t n) {
+    if (!map || !n) return;
+    if (g.mbc == MBC_EXT && cartExt && (cartExtHas & CART_HAS_SETMAP)) {
+        EmuCartCtx c = extCtx(); cartExt->setMap(&c, map, n);
+    }
+}
+/* ROM-area read override for $0100-$01FF (the GB Memory command
+   window). -1 = read the ROM as usual. Pure by contract, so the CPU
+   path (busRead) and the debugger path (rawRead) share it. */
+static int extRomRead(uint16_t a) {
+    if (a < 0x0100 || a > 0x01FF) return -1;
+    if (g.mbc != MBC_EXT || !cartExt || !(cartExtHas & CART_HAS_ROMREAD)) return -1;
+    { EmuCartCtx c = extCtx(); return cartExt->romRead(&c, a); }
 }
 EXPORT int emu_cart_builtin(uint8_t t) {
     /* Types the core handles itself (an extension may not override them).
@@ -1959,12 +1993,13 @@ static void cartInit(void) {
     /* Cartridge extension (cart API v1): if the host attached a table
        and this ROM's type is not built-in, the extension owns the
        cartridge. Built-in wins even if the host attached a table by
-       mistake. g.mbc = 7 (MBC_EXT) so a saved etc_ver state (which has
+       mistake, unless the extension claimed the ROM itself
+       (emu_cart_attach_claimed). g.mbc = 7 (MBC_EXT) so a saved etc_ver state (which has
        g.mbc = 7) reconnects to the extension. ramSize/battery come from
        the extension's .sav size. init runs on ROM load (resetOnly = 0)
        and on reset (resetOnly = 1); cartLoading tells them apart
        (emu_load_rom sets it around emu_reset). */
-    if (cartExt && !emu_cart_builtin(t)) {
+    if (cartExt && (cartClaimed || !emu_cart_builtin(t))) {
         EmuCartCtx c = extCtx();
         g.mbc = MBC_EXT; g.ramSize = (int)cartExt->sramSize(&c); g.battery = g.ramSize > 0;
         cartExt->init(&c, !cartLoading);
@@ -3546,7 +3581,7 @@ static uint8_t rawRead(uint16_t a) {
         }
         if (g.bootMode == 1 && g.cgb && a >= 0x200 && a < 0x900) return cgbBoot[a];
     }
-    if (a < 0x4000) return rom[g.lo + a];
+    if (a < 0x4000) { int o = extRomRead(a); return o >= 0 ? (uint8_t)o : rom[g.lo + a]; }
     if (a < 0x8000) return rom[g.hi + (a - 0x4000)];
     if (a < 0xA000) return g.vram[(g.vbk << 13) | (a & 0x1FFF)];
     if (a < 0xC000) {
@@ -3577,7 +3612,7 @@ static uint8_t busRead(uint16_t a) {
         }
         if (g.bootMode == 1 && g.cgb && a >= 0x200 && a < 0x900) return cgbBoot[a];
     }
-    if (a < 0x4000) return rom[g.lo + a];
+    if (a < 0x4000) { int o = extRomRead(a); return o >= 0 ? (uint8_t)o : rom[g.lo + a]; }
     if (a < 0x8000) return rom[g.hi + (a - 0x4000)];
     if (a < 0xA000) return g.vram[(g.vbk << 13) | (a & 0x1FFF)];
     if (a < 0xC000) return cartRamRead(a);
@@ -4372,7 +4407,23 @@ static void dispatch(void) {
     tick();
 }
 
+EXPORT void emu_reset(void);
 static void step(void) {
+    /* Cartridge extension reset request (wantReset): the real chip
+       pulls the Game Boy's reset line after switching entries, so the
+       CPU restarts at $0100 into the selected game while ctx->state
+       and ctx->ram survive. Checked at the instruction boundary,
+       before the breakpoint/halt handling, so a menu waiting in HALT
+       still resets. The extension answers 1 only once per request. */
+    if (g.mbc == MBC_EXT && cartExt && (cartExtHas & CART_HAS_WANTRESET)) {
+        EmuCartCtx c = extCtx();
+        if (cartExt->wantReset(&c)) {
+            cartChipReset = 1;
+            emu_reset();
+            cartChipReset = 0;
+            return;
+        }
+    }
     /* Phase 8: core breakpoint. Stop BEFORE the instruction at g.pc
        (do not advance); the slice/frame loop exits on dbgStop and the
        host pauses. Cost when no BP is armed: one predictable branch.
@@ -5011,10 +5062,18 @@ EXPORT void emu_reset(void) {
     /* keep cartridge RAM and RTC across reset */
     static uint8_t keepRam[0x20000];
     uint8_t keepRtc[5]; int64_t keepTime = g.rtcTime; int keepSub = g.rtcSub;
+    /* A wantReset (real-chip) reset also keeps the extension state:
+       the chip switched entries and pulled the reset line, so the
+       selected entry must survive into cartInit's init(resetOnly=1).
+       A user reset clears it, which returns a GB Memory cart to its
+       menu (power-on). */
+    uint8_t keepExt[EMU_CART_STATE_SIZE];
+    if (cartChipReset) memcpy(keepExt, g.reserved + sizeof g.reserved - EMU_CART_STATE_SIZE, sizeof keepExt);
     memcpy(keepRam, g.ram, sizeof keepRam);
     for (int i = 0; i < 5; i++) keepRtc[i] = g.rtc[i];
     memset(&g, 0, sizeof g);
     memcpy(g.ram, keepRam, sizeof keepRam);
+    if (cartChipReset) memcpy(g.reserved + sizeof g.reserved - EMU_CART_STATE_SIZE, keepExt, sizeof keepExt);
     for (int i = 0; i < 5; i++) g.rtc[i] = keepRtc[i];
     /* Power-on WRAM is uninitialized on real hardware (random bytes),
        not zeroed. The bully InitRAMTest fails if all of $C000-$DFFF is
@@ -5044,9 +5103,15 @@ EXPORT void emu_reset(void) {
        it leaves the CGB palettes unwritten and the screen blank/black).
        The forceDmg rule still applies. An explicit DMG-family/SGB
        selection forces DMG mode. */
-    if (cgbHwSel()) g.cgb = (rom[0x143] & 0x80) != 0 && !(forceDmg && rom[0x143] != 0xC0);
-    else if (hwSelect != HW_AUTO) g.cgb = 0;
-    else g.cgb = (rom[0x143] & 0x80) != 0 && !(forceDmg && rom[0x143] != 0xC0);
+    /* An extension cartridge that switched entries (GB Memory) shows
+       the selected game's header at $0100, so the CGB/DMG mode follows
+       that header (g.lo), not the menu header at the flash start --
+       the same header the boot ROM would read after the chip reset.
+       Every other cartridge keeps reading rom[0x143] as before. */
+    { uint8_t cgbFlag = (g.mbc == MBC_EXT) ? rom[g.lo + 0x143] : rom[0x143];
+      if (cgbHwSel()) g.cgb = (cgbFlag & 0x80) != 0 && !(forceDmg && cgbFlag != 0xC0);
+      else if (hwSelect != HW_AUTO) g.cgb = 0;
+      else g.cgb = (cgbFlag & 0x80) != 0 && !(forceDmg && cgbFlag != 0xC0); }
     g.svbk = 1; rt = 4;
     if (g.cgb) {
         /* post-boot-ROM CGB state */
@@ -5109,7 +5174,9 @@ EXPORT void emu_reset(void) {
        every cartridge type, including CGB-only ($0143=0xC0), which used
        to skip it and jump straight to $0100 with no logo). */
     int real = g.cgb ? haveCgbBoot : haveDmgBoot;
-    if (bootAnim) {
+    /* A chip reset restarts at $0100 directly (sdk/emu_cart.h): no
+       boot animation, even when the host enabled it for power-on. */
+    if (bootAnim && !cartChipReset) {
         g.bootMode = real ? 1 : 2;
         g.a = g.f = g.b = g.c = g.d = g.e = g.h = g.l = 0;
         g.sp = 0; g.pc = 0;

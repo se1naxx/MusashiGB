@@ -43,6 +43,7 @@ extern "C" {
 #define DUMPER_CAP_FLASH   0x20u  /* カートのフラッシュに書く（gb は GB メモリの空きブロックだけ、W1） */
 #define DUMPER_CAP_MAP     0x40u  /* GB メモリの隠れた地図（256 バイト）を読む */
 #define DUMPER_CAP_MAPW    0x80u  /* GB メモリの隠れた地図に書く（W2。本体はまだ呼ばない） */
+#define DUMPER_CAP_REWRITE 0x100u /* GB メモリをまるごと消して書き直す（rewriteAll） */
 
 #define DUMPER_OK             0
 #define DUMPER_E_NO_DEVICE   -1  /* ポートが開けない・機械が答えない */
@@ -131,6 +132,23 @@ typedef struct DumperApi {
      * 約束（消してから丸ごと書く形かどうか）が決まってから中身を決める。 */
     int (*writeMap)(DumperSession *s, const DumperHost *h, const DumperCart *cart,
                     const uint8_t *data, uint32_t size, uint32_t *written);
+
+    /* 2026-12-19 追加（append-only）。GB メモリカートリッジを、チップごと消してから
+     * まるごと書き直す（リコの決定：FlashGBX と同じ「全部消して全部書く」形）。
+     * flash はフラッシュ 1MB まるごと（flashSize = 0x100000）、map は地図の前半 128 バイト。
+     * 順番：チップを消す → 全部 FF か確かめる → flash を書く → 地図を消して書く →
+     *       フラッシュ全部と地図を読み戻して照合。
+     * 消す前の控え（rom・sav・map）と確認画面は本体の仕事で、呼ぶ前に済ませる。
+     * DLL は、GB メモリであること（フラッシュの ID）・大きさ・書く中身のヘッダーが正しいこと・
+     * メニューの頭（0x0104〜0x0133）が今のカートと同じこと・地図の 0x6E〜0x7F が今のカートと同じことを
+     * 確かめ、違えば何も消さずに DUMPER_E_UNSUPPORTED。ただし今のカートの側が消えている（全部 FF）
+     * ところは比べない。途中で失敗して空になったカートに、控えを書き戻せるようにするため。
+     * 消し始めたあとは取り消しを受けない（途中でやめるとカートが空になるため）。
+     * 失敗したら DUMPER_E_DEVICE / DUMPER_E_TIMEOUT で止める（再試行しない）。本体は控えから書き直せる。
+     * *written は、読み戻しまで合ったときに flashSize、それ以外は 0。セーブ（SRAM）には触らない。 */
+    int (*rewriteAll)(DumperSession *s, const DumperHost *h, const DumperCart *cart,
+                      const uint8_t *flash, uint32_t flashSize,
+                      const uint8_t *map, uint32_t mapSize, uint32_t *written);
 } DumperApi;
 
 /* 表・構造体に欄があるかを確かめる */
