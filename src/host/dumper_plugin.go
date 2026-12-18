@@ -81,6 +81,9 @@ const (
 	dumperCapClock   = 0x04
 	dumperCapRestore = 0x08
 	dumperCapPort    = 0x10
+	dumperCapFlash   = 0x20 // writeFlash (GB Memory free blocks, W1)
+	dumperCapMap     = 0x40 // dumpMap (read-only)
+	dumperCapMapW    = 0x80 // writeMap (W2; host does not call it yet)
 )
 
 // Dumper error codes (sdk/dumper_plugin.h DUMPER_E_*). A DLL sends the
@@ -213,7 +216,7 @@ type dumperPlugin struct {
 	caps        uint32 // DUMPER_CAP_*
 	systems     string // DumperInfo.systems, e.g. "gb,gbc"; "" when the DLL has no systems field
 	hasSystems  bool   // DUMPER_INFO_HAS(info, systems)
-	funcs       [6]bool
+	funcs       [9]bool
 	api         uintptr
 }
 
@@ -232,6 +235,17 @@ func (p *dumperPlugin) hasClock() bool { return p.caps&dumperCapClock != 0 && p.
 func (p *dumperPlugin) hasRestore() bool {
 	return p.caps&dumperCapRestore != 0 && p.funcs[5]
 }
+
+// hasFlash reports whether the plugin can write flash (cap + function).
+func (p *dumperPlugin) hasFlash() bool { return p.caps&dumperCapFlash != 0 && p.funcs[6] }
+
+// hasMap reports whether the plugin can read the GB Memory map.
+func (p *dumperPlugin) hasMap() bool { return p.caps&dumperCapMap != 0 && p.funcs[7] }
+
+// hasMapW reports whether the plugin declares map writing. The host
+// does not call writeMap yet (W2 promise undecided); this only
+// records that the slot exists.
+func (p *dumperPlugin) hasMapW() bool { return p.caps&dumperCapMapW != 0 && p.funcs[8] }
 
 // hasPort reports whether the plugin needs a port (COM port or, for
 // the fake plugin, its mode selector).
@@ -262,9 +276,8 @@ func dumperPluginByName(plugins []*dumperPlugin, name string) *dumperPlugin {
 // ------------------------------------------------------------------ DUMPER_HAS / DUMPER_INFO_HAS
 
 // DumperApi table offsets on 64-bit (sdk/dumper_plugin.h): apiVersion
-// (4) + structSize (4), then six 8-byte function pointers.
-// sizeof(DumperApi) = 56. v4 keeps the v3 offsets; only dumpRtc
-// became dumpClock (same slot).
+// (4) + structSize (4), then 8-byte function pointers.
+// sizeof(DumperApi) = 80 (56 before the 2026-12-18 append).
 const (
 	dumperApiOffOpen        = 8
 	dumperApiOffClose       = 16
@@ -272,7 +285,12 @@ const (
 	dumperApiOffDumpSave    = 32
 	dumperApiOffDumpClock   = 40
 	dumperApiOffRestoreSave = 48
-	dumperApiSize           = 56
+	// Appended 2026-12-18, order fixed with etc_Plug-in / Chibi:
+	// writeFlash, dumpMap, writeMap. Never reorder or compact.
+	dumperApiOffWriteFlash = 56
+	dumperApiOffDumpMap    = 64
+	dumperApiOffWriteMap   = 72
+	dumperApiSize          = 80
 )
 
 // dumperInfoSystemsOff is the offset of the systems field in
@@ -287,14 +305,15 @@ func dumperVersionOK(v uint32) bool { return v == dumperAPIVersion }
 // dumperFuncsPresent computes which DumperApi functions are usable
 // from a table of structSize bytes (mirrors DUMPER_HAS: the function
 // exists when structSize covers its 8-byte pointer). The order is
-// open, close, dumpRom, dumpSave, dumpClock, restoreSave. A short
+// open, close, dumpRom, dumpSave, dumpClock, restoreSave,
+// writeFlash, dumpMap, writeMap. A short
 // table (structSize 40, up to dumpSave) is valid: the last two are
 // false, and the host simply does not call them. The loader also
 // ANDs each entry with the pointer being non-NULL (DUMPER_HAS checks
 // that too); this function is the size half only.
-func dumperFuncsPresent(structSize uint32) [6]bool {
-	var out [6]bool
-	for i, off := range []uintptr{dumperApiOffOpen, dumperApiOffClose, dumperApiOffDumpRom, dumperApiOffDumpSave, dumperApiOffDumpClock, dumperApiOffRestoreSave} {
+func dumperFuncsPresent(structSize uint32) [9]bool {
+	var out [9]bool
+	for i, off := range []uintptr{dumperApiOffOpen, dumperApiOffClose, dumperApiOffDumpRom, dumperApiOffDumpSave, dumperApiOffDumpClock, dumperApiOffRestoreSave, dumperApiOffWriteFlash, dumperApiOffDumpMap, dumperApiOffWriteMap} {
 		out[i] = uint32(off)+8 <= structSize
 	}
 	return out
@@ -593,6 +612,9 @@ type dumperCaller interface {
 	dumpSave(h *dumperHost, s dumperSession, cart dumperCartArg, buf []byte) (int, error)
 	dumpClock(h *dumperHost, s dumperSession, cart dumperCartArg, buf []byte) (int, error)
 	restoreSave(h *dumperHost, s dumperSession, cart dumperCartArg, data []byte) (int, error)
+	writeFlash(h *dumperHost, s dumperSession, cart dumperCartArg, start uint32, data []byte) (int, error)
+	dumpMap(h *dumperHost, s dumperSession, cart dumperCartArg, buf []byte) (int, error)
+	writeMap(h *dumperHost, s dumperSession, cart dumperCartArg, data []byte) (int, error)
 }
 
 // dumperCartArg is the Go-side DumperCart (sdk/dumper_plugin.h v4):
