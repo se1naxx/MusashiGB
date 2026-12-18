@@ -42,7 +42,7 @@ extern "C" {
 #define DUMPER_CAP_PORT    0x10u  /* ポートの選択が要る（COM ポートなど） */
 #define DUMPER_CAP_FLASH   0x20u  /* カートのフラッシュに書く（gb は GB メモリの空きブロックだけ、W1） */
 #define DUMPER_CAP_MAP     0x40u  /* GB メモリの隠れた地図（256 バイト）を読む */
-#define DUMPER_CAP_MAPW    0x80u  /* GB メモリの隠れた地図に書く（W2。本体はまだ呼ばない） */
+#define DUMPER_CAP_MAPW    0x80u  /* GB メモリの隠れた地図に書く（W2） */
 #define DUMPER_CAP_REWRITE 0x100u /* GB メモリをまるごと消して書き直す（rewriteAll） */
 
 #define DUMPER_OK             0
@@ -109,8 +109,7 @@ typedef struct DumperApi {
 
     /* ここから後ろは 2026-12-18 に v1 のまま末尾へ追加（append-only）。
      * 並びは writeFlash、dumpMap、writeMap で固定。古い DLL は structSize が
-     * 短いので、本体は DUMPER_HAS で確かめてからだけ呼ぶ。欄があることと
-     * 本体が呼ぶことは別で、writeMap は W2 の約束が決まるまで本体は呼ばない。 */
+     * 短いので、本体は DUMPER_HAS で確かめてからだけ呼ぶ。本体は W2 登録で writeMap を呼ぶ。 */
 
     /* カートのフラッシュに書く。gb では GB メモリカートリッジの空きブロック
      * （0x60000 以上）だけ（W1）。start・size は 128 の倍数。
@@ -128,8 +127,8 @@ typedef struct DumperApi {
     int (*dumpMap)(DumperSession *s, const DumperHost *h, const DumperCart *cart,
                    uint8_t *buf, uint32_t cap, uint32_t *size);
 
-    /* GB メモリの隠れた地図に書く（W2）。形だけ先に固定し、本体はまだ呼ばない。
-     * 約束（消してから丸ごと書く形かどうか）が決まってから中身を決める。 */
+    /* GB メモリの隠れた地図に書く（W2）。本体は空き項目と控えを確かめてから呼び、
+     * 書いたあと読み戻して照合する。*written に書けた大きさ。 */
     int (*writeMap)(DumperSession *s, const DumperHost *h, const DumperCart *cart,
                     const uint8_t *data, uint32_t size, uint32_t *written);
 

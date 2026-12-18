@@ -83,7 +83,7 @@ const (
 	dumperCapPort    = 0x10
 	dumperCapFlash   = 0x20  // writeFlash (GB Memory free blocks, W1)
 	dumperCapMap     = 0x40  // dumpMap (read-only)
-	dumperCapMapW    = 0x80  // writeMap (W2; host does not call it yet)
+	dumperCapMapW    = 0x80  // writeMap (W2 map registration)
 	dumperCapRewrite = 0x100 // rewriteAll (GB Memory: erase the chip, write it whole)
 )
 
@@ -246,9 +246,8 @@ func (p *dumperPlugin) hasFlash() bool { return p.caps&dumperCapFlash != 0 && p.
 // hasMap reports whether the plugin can read the GB Memory map.
 func (p *dumperPlugin) hasMap() bool { return p.caps&dumperCapMap != 0 && p.funcs[7] }
 
-// hasMapW reports whether the plugin declares map writing. The host
-// does not call writeMap yet (W2 promise undecided); this only
-// records that the slot exists.
+// hasMapW reports whether the plugin can write the GB Memory map
+// (W2 registration checks this before writing anything).
 func (p *dumperPlugin) hasMapW() bool { return p.caps&dumperCapMapW != 0 && p.funcs[8] }
 
 // hasRewrite reports whether the plugin can erase a GB Memory
