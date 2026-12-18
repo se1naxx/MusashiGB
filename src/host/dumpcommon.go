@@ -266,20 +266,22 @@ func gbSRAMSizeForDump(data []byte) (int, bool) {
 	if len(data) < menuSize+0x150 {
 		return sz, true
 	}
-	hdr := len(data) - menuSize + 0x100
-	typ := data[hdr+0x147]
+	// menu is the start of the last 32 KB (the menu); its header is
+	// at menu+0x100..0x14F, the same offsets as at the start of a ROM.
+	menu := len(data) - menuSize
+	typ := data[menu+0x147]
 	if typ < 0x0B || typ > 0x0D {
 		return sz, true
 	}
 	for i, b := range gbNintendoLogo {
-		if data[hdr+0x104+i] != b {
+		if data[menu+0x104+i] != b {
 			return sz, true
 		}
 	}
-	if gbHeaderChecksum(data[hdr:]) != data[hdr+0x14D] {
+	if gbHeaderChecksum(data[menu:]) != data[menu+0x14D] {
 		return sz, true
 	}
-	return gbSRAMSize(data[hdr:])
+	return gbSRAMSize(data[menu:])
 }
 
 // gbROMSizeForDump returns the expected ROM size for a dumped ROM.
@@ -300,20 +302,22 @@ func gbROMSizeForDump(data []byte) (int, bool) {
 	if len(data) < menuSize+0x150 {
 		return sz, true
 	}
-	hdr := len(data) - menuSize + 0x100
-	typ := data[hdr+0x147]
+	// menu is the start of the last 32 KB (the menu); its header is
+	// at menu+0x100..0x14F, the same offsets as at the start of a ROM.
+	menu := len(data) - menuSize
+	typ := data[menu+0x147]
 	if typ < 0x0B || typ > 0x0D {
 		return sz, true
 	}
 	for i, b := range gbNintendoLogo {
-		if data[hdr+0x104+i] != b {
+		if data[menu+0x104+i] != b {
 			return sz, true
 		}
 	}
-	if gbHeaderChecksum(data[hdr:]) != data[hdr+0x14D] {
+	if gbHeaderChecksum(data[menu:]) != data[menu+0x14D] {
 		return sz, true
 	}
-	code := data[hdr+0x148]
+	code := data[menu+0x148]
 	if code > 0x08 {
 		return sz, true
 	}
