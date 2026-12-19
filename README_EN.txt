@@ -1,6 +1,6 @@
 [Language / 言語] Help (ヘルプ) > Language / 言語 switches between English and 日本語. 日本語の説明: README.txt
 
-MusashiGB v0.8.9c - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
+MusashiGB v0.9.0 - a plugin-based Game Boy / Game Boy Color emulator (Windows 10/11, 64-bit)
 Author: KuroiLoliko (MusashiGBProject) - otayori@kuroiloliko.com
 =======================================================================================
 
@@ -13,10 +13,37 @@ About save states
   loaded. The original file is not modified; the next save uses the
   new format.
 
-IMPORTANT: ABOUT MUPPI
-  Muppi is not included in this version. Writing to a
-  GB Memory Cartridge is not available yet. Do not attempt to write to
-  a real cartridge.
+CHIBI AND MUPPI (v0.9.0)
+  - This zip contains only the program (MusashiGB.exe) and the core
+    (plugins\gb.dll). Cartridge, dumper, Muppi and screen filter plugins
+    come from the etc_Plug-in v1.2.0 zip (for MusashiGB 0.9.0). GB Memory
+    cartridges, MBC7 (Koro Koro Kirby) and MMM01 (Momotarou Collection 2
+    and others) need those plugins.
+  - Chibi (dumping only): dumps ROMs and saves with a GBxCart RW v1.3
+    (firmware L1).
+  - Muppi (writing only): writes games to a Nintendo Power GB Memory
+    cartridge, registers them in its menu, deletes, replaces, and writes
+    its own menu. It always keeps a backup before writing and reads the
+    whole cart back afterwards. If something goes wrong, use Plugins >
+    "Restore GB Memory from a backup...". Games registered in the store
+    menu get an (M) mark before the name.
+  - Dump and write only cartridges you own, for research, backup and play.
+
+MAIN CHANGES IN v0.9.0
+  - The release is split: this zip has only the program and gb.dll;
+    plugins are in etc_Plug-in.
+  - GB Memory cartridges (store menu and Muppi menu) can be played.
+  - MMM01 (Momotarou Collection 2 and others) can be played from its menu.
+  - Chibi (GBxCart RW v1.3) and Muppi (writing to GB Memory) are supported.
+  - Added "Restore GB Memory from a backup...".
+  - Checked on real hardware: dumping, restoring from a backup, registering
+    in the store menu, replacing with the (M) mark, and playing from the
+    menu on a Game Boy Color.
+  - Not yet checked on real hardware: deleting/replacing unregistered
+    blocks, writing the Muppi menu on a cart with no menu, how MBC2 saves
+    are kept.
+  - The save state format is unchanged from v0.8.9c.
+  See CHANGELOG_EN.txt for details.
 
 MAIN CHANGES IN v0.8.9c
   We planned to release v0.8.9b, but during b's development lock we found a save-state clock problem (loading a state did not let the clock catch up with real time), so we are releasing v0.8.9c with that fixed. b has not been published; the changes planned for b are included in c.

@@ -1,6 +1,38 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.9.0 (GB Memory cartridges, Muppi, the Chibi dumper, split release)
+  - The release is split. The MusashiGB zip contains only the program
+    (exe) and the core (gb.dll). Cartridge, dumper, Muppi and screen
+    filter plugins come from the etc_Plug-in v1.2.0 zip (for MusashiGB
+    0.9.0); the DLLs inside keep their own development version numbers
+    (Chibi 0.8.2, Muppi 0.5.3 and so on).
+  - Nintendo Power GB Memory cartridges can be played (cart_gbmem), from
+    the store menu and from Muppi's own menu (Muppi menu).
+  - The MMM01 cartridge type (Momotarou Collection 2 and others) is now
+    read from the menu header in the last 32 KiB, so it plays from its menu.
+  - Added the Chibi plugin for the GBxCart RW v1.3 dumper (dumping only).
+    ROMs and saves of MBC1, MBC1M, MBC2, MBC3, MBC5, MBC7, MMM01, HuC-1,
+    HuC-3, TAMA5 and GB Memory cartridges were dumped on real hardware.
+  - Muppi, the GB Memory writer, opens from the Plugins menu (writing
+    only): write games, register them in the menu, delete, replace, and
+    write its own menu. A backup (ROM, save, map) is always kept first,
+    the user confirms, and the whole cart is read back after writing.
+  - Added Plugins > "Restore GB Memory from a backup...".
+  - Games Muppi registers in the store menu get an (M) mark before the
+    name; the name list and the map also keep the write time and a MUPPI
+    record (an anti-resale measure; it is not cryptographic, so it has
+    limits).
+  - Checked on real hardware (2026-12-19, GBxCart RW v1.3 + Chibi):
+    dumping, restoring from a backup (whole rewrite), registering Tetris
+    and F1 Race in the store menu, replacing with the (M) mark, and playing
+    from the menu on a Game Boy Color.
+  - Not yet checked on real hardware: deleting/replacing blocks that are
+    not in the menu, writing the Muppi menu on a cart with no menu
+    (checked inside MusashiGB), how MBC2 saves are kept.
+  - Dump and write only cartridges you own, for research, backup and play.
+  - The save state format is unchanged from v0.8.9c.
+
 CHANGES IN v0.8.9c (state-clock fix, dumper to front, old-state conversion, accuracy; 248/264)
   We planned to release v0.8.9b, but during b's development lock we found a save-state clock problem (loading a state did not let the clock catch up with real time), so we are releasing v0.8.9c with that fixed. b has not been published; the changes planned for b are included in c.
   - Fixed the save-state clock. Loading a state now lets the clock
