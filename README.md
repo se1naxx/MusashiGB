@@ -242,6 +242,7 @@ ROMは同梱されていません。自分で吸い出したROMを `roms` フォ
 公式プラグイン集：[etc_Plug-in](https://github.com/se1naxx/etc_Plug-in)
 
 ジャイロ操作（カートリッジ拡張）・吸い出し機などのプラグインを配布しています。
+MusashiGB の配布物には本体と `gb.dll` だけが入ります。GB メモリカートリッジ（`cart_gbmem.dll`）、桃太郎コレクション2 などの MMM01（`cart_mmm01.dll`）、吸い出し機（チビ・ムサシダンパー）、ムッピーは、etc_Plug-in から入れてください。
 
 ### プラグインAPI
 
