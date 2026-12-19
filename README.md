@@ -3,6 +3,14 @@
 **性格悪く、正確に。**
 *Honest to the hardware's quirks.*
 
+## 迷ったらここ
+
+- **ゲームを遊びたい** → [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases)（本体）＋ [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases)（プラグイン）
+- **自分のカートを吸い出したい** → GBxCart RW v1.3 ならチビ、CheapDumperJP・MusashiRipper ならムサシダンパー（どちらも etc_Plug-in）
+- **GB メモリカートリッジに書きたい** → ムッピー（etc_Plug-in）
+- **吸い出し機を自分で作りたい** → [MusashiRipper](https://github.com/se1naxx/MusashiRipper)
+- **仕組みや精度の調べ方を知りたい** → [MusashiGB-reports](https://github.com/se1naxx/MusashiGB-reports)、[MusashiGB-Puppy](https://github.com/se1naxx/MusashiGB-Puppy)
+
 プラグイン方式のゲームボーイ / ゲームボーイカラー エミュレータ（Windows 10/11 64bit）。
 
 カートリッジの吸い出し（ROM・セーブ）から、そのまま起動して遊ぶこと、ライブデバッガで動作を調べることまでを1本のソフトで行えます。日本語 / 英語のUIに対応しています。
