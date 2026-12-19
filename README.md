@@ -7,13 +7,13 @@ English below.
 
 ## 迷ったらここ
 
-- **ゲームを遊びたい**（Windows 10/11） → [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases)（本体だけでふつうのゲームは遊べます）＋ [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases)（プラグイン。GB メモリ、コロコロカービィ、桃太郎コレクション2 など特殊なカートを遊ぶときだけ要ります）。はじめての起動は[ダウンロード](#ダウンロード)と [etc_Plug-in の使い方](https://github.com/se1naxx/etc_Plug-in#使い方)を見てください
-- **自分のカートを吸い出したい** → GBxCart RW v1.3 なら[チビ](https://github.com/se1naxx/etc_Plug-in/blob/main/plugins/chibi/README.md)、CheapDumperJP・MusashiRipper なら[ムサシダンパー](https://github.com/se1naxx/etc_Plug-in/blob/main/plugins/dumper_musashi/README.md)（どちらも etc_Plug-in のプラグインです）
-- **GB メモリカートリッジに書きたい** → ムッピー（etc_Plug-in）
-- **吸い出し機を自分で作りたい** → [MusashiRipper](https://github.com/se1naxx/MusashiRipper)（自分で作る吸い出し機の中で動くファームウェアです。作った吸い出し機は、プラグインのムサシダンパーから使います）
+- **ゲームを遊びたい**（Windows 10/11） → [MusashiGB のダウンロード](https://github.com/se1naxx/MusashiGB/releases)（通常のゲームはこれだけ）＋ [etc_Plug-in のダウンロード](https://github.com/se1naxx/etc_Plug-in/releases)（特殊なカートのときだけ）
+- **カートを吸い出したい** → GBxCart RW v1.3 なら[チビ](https://github.com/se1naxx/etc_Plug-in/blob/main/plugins/chibi/README.md)、CheapDumperJP・MusashiRipper なら[ムサシダンパー](https://github.com/se1naxx/etc_Plug-in/blob/main/plugins/dumper_musashi/README.md)
+- **GB メモリに書きたい** → ムッピー（etc_Plug-in）
+- **吸い出し機を作りたい** → [MusashiRipper](https://github.com/se1naxx/MusashiRipper)
+- **仕組み・精度を知りたい** → [MusashiGB-reports](https://github.com/se1naxx/MusashiGB-reports)、[MusashiGB-Puppy](https://github.com/se1naxx/MusashiGB-Puppy)
 
-ゲームは入っていません。自分のカートから吸い出した ROM で遊びます。
-- **仕組みや精度の調べ方を知りたい** → [MusashiGB-reports](https://github.com/se1naxx/MusashiGB-reports)、[MusashiGB-Puppy](https://github.com/se1naxx/MusashiGB-Puppy)
+初めて使う方は [MusashiGB のダウンロード](#ダウンロード) と [etc_Plug-in の使い方](https://github.com/se1naxx/etc_Plug-in#%E4%BD%BF%E3%81%84%E6%96%B9) をご覧ください。ゲームは入っていません。自分のカートから吸い出した ROM で遊びます。
 
 プラグイン方式のゲームボーイ / ゲームボーイカラー エミュレータ（Windows 10/11 64bit）。
 
@@ -333,13 +333,13 @@ Donating is completely optional, and every feature of MusashiGB is free. Donatio
 
 ## Where to start
 
-- **Want to play games** (Windows 10/11) → [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases) (the emulator alone plays ordinary games) + [etc_Plug-in Releases](https://github.com/se1naxx/etc_Plug-in/releases) (plugins, only needed for special cartridges such as GB Memory, Korokoro Kirby, and Momotaro Collection 2). For your first run, see [Download](#download) and the [etc_Plug-in instructions](https://github.com/se1naxx/etc_Plug-in#使い方)
-- **Want to dump your own cartridge** → [Chibi](https://github.com/se1naxx/etc_Plug-in/blob/main/plugins/chibi/README.md) for GBxCart RW v1.3, [MusashiDumper](https://github.com/se1naxx/etc_Plug-in/blob/main/plugins/dumper_musashi/README.md) (plugin) for CheapDumperJP / MusashiRipper (both are etc_Plug-in plugins)
-- **Want to write a GB Memory Cartridge** → Muppi (in etc_Plug-in)
-- **Want to build your own dumper** → [MusashiRipper](https://github.com/se1naxx/MusashiRipper) (firmware for a DIY dumper; you use the dumper you build through the MusashiDumper plugin)
+- **Play games** (Windows 10/11) → [Download MusashiGB](https://github.com/se1naxx/MusashiGB/releases) (enough for most games) + [Download etc_Plug-in](https://github.com/se1naxx/etc_Plug-in/releases) (only for special cartridges)
+- **Dump a cartridge** → [Chibi](https://github.com/se1naxx/etc_Plug-in/blob/main/plugins/chibi/README.md) for GBxCart RW v1.3, [MusashiDumper](https://github.com/se1naxx/etc_Plug-in/blob/main/plugins/dumper_musashi/README.md) for CheapDumperJP / MusashiRipper
+- **Write a GB Memory Cartridge** → Muppi (in etc_Plug-in)
+- **Build your own dumper** → [MusashiRipper](https://github.com/se1naxx/MusashiRipper)
+- **Technical details / accuracy** → [MusashiGB-reports](https://github.com/se1naxx/MusashiGB-reports), [MusashiGB-Puppy](https://github.com/se1naxx/MusashiGB-Puppy)
 
-No games are included. You play ROMs dumped from your own cartridges.
-- **Want to know how it works / accuracy research** → [MusashiGB-reports](https://github.com/se1naxx/MusashiGB-reports), [MusashiGB-Puppy](https://github.com/se1naxx/MusashiGB-Puppy)
+New here? See [Downloading MusashiGB](#download) and [Using etc_Plug-in](https://github.com/se1naxx/etc_Plug-in#how-to-install). No games are included; play ROMs dumped from your own cartridges.
 
 A plugin-based Game Boy / Game Boy Color emulator (Windows 10/11 64-bit).
 
