@@ -242,7 +242,7 @@ HuC1専用テストは外部ROMを必要とせず、`src/test/huc1_test.c` と `
 
 ## ダウンロード
 
-- 本体： [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新のzipをダウンロードして展開してください。最新版は v0.9.0 です。プラグインは etc_Plug-in v1.2.0（MusashiGB 0.9.0 用）の zip から入れてください。
+- 本体： [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新のzipをダウンロードして展開してください。最新版は v0.9.0a です。プラグインは etc_Plug-in v1.2.0a（MusashiGB 0.9.0a 用）の zip から入れてください。
 - プラグイン： [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases) からzipをダウンロードし、`plugins` フォルダをMusashiGBのフォルダに上書きしてください。
 
 ROMは同梱されていません。自分で吸い出したROMを `roms` フォルダに入れて遊んでください。
@@ -453,7 +453,7 @@ cc -O2 -o run run_testrom.c
 
 ## Download
 
-- Main: download and extract the latest zip from [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases). Latest is v0.9.0. Plugins come from the etc_Plug-in v1.2.0 (for MusashiGB 0.9.0) zip.
+- Main: download and extract the latest zip from [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases). Latest is v0.9.0a. Plugins come from the etc_Plug-in v1.2.0a (for MusashiGB 0.9.0a) zip.
 - Plugins: download from [etc_Plug-in Releases](https://github.com/se1naxx/etc_Plug-in/releases) and overwrite the `plugins` folder in the MusashiGB folder.
 
 No ROMs are bundled; put ROMs you dumped yourself in the `roms` folder. No boot ROM is bundled; if you use one, put your own in the `bios` folder. See README.txt (Japanese) / README_EN.txt (English) in the zip.
@@ -465,7 +465,7 @@ No ROMs are bundled; put ROMs you dumped yourself in the `roms` folder. No boot 
 
 Official plugin collection: [etc_Plug-in](https://github.com/se1naxx/etc_Plug-in)
 
-Gyro (cartridge extension), dumpers (Chibi, MusashiDumper), GB Memory writing (Muppi), etc. Chibi is for dumping only; Muppi is for writing only. The MusashiGB distribution contains only the main program and `gb.dll`; GB Memory Cartridge (`cart_gbmem.dll`), MMM01 such as Momotaro Collection 2 (`cart_mmm01.dll`), dumpers, and Muppi come from etc_Plug-in.
+Gyro (cartridge extension), dumpers (Chibi, MusashiDumper), GB Memory writing (Muppi), etc. Chibi (For dumping only); Muppi (For writing only). The MusashiGB distribution contains only the main program and `gb.dll`; GB Memory Cartridge (`cart_gbmem.dll`), MMM01 such as Momotaro Collection 2 (`cart_mmm01.dll`), dumpers, and Muppi come from etc_Plug-in.
 
 ### Plugin API
 
