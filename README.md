@@ -11,7 +11,7 @@
 
 > **セーブステートについて（v0.8.9c）**：APU内部状態の変更に伴い、セーブステートの形式が変わりました（v0.8.8の274840バイト → 274904バイト）。旧バージョンのステートは、読み込むときに新しい形式へ変換されます。元のファイルは変更されず、次にセーブすると新しい形式で保存されます。
 
-> **チビとムッピーについて（v0.9.0）**：吸い出し機GBxCart RW v1.3用のチビ（吸い出し専用）と、GBメモリカートリッジ書き込み道具ムッピー（書き込み専用）は、etc_Plug-in v0.9.0のzipに入っています。本体zipだけでは使えません。書く前に必ず控えを取り、書いたあとは全部読み戻して確かめます。お店のメニューに登録したゲームには名前の頭に（M）の印が付きます。
+> **チビとムッピーについて（v0.9.0）**：吸い出し機GBxCart RW v1.3用のチビ（吸い出し専用）と、GBメモリカートリッジ書き込み道具ムッピー（書き込み専用）は、etc_Plug-in v1.2.0（MusashiGB 0.9.0 用）のzipに入っています。本体zipだけでは使えません。書く前に必ず控えを取り、書いたあとは全部読み戻して確かめます。お店のメニューに登録したゲームには名前の頭に（M）の印が付きます。
 
 <p align="center"><img src="docs/musashi-icon.jpg" alt="MusashiGB のマスコット、愛犬ムサシ" width="240"></p>
 
@@ -59,7 +59,7 @@ The copyright holder does not consent to, and does not authorize, using the cont
 
 ## 更新履歴（v0.9.0）
 
-- **配布の分け方を変えました。** MusashiGB の zip には、本体（exe）とコア（gb.dll）だけが入ります。カート・吸い出し機・ムッピー・画面フィルターのプラグインは、[etc_Plug-in](https://github.com/se1naxx/etc_Plug-in/releases) v0.9.0 の zip から入れてください。GB メモリカートリッジや、桃太郎コレクション2 などの MMM01 を遊ぶには、etc_Plug-in のプラグインが要ります。etc_Plug-in の中の DLL は、それぞれの開発の版の番号のままです（配布の版が 0.9.0）。
+- **配布の分け方を変えました。** MusashiGB の zip には、本体（exe）とコア（gb.dll）だけが入ります。カート・吸い出し機・ムッピー・画面フィルターのプラグインは、[etc_Plug-in](https://github.com/se1naxx/etc_Plug-in/releases) v1.2.0（MusashiGB 0.9.0 用）の zip から入れてください。GB メモリカートリッジや、桃太郎コレクション2 などの MMM01 を遊ぶには、etc_Plug-in のプラグインが要ります。etc_Plug-in の中の DLL は、それぞれの開発の版の番号のままです（etc_Plug-in の配布の版が v1.2.0）。
 - ニンテンドウパワーの **GB メモリカートリッジ** を遊べるようになりました（cart_gbmem）。お店のメニューと、ムッピーが書く自作のメニュー（Muppi メニュー）の両方から遊べます。
 - **MMM01**（桃太郎コレクション2 など）を、メニューから遊べるようになりました。
 - 吸い出し機 GBxCart RW v1.3 用の **チビ** を足しました（吸い出し専用）。
@@ -242,7 +242,7 @@ HuC1専用テストは外部ROMを必要とせず、`src/test/huc1_test.c` と `
 
 ## ダウンロード
 
-- 本体： [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新のzipをダウンロードして展開してください。最新版は v0.9.0 です。プラグインは etc_Plug-in v0.9.0 の zip から入れてください。
+- 本体： [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新のzipをダウンロードして展開してください。最新版は v0.9.0 です。プラグインは etc_Plug-in v1.2.0（MusashiGB 0.9.0 用）の zip から入れてください。
 - プラグイン： [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases) からzipをダウンロードし、`plugins` フォルダをMusashiGBのフォルダに上書きしてください。
 
 ROMは同梱されていません。自分で吸い出したROMを `roms` フォルダに入れて遊んでください。
