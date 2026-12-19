@@ -99,22 +99,21 @@ func gbSRAMSize(header []byte) (int, bool) {
 	return 0, false
 }
 
-// gbHasRTC reports whether the header's cart type is an MBC3 with a
-// timer (types 0x0F MBC3+TIMER+BATTERY, 0x10 MBC3+TIMER+RAM+
-// BATTERY) — the only carts whose clock the dumper's FILE_TYPE_RTC
-// read (MBC3 RTC registers $08-$0C) can capture, and whose .sav the
-// core expects with a 48-byte RTC trailer. MBC30 is the same header
-// type with 64 KB RAM, so it is covered too. HuC3 (0xFE) and TAMA5
-// (0xFD) have clocks as well, but theirs are not MBC3 registers
-// (HuC3's clock is behind its own command protocol, TAMA5's is in
-// its 32-byte internal memory) and their .sav trailers differ (264 /
-// 80 bytes), so a 48-byte MBC3 trailer would be ignored by the core
-// — they are not attempted here.
+// gbHasRTC reports whether the header's cart type has a clock the
+// dumper plugin's dumpClock can capture: MBC3 with a timer (types
+// 0x0F MBC3+TIMER+BATTERY, 0x10 MBC3+TIMER+RAM+BATTERY; MBC30 is
+// the same header type with 64 KB RAM, so it is covered too), HuC3
+// (0xFE) and TAMA5 (0xFD). Their .sav trailers differ (48 / 264 /
+// 80 bytes); dumpClockTrailer builds the right one per type.
 func gbHasRTC(header []byte) bool {
 	if len(header) <= 0x147 {
 		return false
 	}
-	return header[0x147] == 0x0F || header[0x147] == 0x10
+	switch header[0x147] {
+	case 0x0F, 0x10, 0xFD, 0xFE:
+		return true
+	}
+	return false
 }
 
 // acceptSaveSize reports whether a received save of n bytes is
@@ -451,6 +450,53 @@ func dumpRTCTrailer(rtc5 []byte, nowUnix int64) ([]byte, error) {
 	binary.LittleEndian.PutUint32(t[40:], uint32(nowUnix))
 	binary.LittleEndian.PutUint32(t[44:], uint32(nowUnix>>32))
 	return t, nil
+}
+
+// dumpClockTrailer builds the .sav trailer for a clock dump, in the
+// shape the core reads back (emu_sram_save / emu_sram_load in gb.c).
+// The plugin returns the clock in the dumper's own shape (the same
+// shape the Musashi dumper's mr_dump_clock already returns, and
+// Chibi returns too):
+//
+//   - MBC3+TIMER (0x0F/0x10): 5 register bytes -> the 48-byte RTC
+//     trailer (dumpRTCTrailer).
+//   - HuC3 (0xFE): 256 bytes, one RTC nibble per byte, in .sav order
+//     -> those 256 bytes plus the 8-byte receipt time (264 total).
+//   - TAMA5 (0xFD): 72 bytes — the 4 TC8521 pages (64 bytes) plus
+//     the running flag / sub-second remainder (8 bytes) — -> the
+//     64 page bytes, the 8-byte receipt time, then the last 8 bytes
+//     (80 total), matching the core's trailer layout.
+//
+// nowUnix is the PC time of receipt, stored little-endian like the
+// core's put64. Any other cart type or clock length is an error, so
+// a wrong-size clock is never appended as a trailer the core would
+// misread.
+func dumpClockTrailer(header, clock []byte, nowUnix int64) ([]byte, error) {
+	if len(header) <= 0x147 {
+		return nil, fmt.Errorf("ヘッダーが短すぎます")
+	}
+	switch header[0x147] {
+	case 0x0F, 0x10:
+		return dumpRTCTrailer(clock, nowUnix)
+	case 0xFE: // HuC3
+		if len(clock) != 256 {
+			return nil, fmt.Errorf("HuC-3 の時計データが 256 バイトではありません（%d バイト）", len(clock))
+		}
+		t := make([]byte, 0, dumpHuC3TrailerSize)
+		t = append(t, clock...)
+		t = binary.LittleEndian.AppendUint64(t, uint64(nowUnix))
+		return t, nil
+	case 0xFD: // TAMA5
+		if len(clock) != 72 {
+			return nil, fmt.Errorf("TAMA5 の時計データが 72 バイトではありません（%d バイト）", len(clock))
+		}
+		t := make([]byte, 0, dumpTAMA5TrailerSize)
+		t = append(t, clock[:64]...)
+		t = binary.LittleEndian.AppendUint64(t, uint64(nowUnix))
+		t = append(t, clock[64:]...)
+		return t, nil
+	}
+	return nil, fmt.Errorf("時計のないカートの種類です（$%02X）", header[0x147])
 }
 
 // dumpSaveDataForRestore returns the bytes to send for a restore from
