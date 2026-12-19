@@ -5,14 +5,6 @@ English below.
 **性格悪く、正確に。**
 *Honest to the hardware's quirks.*
 
-## 迷ったらここ
-
-用途別の入口は[プロフィール](https://github.com/se1naxx/se1naxx)にまとめました。初めて使う方は [MusashiGB のダウンロード](#ダウンロード) と [etc_Plug-in の使い方](https://github.com/se1naxx/etc_Plug-in#%E4%BD%BF%E3%81%84%E6%96%B9) をご覧ください。ゲームは入っていません。自分のカートから吸い出した ROM で遊びます。
-
-プラグイン方式のゲームボーイ / ゲームボーイカラー エミュレータ（Windows 10/11 64bit）。
-
-カートリッジの吸い出し（ROM・セーブ）から、そのまま起動して遊ぶこと、ライブデバッガで動作を調べることまでを1本のソフトで行えます。日本語 / 英語のUIに対応しています。
-
 **最新版：v0.9.0a** — [リリースノート](https://github.com/se1naxx/MusashiGB/releases) / [変更履歴](CHANGELOG.txt)
 
 <p align="center"><img src="docs/musashi-icon.jpg" alt="MusashiGB のマスコット、愛犬ムサシ" width="240"></p>
@@ -322,14 +314,6 @@ Donating is completely optional, and every feature of MusashiGB is free. Donatio
 # MusashiGB (English)
 
 **Honest to the hardware's quirks.**
-
-## Where to start
-
-See the [profile](https://github.com/se1naxx/se1naxx) for a guide by use case. New here? See [Downloading MusashiGB](#download) and [Using etc_Plug-in](https://github.com/se1naxx/etc_Plug-in#how-to-install). No games are included; play ROMs dumped from your own cartridges.
-
-A plugin-based Game Boy / Game Boy Color emulator (Windows 10/11 64-bit).
-
-Dump a cartridge (ROM and save), play it right away, and inspect it with the live debugger — all in one program. Japanese and English UI.
 
 **Latest: v0.9.0a** — [Release notes](https://github.com/se1naxx/MusashiGB/releases) / [Changelog](CHANGELOG.txt)
 
