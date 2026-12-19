@@ -13,6 +13,8 @@ English below.
 
 カートリッジの吸い出し（ROM・セーブ）から、そのまま起動して遊ぶこと、ライブデバッガで動作を調べることまでを1本のソフトで行えます。日本語 / 英語のUIに対応しています。
 
+**最新版：v0.9.0a** — [リリースノート](https://github.com/se1naxx/MusashiGB/releases) / [変更履歴](CHANGELOG.txt)
+
 <p align="center"><img src="docs/musashi-icon.jpg" alt="MusashiGB のマスコット、愛犬ムサシ" width="240"></p>
 
 ## スクリーンショット
@@ -328,6 +330,8 @@ See the [profile](https://github.com/se1naxx/se1naxx) for a guide by use case. N
 A plugin-based Game Boy / Game Boy Color emulator (Windows 10/11 64-bit).
 
 Dump a cartridge (ROM and save), play it right away, and inspect it with the live debugger — all in one program. Japanese and English UI.
+
+**Latest: v0.9.0a** — [Release notes](https://github.com/se1naxx/MusashiGB/releases) / [Changelog](CHANGELOG.txt)
 
 ## Screenshots
 
