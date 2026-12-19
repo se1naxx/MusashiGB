@@ -565,8 +565,8 @@ func TestGBHasRTC(t *testing.T) {
 		{0x13, false}, // MBC3+RAM+BATTERY
 		{0x03, false}, // MBC1+RAM+BATTERY
 		{0x1B, false}, // MBC5+RAM+BATTERY
-		{0xFE, false}, // HuC3: clock, but not MBC3 registers
-		{0xFD, false}, // TAMA5: clock, but not MBC3 registers
+		{0xFE, true},  // HuC3 clock
+		{0xFD, true},  // TAMA5 clock
 		{0x00, false}, // ROM ONLY
 	} {
 		if got := gbHasRTC(mk(tc.cartType)); got != tc.want {
@@ -575,6 +575,58 @@ func TestGBHasRTC(t *testing.T) {
 	}
 	if gbHasRTC(nil) || gbHasRTC(make([]byte, 0x100)) {
 		t.Fatal("gbHasRTC accepted a short header")
+	}
+}
+
+func TestDumpClockTrailerHuC3TAMA5(t *testing.T) {
+	mk := func(cartType byte) []byte {
+		h := make([]byte, 0x150)
+		h[0x147] = cartType
+		return h
+	}
+	// HuC3: 256 nibble bytes pass through, then the receipt time.
+	clock := make([]byte, 256)
+	for i := range clock {
+		clock[i] = byte(i & 0x0F)
+	}
+	tr, err := dumpClockTrailer(mk(0xFE), clock, 1764860000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tr) != dumpHuC3TrailerSize || !bytes.Equal(tr[:256], clock) {
+		t.Fatalf("HuC3 trailer = %d bytes, want %d with clock first", len(tr), dumpHuC3TrailerSize)
+	}
+	if got := binary.LittleEndian.Uint64(tr[256:]); got != 1764860000 {
+		t.Fatalf("HuC3 trailer time = %d, want 1764860000", got)
+	}
+	if _, err := dumpClockTrailer(mk(0xFE), clock[:72], 0); err == nil {
+		t.Fatal("HuC3 accepted a 72-byte clock")
+	}
+	// TAMA5: 64 page bytes, receipt time, then the last 8 bytes.
+	clock72 := make([]byte, 72)
+	for i := range clock72 {
+		clock72[i] = byte(i)
+	}
+	tr, err = dumpClockTrailer(mk(0xFD), clock72, 1764860000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tr) != dumpTAMA5TrailerSize || !bytes.Equal(tr[:64], clock72[:64]) || !bytes.Equal(tr[72:], clock72[64:]) {
+		t.Fatalf("TAMA5 trailer = %d bytes, want %d as 64+time+8", len(tr), dumpTAMA5TrailerSize)
+	}
+	if got := binary.LittleEndian.Uint64(tr[64:]); got != 1764860000 {
+		t.Fatalf("TAMA5 trailer time = %d, want 1764860000", got)
+	}
+	if _, err := dumpClockTrailer(mk(0xFD), clock, 0); err == nil {
+		t.Fatal("TAMA5 accepted a 256-byte clock")
+	}
+	// MBC3 still builds the 48-byte trailer; other types error.
+	tr, err = dumpClockTrailer(mk(0x10), []byte{45, 59, 23, 0x2C, 0x01}, 0)
+	if err != nil || len(tr) != dumpRTCTrailerSize {
+		t.Fatalf("MBC3 trailer = %d bytes, err %v", len(tr), err)
+	}
+	if _, err := dumpClockTrailer(mk(0x03), []byte{1, 2, 3, 4, 5}, 0); err == nil {
+		t.Fatal("MBC1 accepted a clock")
 	}
 }
 

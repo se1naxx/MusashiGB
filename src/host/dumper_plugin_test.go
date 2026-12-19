@@ -195,11 +195,28 @@ func (f *fakeDumperCaller) dumpClock(h *dumperHost, s dumperSession, cart dumper
 	if f.mode == "fake:rtcfail" {
 		return 0, f.failLog(h, "偽：機器からエラーが返されました: No RTC", dumperEDevice)
 	}
-	if len(buf) < 5 {
-		return 0, &dumperTooSmallError{need: 5}
+	// The clock shape follows the cart type, like a real plugin:
+	// HuC3 256 nibble bytes, TAMA5 72 bytes, MBC3 5 register bytes.
+	n := 5
+	if len(cart.header) > 0x147 {
+		switch cart.header[0x147] {
+		case 0xFE:
+			n = 256
+		case 0xFD:
+			n = 72
+		}
 	}
-	copy(buf, []byte{45, 59, 23, 0x2C, 0x01}) // 23:59:45、300 日目
-	return 5, nil
+	if len(buf) < n {
+		return 0, &dumperTooSmallError{need: uint32(n)}
+	}
+	if n == 5 {
+		copy(buf, []byte{45, 59, 23, 0x2C, 0x01}) // 23:59:45、300 日目
+	} else {
+		for i := 0; i < n; i++ {
+			buf[i] = byte(i)
+		}
+	}
+	return n, nil
 }
 
 func (f *fakeDumperCaller) restoreSave(h *dumperHost, s dumperSession, cart dumperCartArg, data []byte) (int, error) {
@@ -987,6 +1004,32 @@ func TestDumpPluginRunSaveRTC(t *testing.T) {
 		t.Fatalf("trailer rtcTime = %d, want near %d", rt, now)
 	}
 	assertCalls(t, call, 1, "open", "dumpSave", "dumpClock", "close")
+}
+
+func TestDumpPluginRunSaveClockHuC3TAMA5(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cartType   byte
+		ramCode    byte
+		saveSize   int
+		trailerLen int
+	}{
+		{"HuC3", 0xFE, 0x02, 0x2000, dumpHuC3TrailerSize},
+		{"TAMA5", 0xFD, 0x00, 32, dumpTAMA5TrailerSize},
+	} {
+		header := makeSaveHeader(tc.cartType, 0x00, tc.ramCode)
+		call := newFakeDumperCaller()
+		dir := t.TempDir()
+		dest := filepath.Join(dir, "GAME.sav")
+		sink, _ := runPlugin(t, call, testPlugin(true), "fake:ok", dumpKindSave, tc.saveSize, filepath.Join(dir, "GAME.gb"), dest, header, nil)
+		if sink.doneErr != nil {
+			t.Fatalf("%s save dump failed: %v", tc.name, sink.doneErr)
+		}
+		if len(sink.pendingSave) != tc.saveSize+tc.trailerLen {
+			t.Fatalf("%s pending save = %d bytes, want %d", tc.name, len(sink.pendingSave), tc.saveSize+tc.trailerLen)
+		}
+		assertCalls(t, call, 1, "open", "dumpSave", "dumpClock", "close")
+	}
 }
 
 func TestDumpPluginRunSaveRTCFail(t *testing.T) {
