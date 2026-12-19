@@ -13,10 +13,6 @@ English below.
 
 カートリッジの吸い出し（ROM・セーブ）から、そのまま起動して遊ぶこと、ライブデバッガで動作を調べることまでを1本のソフトで行えます。日本語 / 英語のUIに対応しています。
 
-**最新版：v0.9.0a** — [リリースノート](https://github.com/se1naxx/MusashiGB/releases) / [変更履歴](CHANGELOG.txt)
-
-> **チビとムッピーについて（v0.9.0）**：吸い出し機GBxCart RW v1.3用のチビ（吸い出し専用）と、GBメモリカートリッジ書き込み道具ムッピー（書き込み専用）は、etc_Plug-in v1.2.0（MusashiGB 0.9.0 用）のzipに入っています。本体zipだけでは使えません。書く前に必ず控えを取り、書いたあとは全部読み戻して確かめます。お店のメニューに登録したゲームには名前の頭に（M）の印が付きます。
-
 <p align="center"><img src="docs/musashi-icon.jpg" alt="MusashiGB のマスコット、愛犬ムサシ" width="240"></p>
 
 ## スクリーンショット
@@ -332,10 +328,6 @@ See the [profile](https://github.com/se1naxx/se1naxx) for a guide by use case. N
 A plugin-based Game Boy / Game Boy Color emulator (Windows 10/11 64-bit).
 
 Dump a cartridge (ROM and save), play it right away, and inspect it with the live debugger — all in one program. Japanese and English UI.
-
-**Latest: v0.9.0** — [Release notes](https://github.com/se1naxx/MusashiGB/releases) / [Changelog](CHANGELOG.txt)
-
-> **Chibi and Muppi (v0.9.0):** Chibi (For dumping only; for GBxCart RW v1.3) and Muppi (For writing only; for GB Memory Cartridges) are in the etc_Plug-in v1.2.0 (for MusashiGB 0.9.0) zip. They are not usable from the main zip alone. Always back up before writing; after writing, everything is read back and verified. Games registered on the shop menu get an (M) mark at the start of the name.
 
 ## Screenshots
 
