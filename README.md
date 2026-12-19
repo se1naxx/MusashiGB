@@ -344,7 +344,7 @@ Dump a cartridge (ROM and save), play it right away, and inspect it with the liv
 
 > **Save states (v0.8.9c):** The save-state format changed with APU internal state (274,840 bytes in v0.8.8 → 274,904 bytes). Old states are converted when loaded; the original file is unchanged, and the next save uses the new format.
 
-> **Chibi and Muppi (v0.9.0):** Chibi (dumping only, for GBxCart RW v1.3) and Muppi (writing only, for GB Memory Cartridges) are in the etc_Plug-in v1.2.0 (for MusashiGB 0.9.0) zip. They are not usable from the main zip alone. Always back up before writing; after writing, everything is read back and verified. Games registered on the shop menu get an (M) mark at the start of the name.
+> **Chibi and Muppi (v0.9.0):** Chibi (For dumping only; for GBxCart RW v1.3) and Muppi (For writing only; for GB Memory Cartridges) are in the etc_Plug-in v1.2.0 (for MusashiGB 0.9.0) zip. They are not usable from the main zip alone. Always back up before writing; after writing, everything is read back and verified. Games registered on the shop menu get an (M) mark at the start of the name.
 
 ## Screenshots
 
@@ -381,8 +381,8 @@ The copyright holder does not consent to, and does not authorize, using the cont
 - **Distribution split changed.** The MusashiGB zip contains only the main program (exe) and core (gb.dll). Cartridge, dumper, Muppi, and filter plugins come from the [etc_Plug-in](https://github.com/se1naxx/etc_Plug-in/releases) v1.2.0 (for MusashiGB 0.9.0) zip. GB Memory Cartridge and MMM01 (e.g. Momotaro Collection 2) need etc_Plug-in plugins. DLLs inside etc_Plug-in keep their own development version numbers (etc_Plug-in distribution version is v1.2.0).
 - Nintendo Power **GB Memory Cartridge** is playable (cart_gbmem), from both the shop menu and Muppi's custom menu (Muppi Menu).
 - **MMM01** (e.g. Momotaro Collection 2) is playable from its menu.
-- Added **Chibi** for GBxCart RW v1.3 (dumping only).
-- **Muppi**, the GB Memory writing tool, opens from the Plugins menu (writing only): write games, register on the menu, delete, replace, and write a custom menu. Always backs up before writing and reads everything back after.
+- Added **Chibi** for GBxCart RW v1.3 (For dumping only).
+- **Muppi**, the GB Memory writing tool, opens from the Plugins menu (For writing only): write games, register on the menu, delete, replace, and write a custom menu. Always backs up before writing and reads everything back after.
 - Plugins → **Restore GB Memory from backup...** restores a cartridge from a backup.
 - Games registered on the shop menu with Muppi get an **(M)** mark (anti-resale; the mark is not encryption, so it has limits).
 - Verified on real hardware (2026-12-19): dumping with Chibi, restore from backup (full rewrite), shop-menu registration, (M) replacement, and playing from the menu on a real Game Boy Color.
@@ -491,7 +491,7 @@ No ROMs are bundled; put ROMs you dumped yourself in the `roms` folder. No boot 
 
 Official plugin collection: [etc_Plug-in](https://github.com/se1naxx/etc_Plug-in)
 
-Gyro (cartridge extension), dumpers (Chibi, MusashiDumper), GB Memory writing (Muppi), etc. Chibi is dumping only; Muppi is writing only. The MusashiGB distribution contains only the main program and `gb.dll`; GB Memory Cartridge (`cart_gbmem.dll`), MMM01 such as Momotaro Collection 2 (`cart_mmm01.dll`), dumpers, and Muppi come from etc_Plug-in.
+Gyro (cartridge extension), dumpers (Chibi, MusashiDumper), GB Memory writing (Muppi), etc. Chibi is for dumping only; Muppi is for writing only. The MusashiGB distribution contains only the main program and `gb.dll`; GB Memory Cartridge (`cart_gbmem.dll`), MMM01 such as Momotaro Collection 2 (`cart_mmm01.dll`), dumpers, and Muppi come from etc_Plug-in.
 
 ### Plugin API
 
