@@ -1,5 +1,7 @@
 # MusashiGB
 
+English below.
+
 **性格悪く、正確に。**
 *Honest to the hardware's quirks.*
 
@@ -311,5 +313,206 @@ MusashiGB is a non-profit Game Boy emulator. We don't accept donations.
 If you'd like to give something back, please consider supporting children fighting illness instead:
 
 • 🎗️ St. Jude Children's Research Hospital — https://www.stjude.org/give.html
+
+Donating is completely optional, and every feature of MusashiGB is free. Donations go directly to St. Jude through their official page; the MusashiGB developers never receive any money. MusashiGB is an independent project and is not affiliated with St. Jude.
+
+---
+
+# MusashiGB (English)
+
+**Honest to the hardware's quirks.**
+
+## Where to start
+
+- **Want to play games** → [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases) (emulator) + [etc_Plug-in Releases](https://github.com/se1naxx/etc_Plug-in/releases) (plugins)
+- **Want to dump your own cartridge** → Chibi for GBxCart RW v1.3, MusashiDumper for CheapDumperJP / MusashiRipper (both in etc_Plug-in)
+- **Want to write a GB Memory Cartridge** → Muppi (in etc_Plug-in)
+- **Want to build your own dumper** → [MusashiRipper](https://github.com/se1naxx/MusashiRipper)
+- **Want to know how it works / accuracy research** → [MusashiGB-reports](https://github.com/se1naxx/MusashiGB-reports), [MusashiGB-Puppy](https://github.com/se1naxx/MusashiGB-Puppy)
+
+A plugin-based Game Boy / Game Boy Color emulator (Windows 10/11 64-bit).
+
+Dump a cartridge (ROM and save), play it right away, and inspect it with the live debugger — all in one program. Japanese and English UI.
+
+**Latest: v0.9.0** — [Release notes](https://github.com/se1naxx/MusashiGB/releases) / [Changelog](CHANGELOG.txt)
+
+> **Save states (v0.8.9c):** The save-state format changed with APU internal state (274,840 bytes in v0.8.8 → 274,904 bytes). Old states are converted when loaded; the original file is unchanged, and the next save uses the new format.
+
+> **Chibi and Muppi (v0.9.0):** Chibi (dumping only, for GBxCart RW v1.3) and Muppi (writing only, for GB Memory Cartridges) are in the etc_Plug-in v1.2.0 (for MusashiGB 0.9.0) zip. They are not usable from the main zip alone. Always back up before writing; after writing, everything is read back and verified. Games registered on the shop menu get an (M) mark at the start of the name.
+
+## Screenshots
+
+The title screen of Dragon Quest Monsters: Terry's Wonderland, showing SGB frame and color support. Pick a ROM from the list (sidebar) on the left. See the tables above for SGB frame / DMG-CGB mode, with and without the sidebar.
+
+## About the name
+
+MusashiGB is named after the author's beloved dog, Musashi, in the hope that his name will live on. Please do not use this software for anything bad.
+
+## Development
+
+GBEmu was written from scratch by the author. MusashiGB builds on GBEmu and is developed together with AI assistants (Muse, Claude, etc.). Accuracy verification and real-hardware checks are done by the author, who decides which changes are adopted.
+
+### Copyright & AI-Assisted Development Notice
+
+Design, specification, debugging, and hardware verification are done by the developer (se1naxx); AI code generation tools (Claude / Muse, etc.) are used for implementation. Where human creative contribution is recognized, copyright is held and licensed under the MIT License; parts where AI generation creates no copyright are treated under the same terms as the MIT License (AS IS, free use and modification).
+
+### AI training, automated collection, and reverse engineering
+
+The copyright holder does not consent to, and does not authorize, using the contents of MusashiGB for AI/machine-learning model training, dataset creation, automated collection (scraping) for such purposes, or reverse engineering aimed at cloning this project. See [AI_USE_NOTICE.md](AI_USE_NOTICE.md). This notice does not change the ordinary rights granted by the MIT License.
+
+## Supported
+
+- Game Boy (monochrome) and Game Boy Color: double-speed mode, VRAM/WRAM banks, HDMA, etc.
+- Super Game Boy: color palettes, borders, multiplayer (core side). Link play is not available on the original SGB (no link port); SGB2 can use it.
+- Model selection: Auto / DMG0 / DMG / MGB / SGB / SGB2 / CGB
+- Cartridges: ROM only / MBC1 / MBC1M / MBC2 / MBC3 (with clock) / MBC30 / MBC5 / TAMA5 (with clock) / HuC1 / HuC3 (with clock)
+- Cartridge extensions: put `cart_*.dll` in the `plugins` folder (MBC7, MMM01, and GB Memory Cartridge need etc_Plug-in plugins)
+- Dumper plugins: `dumper_*.dll` dump cartridge ROM and saves
+- Screen filters: 5 built-in + plugins (`filter_*.dll`)
+
+## Changelog (v0.9.0)
+
+- **Distribution split changed.** The MusashiGB zip contains only the main program (exe) and core (gb.dll). Cartridge, dumper, Muppi, and filter plugins come from the [etc_Plug-in](https://github.com/se1naxx/etc_Plug-in/releases) v1.2.0 (for MusashiGB 0.9.0) zip. GB Memory Cartridge and MMM01 (e.g. Momotaro Collection 2) need etc_Plug-in plugins. DLLs inside etc_Plug-in keep their own development version numbers (etc_Plug-in distribution version is v1.2.0).
+- Nintendo Power **GB Memory Cartridge** is playable (cart_gbmem), from both the shop menu and Muppi's custom menu (Muppi Menu).
+- **MMM01** (e.g. Momotaro Collection 2) is playable from its menu.
+- Added **Chibi** for GBxCart RW v1.3 (dumping only).
+- **Muppi**, the GB Memory writing tool, opens from the Plugins menu (writing only): write games, register on the menu, delete, replace, and write a custom menu. Always backs up before writing and reads everything back after.
+- Plugins → **Restore GB Memory from backup...** restores a cartridge from a backup.
+- Games registered on the shop menu with Muppi get an **(M)** mark (anti-resale; the mark is not encryption, so it has limits).
+- Verified on real hardware (2026-12-19): dumping with Chibi, restore from backup (full rewrite), shop-menu registration, (M) replacement, and playing from the menu on a real Game Boy Color.
+- Not yet verified on real hardware: deleting/replacing unregistered blocks, writing a custom menu to a cartridge without the original menu (verified inside MusashiGB), MBC2 save retention.
+- Please use dumping and writing only for research, backup, and playing with cartridges you own.
+- Save-state format is unchanged from v0.8.9c.
+
+### v0.8.9c
+
+Planned as v0.8.9b, but during the b development lock a state-save clock issue was found (loading a state did not catch the clock up to real time), so v0.8.9c with the fix was released. **b was not published.** The planned b changes are included in c.
+
+- Fixed the state-save clock: loading a state catches the clock up to real time (for RPGs like Pokémon). For raising games such as Tamagotchi and Pocket Family GB/GB2, the clock stays stopped inside the state so they do not progress while you are away.
+- Dumper window and completion dialog come to the front (MusashiGB PR #40).
+- Old save states can be loaded by conversion (274,840 → 274,904 bytes), with a notice; originals unchanged.
+- Muppi was not bundled in that version; GB Memory writing was not yet usable. Do not try writing to a real cartridge with that version.
+- Fine audio timing, boot initial values, clock latch, reads during DMA, etc. moved closer to real hardware. GB Emulator Shootout official manifest (264 rows), official verdict reproduced headless: Official 248/264, Strict 245/261 (2026-12-14, main `1d65070`), +46 from v0.8.8's 202/264, zero regressions. Not a run of the official harness itself.
+- Of the remaining 16 FAIL rows, 4 are oam_bug, intentionally not implemented. Some improvements (sweep, Group C) were on hold and not included. One row toward 249 awaits real-hardware measurement.
+- AI training / scraping / cloning reverse-engineering non-consent and rights reservation stated (MusashiGB PR #42; MIT License unchanged).
+
+### v0.8.8
+
+- XInput / DualShock 4 button remapping (previously DirectInput only), saved as `padmap=` in `config.ini`.
+- PPU timing closer to real hardware; SGB boot time modeled from header set-bit count. Mooneye 89/105 → 97/105.
+- NULL / negative argument checks in core public functions. Save-data content validation not yet included.
+- SGB system menu and frame rework not in that version.
+
+See [CHANGELOG.txt](CHANGELOG.txt) for details.
+
+## Accuracy / compatibility tests
+
+Measured with **MusashiGB v0.8.9c** (not v0.9.0): an in-house manifest of 163 tests, plus all 264 rows of the GB Emulator Shootout official manifest (conditions below). Judging methods and conditions differ per test.
+
+| Test | Result |
+|---|---:|
+| In-house manifest | STD 154 PASS / 6 FAIL / 3 no-verdict, CGB 153 PASS / 7 FAIL / 3 no-verdict |
+| Mooneye | 97/105 (by intended hardware; STD manifest 96/105, CGB manifest 95/105) |
+| Mealybug-tearoom-tests (DMG) | 24/24 |
+| Mealybug-tearoom-tests (CGB, separate) | CGB-C 11/20, CGB-D 17/20 |
+| Blargg CPU tests | 6/6 |
+| Blargg DMG sound tests | 13/13 |
+| Blargg CGB sound tests | 12/12 |
+| dmg_sound | PASS |
+| cgb_sound | PASS |
+| dmg-acid2 | PASS (exact match with reference image) |
+| cgb-acid2 | PASS (exact match, color correction OFF) |
+| GB Emulator Shootout (official manifest, 264 rows, 2026-12-14) | Official 248/264 (PASS+INFO), Strict 245/261 (PASS only, INFO 3 excluded) |
+
+### Measurement conditions (v0.8.9c)
+
+- In-house manifest measured without a boot ROM; test runner rebuilt from current `gb.c`.
+- Manifest: Mooneye 105, Blargg CPU 6, Blargg DMG sound singles 13, Blargg CGB sound singles 12, dmg_sound 1, cgb_sound 1, Mealybug 24, dmg-acid2 1 = 163.
+- Zero regressions vs baseline (GATE PASS); this does not mean all 163 passed.
+- Mealybug 24 in the CGB manifest repeats the DMG measurement; CGB-mode Mealybug was measured separately (CGB-C 11/20, CGB-D 17/20, of 20 with expected images).
+- Mooneye 97/105 counts by intended hardware, using CGB-manifest PASS for `vblank_stat_intr-C` and STD-manifest PASS for `boot_hwio-C` / `unused_hwio-C`.
+- Shootout numbers reproduce the official verdict (grayscale comparison with reference PNG, tolerance 50, polling about every 0.1s until runtime+5s) driving the MusashiGB core headless (2026-12-14, main `1d65070`, no boot ROM, `boot_anim=0`; official manifest commit `e7e6d80`). Not the official harness itself, and not directly comparable with the 163-test manifest.
+- Shootout went from v0.8.8 Official 202/264 to v0.8.9c Official 248/264, Strict 245/261 (+46, zero regressions).
+- Some APU improvements (sweep, Group C) were on hold and not included or counted. 4 of 16 FAIL rows are oam_bug, intentionally not implemented. One row toward 249 awaits real-hardware measurement.
+
+**Accuracy note (v0.8.9c)**
+
+v0.8.9c contains adjustments whose real-hardware mechanism is not yet identified — so-called "magic words" — concerning fine timing and initial values inside the emulator. They do not communicate externally or write to real cartridges, and do not make normal play or save handling dangerous; at most, very fine timing or initial values may differ from real hardware. 248/264 is a measurement result, not proof that all of it is understood mechanistically. The audit record is in MusashiGB-reports PR #265.
+
+### Individual tests
+
+**Mooneye:** 97/105 by intended hardware, without boot ROM. Remaining: `boot_div-A`, `boot_div-cgb0`, `boot_div-cgbABCDE`, `boot_regs-A`, `intr_2_mode0_timing_sprites` (#38). AGB-model and CGB-model-separation tests are out of scope by policy; #38 is mode 3 one dot short, understood as pixel output delay plus end condition, with no forced correction.
+
+**Mealybug-tearoom-tests:** DMG 24/24, diff 0/23040 after 600 frames. CGB-C 11/20, CGB-D 17/20; remaining `tile_sel_change`, `tile_sel_win_change`, `obj_size_change` are understood FAILs, and real CGB-C/CGB-D differ, so there is no single CGB number.
+
+**Blargg:** CPU 6, DMG sound singles 13, CGB sound singles 12, dmg_sound and cgb_sound PASS. CPU includes cpu_instrs, instr_timing, mem_timing, mem_timing-2, halt_bug, interrupt_time.
+
+**dmg-acid2 / cgb-acid2:** diff 0/23040 after 600 frames (cgb-acid2 with color correction OFF, dedicated probe `src/test/probe_cgb_acid2.c`, not in the in-house manifest).
+
+### HuC1 dedicated tests
+
+17/17 checks with synthetic ROM and dedicated test program, and 35/35 PASS with a custom probe. These are synthetic/probe verification, not real-cartridge verification.
+
+### Known limitations / failing items
+
+In-house FAILs are all Mooneye: STD 6 (`boot_div-A`, `boot_div-cgb0`, `boot_div-cgbABCDE`, `boot_regs-A`, `intr_2_mode0_timing_sprites` #38, `vblank_stat_intr-C` which passes in the CGB manifest) and CGB 7 (same first five, plus `boot_hwio-C` and `unused_hwio-C`, which pass in the STD manifest). 154/163 (STD) and 153/163 (CGB) are without a boot ROM.
+
+## Reproducing the tests
+
+Test runner: `src/test/run_testrom.c`, a headless program incorporating core `gb.c`.
+
+```sh
+cd src/test
+cc -O2 -o run run_testrom.c
+./run manifest <manifest.tsv> <outdir> --romdir <romdir> [--baseline <baseline.tsv>]
+```
+
+- `--romdir`: folder of test ROMs (manifest paths are relative to it).
+- `--baseline`: compare with baseline output; zero regressions gives `GATE: PASS`.
+- Manifest TSV lists test name, ROM, model, frames, suite, judging method, expected value. Methods are mainly `auto` (serial output) and `image-mealybug` / `image-acid2` (pixel comparison).
+- Details are in `tests/README.md`; expected images are converted to `.shade` by `tests/gen_shademaps.py`.
+- Always rebuild the runner from the `gb.c` being measured. Missing ROMs give "ROM not found" and GATE FAIL (exit 1). Published 154/163 and 153/163 are without a boot ROM.
+- HuC1 tests need no external ROM: `src/test/huc1_test.c` and `src/test/probe_huc1.c`.
+
+## Download
+
+- Main: download and extract the latest zip from [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases). Latest is v0.9.0. Plugins come from the etc_Plug-in v1.2.0 (for MusashiGB 0.9.0) zip.
+- Plugins: download from [etc_Plug-in Releases](https://github.com/se1naxx/etc_Plug-in/releases) and overwrite the `plugins` folder in the MusashiGB folder.
+
+No ROMs are bundled; put ROMs you dumped yourself in the `roms` folder. No boot ROM is bundled; if you use one, put your own in the `bios` folder. See README.txt (Japanese) / README_EN.txt (English) in the zip.
+
+## Plugins
+
+Official plugin collection: [etc_Plug-in](https://github.com/se1naxx/etc_Plug-in)
+
+Gyro (cartridge extension), dumpers (Chibi, MusashiDumper), GB Memory writing (Muppi), etc. Chibi is dumping only; Muppi is writing only. The MusashiGB distribution contains only the main program and `gb.dll`; GB Memory Cartridge (`cart_gbmem.dll`), MMM01 such as Momotaro Collection 2 (`cart_mmm01.dll`), dumpers, and Muppi come from etc_Plug-in.
+
+### Plugin API
+
+There are 4 plugin APIs (v0.9.0).
+
+| API | Version | Main program |
+|---|---|---|
+| cart (cartridge extension) | v1 | v0.8.1 and later |
+| dumper | v1 | v0.8.3 and later |
+| filter (screen filter) | v1 | v0.8.6 and later |
+| muppi_write (Muppi writing plan) | v1 | v0.9.0 and later |
+
+API structures and function contracts are append-only in principle; changing existing order or meaning requires an API version bump. See [etc_Plug-in PLUGIN_GUIDE.md](https://github.com/se1naxx/etc_Plug-in/blob/main/docs/PLUGIN_GUIDE.md) for how to write plugins.
+
+## License
+
+MIT License — KuroiLoliko (MusashiGBProject)
+
+Contact: otayori@kuroiloliko.com  
+Homepage: <https://kuroiloliko.com/>
+
+Part of the APU (CH4 counter model, square-wave trigger delay + startup suppression) is derived from SameBoy (Expat license). See `LICENSE-SameBoy.txt`.
+
+## Donations
+
+MusashiGB is a non-profit Game Boy emulator. We don't accept donations. If you'd like to give something back, please consider supporting children fighting illness instead:
+
+- St. Jude Children's Research Hospital — https://www.stjude.org/give.html
 
 Donating is completely optional, and every feature of MusashiGB is free. Donations go directly to St. Jude through their official page; the MusashiGB developers never receive any money. MusashiGB is an independent project and is not affiliated with St. Jude.
