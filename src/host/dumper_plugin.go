@@ -670,11 +670,11 @@ func (e *dumperTooSmallError) Error() string {
 // fixed caps; the host allocates generously and retries on
 // E_TOO_SMALL with the size the plugin returns). Game Boy sizes:
 // ROM 8 MiB (the largest GB ROM), save 0x108000 (MBC6: SRAM 32K +
-// flash 1M), clock 5 bytes (MBC3).
+// flash 1M), clock 256 bytes (HuC3, the largest clock).
 const (
 	dumperROMBufSize   = 8 << 20
 	dumperSaveBufSize  = 0x108000
-	dumperClockBufSize = 5
+	dumperClockBufSize = 256
 )
 
 // dumperMaxBufRetries is how many times a driver retries a call
@@ -762,9 +762,10 @@ func dumpPluginRunSave(call dumperCaller, p *dumperPlugin, sess dumperSession, h
 		sink.setDone("", "", fmt.Errorf("セーブデータのサイズが合いません（受信 %d バイト、想定 %d バイト）。古いファームウェアはセーブ吸い出しに対応しておらず ROM を送っている可能性があります。Arduino のファームウェアを更新してください", len(save), expectedSize))
 		return nil
 	}
-	// RTC carts (MBC3+TIMER, incl. MBC30): dump the clock on the
-	// same open session and append the 48-byte RTC trailer the core
-	// expects. A failed clock dump is not fatal: the save is still
+	// Clock carts (MBC3+TIMER incl. MBC30, HuC3, TAMA5): dump the
+	// clock on the same open session and append the trailer the
+	// core expects (48 / 264 / 80 bytes, dumpClockTrailer). A
+	// failed clock dump is not fatal: the save is still
 	// written without the trailer (the in-game clock restarts, same
 	// as after a restore). No clock function (short table) means no
 	// trailer, same as a cart without a clock.
@@ -774,12 +775,12 @@ func dumpPluginRunSave(call dumperCaller, p *dumperPlugin, sess dumperSession, h
 		})
 		if err != nil {
 			rc.log("dump plugin: clock dump failed, saving without clock: %v", err)
-		} else if trailer, err := dumpRTCTrailer(clock, time.Now().Unix()); err != nil {
+		} else if trailer, err := dumpClockTrailer(header, clock, time.Now().Unix()); err != nil {
 			rc.log("dump plugin: RTC trailer build failed: %v", err)
 		} else {
 			save = append(save, trailer...)
 			sink.onProgress(len(save), len(save))
-			rc.log("dump plugin: RTC clock dumped: S=%d M=%d H=%d DL=%d DH=%d (.sav is %d bytes)", clock[0], clock[1], clock[2], clock[3], clock[4], len(save))
+			rc.log("dump plugin: clock dumped: %d bytes, trailer %d bytes (.sav is %d bytes)", len(clock), len(trailer), len(save))
 		}
 	}
 	rc.log("dump plugin: save received %d bytes; writing %s on the main thread", len(save), destPath)

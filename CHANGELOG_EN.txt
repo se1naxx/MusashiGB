@@ -1,6 +1,17 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.9.0a (HuC-3 / TAMA5 clock dumping)
+  - Dumping a HuC-3 (Robot Poncots) or TAMA5 (Tamagotchi 3) save now
+    also dumps the clock and appends it to the .sav (a 264-byte
+    trailer for HuC-3, 80 bytes for TAMA5). A dumper plugin that
+    can read the clock (Chibi / MusashiDumper) is required; if the
+    clock cannot be read, the save alone is written as before.
+  - The core (gb.dll) is unchanged from v0.9.0; only the program
+    changed.
+  - Not yet confirmed on real hardware: whether the dumped time
+    matches inside the game (Robot Poncots and Tamagotchi 3).
+
 CHANGES IN v0.9.0 (GB Memory cartridges, Muppi, the Chibi dumper, split release)
   - The release is split. The MusashiGB zip contains only the program
     (exe) and the core (gb.dll). Cartridge, dumper, Muppi and screen
