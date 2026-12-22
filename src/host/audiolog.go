@@ -198,7 +198,7 @@ func alogStateText() string {
 		power = "ON "
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "NR52 %02X  電源 %s   CH1 %s  CH2 %s  CH3 %s  CH4 %s\r\n",
+	fmt.Fprintf(&sb, L("NR52 %02X  電源 %s   CH1 %s  CH2 %s  CH3 %s  CH4 %s\r\n"),
 		nr52, power, onOff(0), onOff(1), onOff(2), onOff(3))
 	for ch := 0; ch < 4; ch++ {
 		snap := alogChan(ch)
@@ -211,9 +211,9 @@ func alogStateText() string {
 				// CH3 volume is the NR32 volume code (0=OFF, 1=100%, 2=50%, 3=25%).
 				vc := int((snap >> 26) & 3)
 				volStr := []string{"OFF ", "100%", " 50%", " 25%"}[vc]
-				fmt.Fprintf(&sb, "CH%d  %5dHz  音量 %s  長さ %3d\r\n", ch+1, hz, volStr, length)
+				fmt.Fprintf(&sb, L("CH%d  %5dHz  音量 %s  長さ %3d\r\n"), ch+1, hz, volStr, length)
 			} else {
-				fmt.Fprintf(&sb, "CH%d  %5dHz  音量 %2d  長さ %3d\r\n", ch+1, hz, vol, length)
+				fmt.Fprintf(&sb, L("CH%d  %5dHz  音量 %2d  長さ %3d\r\n"), ch+1, hz, vol, length)
 			}
 		} else {
 			// CH4 is noise: show the NR43 value and the LFSR width bit.
@@ -222,7 +222,7 @@ func alogStateText() string {
 			if nr43&0x08 != 0 {
 				width = "7bit "
 			}
-			fmt.Fprintf(&sb, "CH4  NR43 %02X %s  音量 %2d  長さ %3d\r\n", nr43, width, vol, length)
+			fmt.Fprintf(&sb, L("CH4  NR43 %02X %s  音量 %2d  長さ %3d\r\n"), nr43, width, vol, length)
 		}
 	}
 	fmt.Fprintf(&sb, "NR50 %02X  NR51 %02X", nr50, nr51)
