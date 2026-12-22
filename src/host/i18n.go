@@ -411,4 +411,20 @@ var trEN = map[string]string{
 	"スロット%d をロードしました（2P側のステートは拡張が必要です）": "Slot %d loaded (the 2P state needs an extension)",
 	// Extension needed (cart API v1): a non-built-in type with no handling DLL.
 	"このカートリッジ（種類 $%02X）は拡張が必要です": "This cartridge (type $%02X) needs an extension",
+	// Gaps found 2026-12-22: cart-write confirmations first, then
+	// debugger BPs, audio log state, and dumper messages.
+	"GB メモリカートリッジに書き込みます。\n\nROM：%s（%s）\n書く場所：ブロック %d から %d ブロック（番地 0x%X、%d バイト）\n\n控え（rom・sav・mapの3点セット）を保存しました：\n%s\nセーブの控え：%s\n%s\n\n書くのは空いているブロックだけです。消すことも、やり直すこともしません。書いたあと読み直して確かめ、違えばそこで止めます。\n地図は書かないので、書いたゲームはまだメニューに出ません。\n\n書き込みますか？": "This writes to the GB Memory cartridge.\n\nROM: %s (%s)\nWhere: from block %d, %d block(s) (address 0x%X, %d bytes)\n\nBackup (rom, sav and map) saved:\n%s\nSave backup: %s\n%s\n\nOnly free blocks are written. Nothing is erased or retried. It reads back to check and stops at the first mismatch.\nThe map is not written, so the new game does not appear in the menu yet.\n\nWrite now?",
+	"ムッピーの計画で、GB メモリカートリッジに書き込みます。\n\nゲーム：%s\n書く場所：ブロック %d から %d ブロック（番地 0x%X、%d バイト）\n\n控え（rom・sav・mapの3点セット）を保存しました：\n%s\nセーブの控え：%s\n%s\n\n書くのは空いている所だけです。消すことも、やり直すこともしません。書いたあと読み直して確かめ、違えばそこで止めます。\n\n書き込みますか？":                              "Muppi's plan writes to the GB Memory cartridge.\n\nGame: %s\nWhere: from block %d, %d block(s) (address 0x%X, %d bytes)\n\nBackup (rom, sav and map) saved:\n%s\nSave backup: %s\n%s\n\nOnly free space is written. Nothing is erased or retried. It reads back to check and stops at the first mismatch.\n\nWrite now?",
+	"ムッピーの計画で、GB メモリカートリッジのメニューに登録します。\n\nゲーム：%s（ブロック %d から %d ブロック）\n登録先：名前一覧の欄 %d と地図の項目 %d（どちらも空いている所だけ）\n\n控え（rom・sav・mapの3点セット）を保存しました：\n%s\nセーブの控え：%s\n%s\n\n消すことはしません。空きでなければ何も書かずに止めます。書いたあと読み直して確かめ、欄と項目の外が変わっていれば止めます。\n\n登録しますか？":      "Muppi's plan registers this in the GB Memory cartridge menu.\n\nGame: %s (from block %d, %d block(s))\nWhere: name-list slot %d and map entry %d (both must be free)\n\nBackup (rom, sav and map) saved:\n%s\nSave backup: %s\n%s\n\nNothing is erased. If either place is not free, it stops without writing anything. It reads back to check, and stops if anything outside the slot and entry changed.\n\nRegister now?",
+	"メニューに登録する — ムッピー": "Register in the menu — Muppi",
+	"BP一覧:":      "BPs:",
+	"削除(&D)":     "Delete (&D)",
+	"BP全部消す(&A)": "Clear all BPs (&A)",
+	"NR52 %02X  電源 %s   CH1 %s  CH2 %s  CH3 %s  CH4 %s\r\n": "NR52 %02X  Power %s   CH1 %s  CH2 %s  CH3 %s  CH4 %s\r\n",
+	"CH%d  %5dHz  音量 %s  長さ %3d\r\n":                        "CH%d  %5dHz  Volume %s  Length %3d\r\n",
+	"CH%d  %5dHz  音量 %2d  長さ %3d\r\n":                       "CH%d  %5dHz  Volume %2d  Length %3d\r\n",
+	"CH4  NR43 %02X %s  音量 %2d  長さ %3d\r\n":                 "CH4  NR43 %02X %s  Volume %2d  Length %3d\r\n",
+	"TAMA5・HuC3 カートのセーブ書き戻しは未対応です。\nファームウェアが書き込みにまだ対応していないため、書き戻しはできません（吸い出しはできます）。": "Writing a save back to a TAMA5 or HuC3 cartridge is not supported.\nThe firmware does not support writing yet, so the save cannot be written back (dumping it works).",
+	"カートの現在のセーブデータは上書きされます（書き戻し前に吸い出して .sav.bak に退避します）。\n":                          "The save data now on the cartridge will be overwritten (it is dumped to .sav.bak first).\n",
+	"セーブデータの保存に失敗しました: %v": "Could not save the save data: %v",
 }
