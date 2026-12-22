@@ -3,11 +3,11 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_load.h"
 static uint16_t hist[32]; static int hi = 0;
 int main(int argc, char **argv) {
     static uint8_t buf[0x800000];
-    FILE *f = fopen(argv[1], "rb");
-    size_t n = fread(buf, 1, sizeof buf, f); fclose(f);
+    size_t n = probe_read_file_unchecked(argv[1], buf, sizeof buf);
     int maxframes = atoi(argv[2]);
     emu_set_option("boot_anim", 0);
     emu_load_rom(buf, (uint32_t)n);

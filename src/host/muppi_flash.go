@@ -103,6 +103,35 @@ type muppiPrepared struct {
 // (applyCartMapFile) and the menu boots as it did on the cart.
 func muppiBackupDir(exeDir string) string { return filepath.Join(exeDir, "map") }
 
+// muppiFreshBase picks a timestamped base name in dir whose files
+// (base+each ext) do not exist yet, never overwriting an earlier
+// backup: two preparations in the same second get -2, -3, ...
+// Tries suffixes up to -100, then reports failure (the caller
+// words the error). Shared by the 控え set and the kept menu
+// (dedup trial 2026-12-21).
+func muppiFreshBase(dir, prefix string, exts []string, now time.Time) (string, bool) {
+	for i := 1; ; i++ {
+		name := prefix + now.Format("20060102-150405")
+		if i > 1 {
+			name += fmt.Sprintf("-%d", i)
+		}
+		cand := filepath.Join(dir, name)
+		free := true
+		for _, ext := range exts {
+			if _, err := os.Stat(cand + ext); !os.IsNotExist(err) {
+				free = false
+				break
+			}
+		}
+		if free {
+			return cand, true
+		}
+		if i > 99 {
+			return "", false
+		}
+	}
+}
+
 // muppiWriteBackupFile writes data to path and reads it back,
 // byte for byte. The write goes to a temp file in the same folder,
 // is synced, then renamed, so a crash mid-write never leaves a
@@ -251,26 +280,9 @@ func muppiReadAndKeepMode(call dumperCaller, p *dumperPlugin, sess dumperSession
 	if err := os.MkdirAll(backupDir, 0o755); err != nil {
 		return nil, nil, fmt.Errorf("控えのフォルダを作れませんでした: %w", err)
 	}
-	// A fresh base name, never overwriting an earlier backup (two
-	// preparations in the same second get -2, -3, ...).
-	base := ""
-	for i := 1; ; i++ {
-		name := "gbmem-" + now.Format("20060102-150405")
-		if i > 1 {
-			name += fmt.Sprintf("-%d", i)
-		}
-		cand := filepath.Join(backupDir, name)
-		if _, err := os.Stat(cand + ".gb"); os.IsNotExist(err) {
-			if _, err := os.Stat(cand + ".sav"); os.IsNotExist(err) {
-				if _, err := os.Stat(cand + ".map"); os.IsNotExist(err) {
-					base = cand
-					break
-				}
-			}
-		}
-		if i > 99 {
-			return nil, nil, errors.New("控えのファイル名を決められませんでした。書き込みの準備をやめました")
-		}
+	base, ok := muppiFreshBase(backupDir, "gbmem-", []string{".gb", ".sav", ".map"}, now)
+	if !ok {
+		return nil, nil, errors.New("控えのファイル名を決められませんでした。書き込みの準備をやめました")
 	}
 	out := &muppiPrepared{backupROM: base + ".gb"}
 	if err := muppiWriteBackupFile(out.backupROM, flash); err != nil {

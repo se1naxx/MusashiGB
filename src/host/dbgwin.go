@@ -313,49 +313,17 @@ func registerDbgClass() {
 	if dbgWinClassRegistered {
 		return
 	}
-	hinst, _, _ := pGetModuleHandleW.Call(0)
-	icon, _, _ := pLoadIconW.Call(0, 32512)
-	cursor, _, _ := pLoadCursorW.Call(0, 32512)
-	brush, _, _ := pGetStockObject.Call(16) // COLOR_BTNFACE+1
-	wc := WNDCLASSEXW{
-		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
-		Style:         3,
-		LpfnWndProc:   syscall.NewCallback(dbgWndProc),
-		HInstance:     hinst,
-		HIcon:         icon,
-		HCursor:       cursor,
-		HbrBackground: brush,
-		LpszClassName: u16("MusashiGBDbgWindow"),
-		HIconSm:       icon,
-	}
-	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-	// Memory view: a plain custom window (own WM_PAINT + scrollbar).
+	registerDialogClass("MusashiGBDbgWindow", syscall.NewCallback(dbgWndProc))
+	// Memory view: a plain custom window (own WM_PAINT + scrollbar),
+	// no icon, window-colour background.
 	winBrush, _, _ := pGetSysColor.Call(COLOR_WINDOW)
 	winBg, _, _ := pCreateSolidBrush.Call(winBrush)
-	mwc := WNDCLASSEXW{
-		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
-		Style:         3,
-		LpfnWndProc:   syscall.NewCallback(dbgMemWndProc),
-		HInstance:     hinst,
-		HIcon:         0,
-		HCursor:       cursor,
-		HbrBackground: winBg,
-		LpszClassName: u16("MusashiGBDbgMemView"),
-		HIconSm:       0,
-	}
-	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&mwc)))
+	registerClass("MusashiGBDbgMemView", syscall.NewCallback(dbgMemWndProc), 0, winBg)
 	dbgWinClassRegistered = true
 }
 
 func dbgMakeCtl(cls, text string, style uint32, x, y, w, h, id int) uintptr {
-	hinst, _, _ := pGetModuleHandleW.Call(0)
-	c, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16(cls))),
-		uintptr(unsafe.Pointer(u16(text))), uintptr(WS_CHILD|WS_VISIBLE|style),
-		uintptr(x), uintptr(y), uintptr(w), uintptr(h), dbg.hwnd, uintptr(id), hinst, 0)
-	if c != 0 && dbg.font != 0 {
-		sendMsg(c, WM_SETFONT, dbg.font, 1)
-	}
-	return c
+	return makeCtlFont(dbg.hwnd, cls, u16(text), uintptr(WS_CHILD|WS_VISIBLE|style), x, y, w, h, id, dbg.font)
 }
 
 // openDebugger shows the modeless debugger window (or brings it to
@@ -367,37 +335,16 @@ func openDebugger() {
 	}
 	registerDbgClass()
 	if dbg.hwnd != 0 {
-		pShowWindow.Call(dbg.hwnd, SW_SHOW)
-		pSetForegroundWindow.Call(dbg.hwnd)
+		bringToFront(dbg.hwnd)
 		return
 	}
 	// Fixed-width font for the disassembly / hex columns.
-	dbg.font, _, _ = pCreateFontW.Call(uintptr(uint32(0xFFFFFFF0)), 0, 0, 0, FW_NORMAL,
-		0, 0, 0, SHIFTJIS_CHARSET, 0, 0, 0, FIXED_PITCH|FF_MODERN,
-		uintptr(unsafe.Pointer(u16("MS Gothic"))))
-	hinst, _, _ := pGetModuleHandleW.Call(0)
+	dbg.font = monoFont()
 	// Client 700x684: disassembly + registers on top, memory view
 	// (region dropdown + hex list) in the middle, the breakpoint
 	// list row, two watchpoint rows, then the buttons at the
 	// bottom.
-	r := RECT{0, 0, 700, 684}
-	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&r)), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 0, 0)
-	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
-	// Centre on the main window.
-	var mr RECT
-	pGetWindowRect.Call(app.hwnd, uintptr(unsafe.Pointer(&mr)))
-	x := int(mr.Left) + (int(mr.Right-mr.Left)-w)/2
-	y := int(mr.Top) + (int(mr.Bottom-mr.Top)-h)/2
-	if x < 0 {
-		x = 0
-	}
-	if y < 0 {
-		y = 0
-	}
-	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("MusashiGBDbgWindow"))),
-		uintptr(unsafe.Pointer(u16(L("ROMデバッグ — MusashiGB")))),
-		WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_VISIBLE, uintptr(x), uintptr(y), uintptr(w), uintptr(h),
-		app.hwnd, 0, hinst, 0)
+	hwnd := createDialog(app.hwnd, "MusashiGBDbgWindow", L("ROMデバッグ — MusashiGB"), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 700, 684)
 	if hwnd == 0 {
 		return
 	}
@@ -417,7 +364,7 @@ func openDebugger() {
 	dbg.memRegion = dbgMakeCtl("COMBOBOX", "", CBS_DROPDOWNLIST|WS_VSCROLL|WS_BORDER,
 		68, 276, 150, 120, dbgIDMemRegion)
 	for _, rg := range dbgRegions {
-		sendMsg(dbg.memRegion, CB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(rg.name))))
+		addString(dbg.memRegion, CB_ADDSTRING, rg.name)
 	}
 	dbgMakeCtl("STATIC", L("赤＝一時停止前から変わったバイト"), SS_LEFT, 226, 276, 466, 24, 0)
 	dbg.memList = dbgMakeCtl("MusashiGBDbgMemView", "",
@@ -459,7 +406,7 @@ func openDebugger() {
 	dbg.wpKind = dbgMakeCtl("COMBOBOX", "", CBS_DROPDOWNLIST|WS_VSCROLL|WS_BORDER,
 		218, 584, 128, 100, dbgIDWPKIND)
 	for _, k := range []string{L("読み取り"), L("書き込み"), L("読み書き")} {
-		sendMsg(dbg.wpKind, CB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(k))))
+		addString(dbg.wpKind, CB_ADDSTRING, k)
 	}
 	sendMsg(dbg.wpKind, CB_SETCURSEL, 2, 0) // default: read+write
 	dbg.btnWP = dbgMakeCtl("BUTTON", L("ウォッチポイント(&W)"), BS_PUSHBUTTON,
@@ -716,7 +663,7 @@ func dbgRebuildList() {
 			bp = 'B'
 		}
 		line := fmt.Sprintf("%c%c %04X: %-8s %s", mark, bp, addr, bytes, text)
-		sendMsg(dbg.list, LB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(line))))
+		addString(dbg.list, LB_ADDSTRING, line)
 		dbg.viewAddr[i] = addr
 		addr += uint16(length)
 	}
@@ -1048,7 +995,7 @@ func dbgRefreshBPList() {
 	dbg.bpListText = sig
 	sendMsg(dbg.bpList, LB_RESETCONTENT, 0, 0)
 	for _, b := range dbg.bps {
-		sendMsg(dbg.bpList, LB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(fmt.Sprintf("%04X", b)))))
+		addString(dbg.bpList, LB_ADDSTRING, fmt.Sprintf("%04X", b))
 	}
 }
 
@@ -1244,14 +1191,7 @@ func dbgClearAllWP() {
 // Address jump
 // ------------------------------------------------------------------
 
-func getEditText(hwnd uintptr) string {
-	var buf [64]uint16
-	n := sendMsg(hwnd, WM_GETTEXT, uintptr(len(buf)), uintptr(unsafe.Pointer(&buf[0])))
-	if n <= 0 {
-		return ""
-	}
-	return syscall.UTF16ToString(buf[:n])
-}
+func getEditText(hwnd uintptr) string { return getCtlText(hwnd, 64) }
 
 // dbgParseAddrBox parses the address in the address box. Accepts
 // "$0150", "0x0150" or plain hex. Input with no hex digit or with

@@ -231,6 +231,35 @@ func joyAxisBits(x, y int) (up, right, down, left bool) {
 // The source codes and the per-kind default mappings live in
 // padmap.go (fix37: XInput and DS4 share the same store).
 
+// Direction words by source code, shared by the label tables
+// below (dedup trial 2026-12-21). The word is passed through L()
+// at render time, as before.
+var padPOVDirs = map[int]string{
+	padSrcPOVUp: "上", padSrcPOVRight: "右",
+	padSrcPOVDown: "下", padSrcPOVLeft: "左",
+}
+var padAxisDirs = map[int]string{
+	padSrcAxisLeft: "左", padSrcAxisRight: "右",
+	padSrcAxisUp: "上", padSrcAxisDown: "下",
+}
+var padXStickLDirs = map[int]string{
+	padSrcXStickLLeft: "左", padSrcXStickLRight: "右",
+	padSrcXStickLUp: "上", padSrcXStickLDown: "下",
+}
+var padXStickRDirs = map[int]string{
+	padSrcXStickRLeft: "左", padSrcXStickRRight: "右",
+	padSrcXStickRUp: "上", padSrcXStickRDown: "下",
+}
+
+// padDirLabel renders "<prefix> <direction>" for src in dirs, or
+// "" when src is not a direction in the table.
+func padDirLabel(prefix string, dirs map[int]string, src int) string {
+	if dir, ok := dirs[src]; ok {
+		return prefix + " " + L(dir)
+	}
+	return ""
+}
+
 // padSrcLabel renders a source for the UI (function button text).
 // DirectInput only; use padSrcLabelKind for other kinds.
 func padSrcLabel(src int) string {
@@ -238,15 +267,8 @@ func padSrcLabel(src int) string {
 	case src < 0:
 		return L("未設定")
 	case src >= 100 && src <= 103:
-		switch src {
-		case padSrcPOVUp:
-			return "POV " + L("上")
-		case padSrcPOVRight:
-			return "POV " + L("右")
-		case padSrcPOVDown:
-			return "POV " + L("下")
-		case padSrcPOVLeft:
-			return "POV " + L("左")
+		if label := padDirLabel("POV", padPOVDirs, src); label != "" {
+			return label
 		}
 		return L("未設定")
 	case src >= 200 && src <= 203:
@@ -317,26 +339,12 @@ func padSrcLabelKind(kind padKind, src int) string {
 			}
 			return L("未設定")
 		case src >= padSrcXStickLLeft && src <= padSrcXStickLDown:
-			switch src {
-			case padSrcXStickLLeft:
-				return L("左スティック") + " " + L("左")
-			case padSrcXStickLRight:
-				return L("左スティック") + " " + L("右")
-			case padSrcXStickLUp:
-				return L("左スティック") + " " + L("上")
-			case padSrcXStickLDown:
-				return L("左スティック") + " " + L("下")
+			if label := padDirLabel(L("左スティック"), padXStickLDirs, src); label != "" {
+				return label
 			}
 		case src >= padSrcXStickRLeft && src <= padSrcXStickRDown:
-			switch src {
-			case padSrcXStickRLeft:
-				return L("右スティック") + " " + L("左")
-			case padSrcXStickRRight:
-				return L("右スティック") + " " + L("右")
-			case padSrcXStickRUp:
-				return L("右スティック") + " " + L("上")
-			case padSrcXStickRDown:
-				return L("右スティック") + " " + L("下")
+			if label := padDirLabel(L("右スティック"), padXStickRDirs, src); label != "" {
+				return label
 			}
 		case src == padSrcXLT:
 			return "LT"
@@ -346,26 +354,12 @@ func padSrcLabelKind(kind padKind, src int) string {
 	case padDS4:
 		switch {
 		case src >= padSrcPOVUp && src <= padSrcPOVLeft:
-			switch src {
-			case padSrcPOVUp:
-				return "D-pad " + L("上")
-			case padSrcPOVRight:
-				return "D-pad " + L("右")
-			case padSrcPOVDown:
-				return "D-pad " + L("下")
-			case padSrcPOVLeft:
-				return "D-pad " + L("左")
+			if label := padDirLabel("D-pad", padPOVDirs, src); label != "" {
+				return label
 			}
 		case src >= padSrcAxisLeft && src <= padSrcAxisDown:
-			switch src {
-			case padSrcAxisLeft:
-				return L("左スティック") + " " + L("左")
-			case padSrcAxisRight:
-				return L("左スティック") + " " + L("右")
-			case padSrcAxisUp:
-				return L("左スティック") + " " + L("上")
-			case padSrcAxisDown:
-				return L("左スティック") + " " + L("下")
+			if label := padDirLabel(L("左スティック"), padAxisDirs, src); label != "" {
+				return label
 			}
 		case src >= padSrcDS4Square && src <= padSrcDS4Touch:
 			switch src {
@@ -504,30 +498,12 @@ func padMapSourceActive(src int, buttons uint32, pov int, x, y int) bool {
 	switch {
 	case src >= 0 && src < 32:
 		return buttons&(1<<uint(src)) != 0
-	case src >= 100 && src <= 103:
+	case src >= padSrcPOVUp && src <= padSrcPOVLeft:
 		up, right, down, left := joyPOVBits(pov)
-		switch src {
-		case padSrcPOVUp:
-			return up
-		case padSrcPOVRight:
-			return right
-		case padSrcPOVDown:
-			return down
-		case padSrcPOVLeft:
-			return left
-		}
-	case src >= 200 && src <= 203:
+		return dirSrcActive(src, padSrcPOVUp, [4]bool{up, right, down, left})
+	case src >= padSrcAxisLeft && src <= padSrcAxisDown:
 		up, right, down, left := joyAxisBits(x, y)
-		switch src {
-		case padSrcAxisUp:
-			return up
-		case padSrcAxisRight:
-			return right
-		case padSrcAxisDown:
-			return down
-		case padSrcAxisLeft:
-			return left
-		}
+		return dirSrcActive(src, padSrcAxisLeft, [4]bool{left, right, up, down})
 	}
 	return false
 }
@@ -538,27 +514,10 @@ func padMapSourceActive(src int, buttons uint32, pov int, x, y int) bool {
 // D-pad as axes, not POV) — the same idea as XInput, where the
 // D-pad and the left stick both drive directions.
 func padMapApply(m [8]int, buttons uint32, pov int, x, y int) uint32 {
-	var k uint32
-	for i, src := range m {
-		if padMapSourceActive(src, buttons, pov, x, y) {
-			k |= 1 << uint(i)
-		}
-	}
-	if up, right, down, left := joyAxisBits(x, y); up || right || down || left {
-		if up {
-			k |= 1 << 2
-		}
-		if right {
-			k |= 1 << 0
-		}
-		if down {
-			k |= 1 << 3
-		}
-		if left {
-			k |= 1 << 1
-		}
-	}
-	return k
+	up, right, down, left := joyAxisBits(x, y)
+	return padMapBits(m, func(src int) bool {
+		return padMapSourceActive(src, buttons, pov, x, y)
+	}, up, right, down, left)
 }
 
 // readJoy returns the Game Boy button bits for a WinMM joystick ID,
@@ -591,20 +550,13 @@ func joyDetectNewPress(joyID int, prevButtons uint32, prevPOV, prevX, prevY int)
 	// POV directions first.
 	up, right, down, left := joyPOVBits(pov)
 	pUp, pRight, pDown, pLeft := joyPOVBits(prevPOV)
-	dirs := []struct {
-		src    int
-		active bool
-		was    bool
-	}{
+	if src, found := firstNewPress([]padPressSrc{
 		{padSrcPOVUp, up, pUp},
 		{padSrcPOVRight, right, pRight},
 		{padSrcPOVDown, down, pDown},
 		{padSrcPOVLeft, left, pLeft},
-	}
-	for _, d := range dirs {
-		if d.active && !d.was {
-			return d.src, buttons, pov, x, y, true
-		}
+	}); found {
+		return src, buttons, pov, x, y, true
 	}
 	// Then button indices.
 	for i := 0; i < 32; i++ {
@@ -615,20 +567,13 @@ func joyDetectNewPress(joyID int, prevButtons uint32, prevPOV, prevX, prevY int)
 	// Then axis directions (D-pads reported as X/Y axes).
 	aUp, aRight, aDown, aLeft := joyAxisBits(x, y)
 	pAUp, pARight, pADown, pALeft := joyAxisBits(prevX, prevY)
-	axisDirs := []struct {
-		src    int
-		active bool
-		was    bool
-	}{
+	if src, found := firstNewPress([]padPressSrc{
 		{padSrcAxisUp, aUp, pAUp},
 		{padSrcAxisRight, aRight, pARight},
 		{padSrcAxisDown, aDown, pADown},
 		{padSrcAxisLeft, aLeft, pALeft},
-	}
-	for _, d := range axisDirs {
-		if d.active && !d.was {
-			return d.src, buttons, pov, x, y, true
-		}
+	}); found {
+		return src, buttons, pov, x, y, true
 	}
 	return 0, buttons, pov, x, y, false
 }

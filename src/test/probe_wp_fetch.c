@@ -8,6 +8,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_load.h"
 
 static int fails = 0;
 #define CHECK(name, cond) do { \
@@ -33,9 +34,7 @@ static void clearAll(void) {
 }
 
 int main(int argc, char **argv) {
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { fprintf(stderr, "no rom\n"); return 1; }
-    romlen = fread(rombuf, 1, sizeof rombuf, f); fclose(f);
+    if (!probe_read_file(argv[1], rombuf, sizeof rombuf, &romlen)) { fprintf(stderr, "no rom\n"); return 1; }
 
     /* 1. Opcode fetch must NOT fire a read WP on a code address. */
     load();

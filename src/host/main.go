@@ -429,7 +429,6 @@ func main() {
 
 func createWindow() {
 	hinst, _, _ := pGetModuleHandleW.Call(0)
-	cursor, _, _ := pLoadCursorW.Call(0, 32512)
 	// Pomeranian icon embedded in the exe (app.rc: 1 ICON "pomeranian_icon.ico").
 	// Load it from our own module so the title bar (HIconSm) and Alt-Tab/taskbar
 	// (HIcon) show it instead of the default IDI_APPLICATION icon.
@@ -439,18 +438,7 @@ func createWindow() {
 	}
 	brush, _, _ := pGetStockObject.Call(4) // BLACK_BRUSH
 	cls := u16(mainWindowClass)
-	wc := WNDCLASSEXW{
-		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
-		Style:         3,
-		LpfnWndProc:   syscall.NewCallback(wndProc),
-		HInstance:     hinst,
-		HIcon:         icon,
-		HCursor:       cursor,
-		HbrBackground: brush,
-		LpszClassName: cls,
-		HIconSm:       icon,
-	}
-	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+	registerClass(mainWindowClass, syscall.NewCallback(wndProc), icon, brush)
 	app.menu = buildMenu()
 	hwnd, _, _ := pCreateWindowExW.Call(0x10, // WS_EX_ACCEPTFILES
 		uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16(appName))),
@@ -548,7 +536,10 @@ func addSub(m, sub uintptr, text string) {
 	pAppendMenuW.Call(m, MF_POPUP, sub, uintptr(unsafe.Pointer(u16(text))))
 }
 func addSep(m uintptr) { pAppendMenuW.Call(m, MF_SEPARATOR, 0, 0) }
-func popup() uintptr   { h, _, _ := pCreatePopupMenu.Call(); return h }
+func addGrayedItem(m uintptr, text string) {
+	pAppendMenuW.Call(m, MF_STRING|MF_GRAYED, 0, uintptr(unsafe.Pointer(u16(text))))
+}
+func popup() uintptr { h, _, _ := pCreatePopupMenu.Call(); return h }
 
 func buildMenu() uintptr {
 	bar, _, _ := pCreateMenu.Call()
@@ -666,7 +657,7 @@ func buildMenu() uintptr {
 
 	pl := popup()
 	if len(app.plugins) == 0 {
-		pAppendMenuW.Call(pl, MF_STRING|MF_GRAYED, 0, uintptr(unsafe.Pointer(u16(L("（プラグインなし）")))))
+		addGrayedItem(pl, L("（プラグインなし）"))
 	}
 	for i, p := range app.plugins {
 		addItem(pl, idPluginBase+i, fmt.Sprintf("%s  [%s]  %s", p.Name, strings.Join(p.Exts, ", "), filepath.Base(p.Path)))
@@ -728,10 +719,10 @@ func buildMenu() uintptr {
 	addItem(help, idKeys, L("操作方法"))
 	addItem(help, idAbout, L("MusashiGBについて"))
 	lang := popup()
-	pAppendMenuW.Call(lang, MF_STRING, idLangJa, uintptr(unsafe.Pointer(u16("日本語"))))
-	pAppendMenuW.Call(lang, MF_STRING, idLangEn, uintptr(unsafe.Pointer(u16("English"))))
-	pAppendMenuW.Call(help, MF_SEPARATOR, 0, 0)
-	pAppendMenuW.Call(help, MF_POPUP, lang, uintptr(unsafe.Pointer(u16("Language / 言語"))))
+	addItem(lang, idLangJa, "日本語")
+	addItem(lang, idLangEn, "English")
+	addSep(help)
+	addSub(help, lang, "Language / 言語")
 	addSub(bar, help, L("ヘルプ(&H)"))
 
 	rebuildRecent()
@@ -745,7 +736,7 @@ func rebuildRecent() {
 		pDeleteMenu.Call(m, uintptr(i), MF_BYPOSITION)
 	}
 	if len(app.cfg.Recent) == 0 {
-		pAppendMenuW.Call(m, MF_STRING|MF_GRAYED, 0, uintptr(unsafe.Pointer(u16(L("（なし）")))))
+		addGrayedItem(m, L("（なし）"))
 	}
 	for i, r := range app.cfg.Recent {
 		addItem(m, idRecentBase+i, fmt.Sprintf("&%d  %s", i+1, filepath.Base(r)))
@@ -758,6 +749,15 @@ func check(id int, on bool) {
 		f = MF_BYCOMMAND | MF_CHECKED
 	}
 	pCheckMenuItem.Call(app.menu, uintptr(id), f)
+}
+
+// checkRadio checks base+sel and unchecks the other n-1 items
+// (the plain radio groups in refreshMenuChecks; groups that also
+// enable/grey items stay hand-written).
+func checkRadio(base, sel, n int) {
+	for i := 0; i < n; i++ {
+		check(base+i, sel == i)
+	}
 }
 
 func enable(id int, on bool) {
@@ -802,19 +802,13 @@ func refreshMenuChecks() {
 	}
 	// SGB frame source (fix25, 0.8.7.2): always selectable, even with
 	// no ROM loaded (the choice applies when an SGB game is opened).
-	for i := 0; i < 2; i++ {
-		check(idSGBBorderBase+i, app.cfg.SGBBorder == i)
-	}
+	checkRadio(idSGBBorderBase, app.cfg.SGBBorder, 2)
 	enable(idColorCorr, app.core == nil || colorGame)
-	for i := 0; i < 3; i++ {
-		check(idGhostBase+i, app.cfg.Ghost == i)
-	}
+	checkRadio(idGhostBase, app.cfg.Ghost, 3)
 	check(idColorCorr, app.cfg.ColorCorrection)
 	check(idPopReduce, app.cfg.PopReduction)
 	check(idForceDMG, app.cfg.ForceDMG)
-	for i := 0; i < 7; i++ {
-		check(idHwBase+i, app.cfg.Hardware == i)
-	}
+	checkRadio(idHwBase, app.cfg.Hardware, 7)
 	// Dump systems (0.8.7): checkmark on the effective system
 	// (the config selection, else the loaded ROM's system).
 	sel := dumpSelectedSystem()
@@ -826,9 +820,7 @@ func refreshMenuChecks() {
 	check(idLangEn, app.cfg.Lang == 1)
 	enable(idLinkStart, app.core != nil && app.p2 == nil && app.cfg.Hardware != hwSGB) // fix29: no link port on SGB
 	enable(idLinkStop, app.p2 != nil)
-	for i := 0; i < 3; i++ {
-		check(idLinkAudioBase+i, app.cfg.LinkAudio == i)
-	}
+	checkRadio(idLinkAudioBase, app.cfg.LinkAudio, 3)
 	enable(idForceDMG, app.core == nil || app.dualGame)
 	check(idPause, app.paused)
 	check(idFast, app.fastToggle)
@@ -1036,11 +1028,7 @@ func loadROM(path string) {
 	applyPalette()
 	applySGBBorderMode()
 	// battery save
-	if n := p.Call("emu_sram_size"); n > 0 {
-		if b, err := os.ReadFile(savePath()); err == nil && len(b) > 0 {
-			p.Call("emu_sram_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
-		}
-	}
+	loadSRAMFrom(p, savePath())
 	if needsExt {
 		showOSD(fmt.Sprintf(L("このカートリッジ（種類 $%02X）は拡張が必要です"), cartType))
 	} else if p.Has("emu_is_color") && p.Call("emu_is_color") != 0 {
@@ -1086,11 +1074,18 @@ func statePath(slot int) string {
 	return filepath.Join(app.exeDir, "states", fmt.Sprintf("%s.st%d", app.romBase, slot))
 }
 
-func writeSRAM() {
-	p := app.core
-	if p == nil {
-		return
+// loadSRAMFrom / writeSRAMTo are the 1P/2P-shared battery-save
+// paths (dedup trial 2026-12-21). Silent on every failure, as
+// before: no save file, empty file, or no SRAM is not an error.
+func loadSRAMFrom(p *Plugin, path string) {
+	if n := p.Call("emu_sram_size"); n > 0 {
+		if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
+			p.Call("emu_sram_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
+		}
 	}
+}
+
+func writeSRAMTo(p *Plugin, path string) {
 	n := p.Call("emu_sram_size")
 	if n == 0 {
 		return
@@ -1099,9 +1094,29 @@ func writeSRAM() {
 	if p.Call("emu_sram_save", uintptr(unsafe.Pointer(&buf[0])), n) == 0 {
 		return
 	}
-	tmp := savePath() + ".tmp"
-	if os.WriteFile(tmp, buf, 0644) == nil {
-		os.Rename(tmp, savePath())
+	if err := writeFileAtomic(path, buf); err != nil {
+		logf("save write failed: %s: %v (.tmp kept)", path, err)
+	}
+}
+
+// coreStateBytes snapshots a core state. The second return is ""
+// on success, else the 2P error wording ("no state"/"save
+// failed"); the 1P caller shows its OSD instead.
+func coreStateBytes(p *Plugin) ([]byte, string) {
+	n := p.Call("emu_state_size")
+	if n == 0 {
+		return nil, "no state"
+	}
+	buf := make([]byte, n)
+	if p.Call("emu_state_save", uintptr(unsafe.Pointer(&buf[0])), n) == 0 {
+		return nil, "save failed"
+	}
+	return buf, ""
+}
+
+func writeSRAM() {
+	if app.core != nil {
+		writeSRAMTo(app.core, savePath())
 	}
 }
 
@@ -1134,9 +1149,8 @@ func saveState() {
 	if p == nil || !p.Has("emu_state_save") {
 		return
 	}
-	n := p.Call("emu_state_size")
-	buf := make([]byte, n)
-	if n == 0 || p.Call("emu_state_save", uintptr(unsafe.Pointer(&buf[0])), n) == 0 {
+	buf, fail := coreStateBytes(p)
+	if fail != "" {
 		showOSD(L("ステートセーブに失敗しました"))
 		return
 	}
@@ -1249,12 +1263,8 @@ func setOption(p *Plugin, key string, on bool) {
 	if p == nil || !p.Has("emu_set_option") {
 		return
 	}
-	v := 0
-	if on {
-		v = 1
-	}
 	k := append([]byte(key), 0)
-	p.Call("emu_set_option", uintptr(unsafe.Pointer(&k[0])), uintptr(v))
+	p.Call("emu_set_option", uintptr(unsafe.Pointer(&k[0])), uintptr(boolInt(on)))
 }
 
 // setOptionInt passes an integer-valued option to the core (same channel as
@@ -1282,20 +1292,8 @@ func applyPaletteTo(core *Plugin) {
 	saved := app.core
 	app.core = core
 	defer func() { app.core = saved }()
-	if app.core != nil && app.core.Has("emu_set_option") {
-		v := 0
-		if app.cfg.ColorCorrection {
-			v = 1
-		}
-		key := []byte("color_correction\x00")
-		app.core.Call("emu_set_option", uintptr(unsafe.Pointer(&key[0])), uintptr(v))
-		pv := 0
-		if app.cfg.PopReduction {
-			pv = 1
-		}
-		key2 := []byte("pop_reduction\x00")
-		app.core.Call("emu_set_option", uintptr(unsafe.Pointer(&key2[0])), uintptr(pv))
-	}
+	setOption(core, "color_correction", app.cfg.ColorCorrection)
+	setOption(core, "pop_reduction", app.cfg.PopReduction)
 	if app.core != nil && app.core.Has("emu_set_palette") {
 		c := palettes[app.cfg.Palette].Colors
 		app.core.Call("emu_set_palette", uintptr(unsafe.Pointer(&c[0])))

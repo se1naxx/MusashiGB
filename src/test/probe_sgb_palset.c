@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../core/gb.c"
+#include "probe_load.h"
 
 static uint8_t buf[0x800000];
 static size_t romlen;
@@ -50,10 +51,7 @@ int main(int argc, char **argv) {
         printf("usage: probe_sgb_palset <rom> <hw> <frames>\n");
         return 1;
     }
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { printf("cannot open %s\n", argv[1]); return 1; }
-    romlen = fread(buf, 1, sizeof buf, f);
-    fclose(f);
+    if (!probe_read_file(argv[1], buf, sizeof buf, &romlen)) { printf("cannot open %s\n", argv[1]); return 1; }
     int hw = atoi(argv[2]);
     int frames = atoi(argv[3]);
 

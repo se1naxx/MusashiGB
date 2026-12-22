@@ -11,6 +11,9 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_util.h"
+#include "probe_ppm.h"
+#include "probe_load.h"
 
 static uint8_t buf[0x800000];
 
@@ -18,43 +21,18 @@ static uint8_t buf[0x800000];
 #define BTN_A     0x10
 #define BTN_B     0x20
 
-static void press(uint32_t b, int frames) {
-    emu_set_input(b);
-    for (int i = 0; i < frames; i++) emu_run_frame();
-    emu_set_input(0);
-    for (int i = 0; i < 3; i++) emu_run_frame();
-}
+static void press(uint32_t b, int frames) { mev_press(b, frames); }
 
-static void save_ppm(const char *path) {
-    FILE *o = fopen(path, "wb");
-    if (!o) { fprintf(stderr, "cannot write %s\n", path); return; }
-    fprintf(o, "P6 160 144 255\n");
-    const uint32_t *fb = emu_framebuffer();
-    for (int i = 0; i < 160 * 144; i++) {
-        uint32_t px = fb[i];
-        uint8_t rgb[3] = { (uint8_t)(px >> 16), (uint8_t)(px >> 8), (uint8_t)px };
-        fwrite(rgb, 1, 3, o);
-    }
-    fclose(o);
-}
+static void save_ppm(const char *path) { probe_ppm_space160_stderr(path); }
 
-static int wait_done(int maxframes) {
-    for (int i = 0; i < maxframes; i++) {
-        emu_run_frame();
-        if (memcmp(g.wram, "MEV1", 4) == 0 && (g.wram[6] == 0 || g.wram[6] == 1))
-            return 1;
-    }
-    return 0;
-}
+static int wait_done(int maxframes) { return mev_wait_done(maxframes); }
 
 int main(int argc, char **argv) {
     if (argc < 3) { fprintf(stderr, "usage: mev_suite_probe <rom.gb> <nitems> [outdir]\n"); return 2; }
     int nitems = atoi(argv[2]);
     const char *outdir = argc >= 4 ? argv[3] : "/tmp";
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { fprintf(stderr, "cannot open %s\n", argv[1]); return 2; }
-    size_t n = fread(buf, 1, sizeof buf, f);
-    fclose(f);
+    size_t n;
+    if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { fprintf(stderr, "cannot open %s\n", argv[1]); return 2; }
     if (n < 0x150) { fprintf(stderr, "ROM too small\n"); return 2; }
 
     emu_set_option("boot_anim", 0);

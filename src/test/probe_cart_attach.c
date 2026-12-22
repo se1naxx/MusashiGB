@@ -21,6 +21,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_rom.h"
 
 static int fails = 0;
 static int total = 0;
@@ -84,9 +85,7 @@ static void buildRom22(void) {
     rom22[0x147] = 0x22; /* MBC7 */
     rom22[0x148] = 0x00; /* 32 KiB ROM */
     rom22[0x149] = 0x03; /* 32 KiB RAM */
-    int chk = 0;
-    for (int i = 0x134; i <= 0x14C; i++) chk = chk - rom22[i] - 1;
-    rom22[0x14D] = (uint8_t)(chk & 0xFF);
+    probe_fix_header_checksum(rom22);
     rom22[0x150] = 0x18; rom22[0x151] = 0xFE; /* JR -2 */
 }
 

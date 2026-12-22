@@ -101,6 +101,72 @@ const (
 	padSrcDS4Touch    = 413
 )
 
+// padPressSrc is one candidate source for the remap wizard's
+// "press a button to assign it" detection: a source code with its
+// current and previous active state. The DirectInput (dinput.go)
+// and DS4 (ps4parse.go) detectors build these in their own
+// priority order; firstNewPress picks the first newly active one,
+// which is the whole shared rule.
+type padPressSrc struct {
+	src    int
+	active bool
+	was    bool
+}
+
+func firstNewPress(srcs []padPressSrc) (int, bool) {
+	for _, s := range srcs {
+		if s.active && !s.was {
+			return s.src, true
+		}
+	}
+	return 0, false
+}
+
+// dirBits packs four direction states into Game Boy button bits
+// (Right = bit 0, Left = bit 1, Up = bit 2, Down = bit 3; the
+// ps4Bit*/xinputBit* constants are these same values).
+func dirBits(up, right, down, left bool) uint32 {
+	var k uint32
+	if right {
+		k |= 1 << 0
+	}
+	if left {
+		k |= 1 << 1
+	}
+	if up {
+		k |= 1 << 2
+	}
+	if down {
+		k |= 1 << 3
+	}
+	return k
+}
+
+// padMapBits is the shared mapping application for all three pad
+// kinds: each mapped source that is active sets its function bit,
+// and the stick/axis directions drive the direction bits on top of
+// the mapping. The fast-forward rule stays with each caller.
+func padMapBits(m [8]int, active func(src int) bool, up, right, down, left bool) uint32 {
+	var k uint32
+	for i, src := range m {
+		if active(src) {
+			k |= 1 << uint(i)
+		}
+	}
+	return k | dirBits(up, right, down, left)
+}
+
+// dirSrcActive reports one direction source's state. dirs is in
+// source-code order starting at base: POV/hat codes run
+// up/right/down/left, axis/stick codes run left/right/up/down, so
+// each caller lists its four states in its own code order.
+func dirSrcActive(src, base int, dirs [4]bool) bool {
+	if src < base || src > base+3 {
+		return false
+	}
+	return dirs[src-base]
+}
+
 // defaultPadMap is the mapping used when a DirectInput device has no
 // stored remap: POV for the D-pad, button 0 = B, button 1 = A,
 // button 2 = Select, button 3 = Start. It is a guess (layouts differ

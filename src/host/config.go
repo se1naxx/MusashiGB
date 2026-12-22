@@ -319,40 +319,30 @@ func loadConfig(path string) Config {
 	return c
 }
 
+// boolInt is 1 for true, 0 for false (config file / core options).
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 func saveConfig(path string, c Config) {
 	var b strings.Builder
 	b.WriteString("# MusashiGB settings\n")
 	b.WriteString("scale=" + strconv.Itoa(c.Scale) + "\n")
-	rs := 0
-	if c.RomSidebar {
-		rs = 1
-	}
+	rs := boolInt(c.RomSidebar)
 	b.WriteString("romsidebar=" + strconv.Itoa(rs) + " # ROM list sidebar on the left of the main window (1 = shown, 0 = hidden)\n")
 	b.WriteString("filter=" + filterFormatConfig(c.Filter, c.FilterPlugin) + " # 0-4 = built-in filter, plugin:<name>:<variant> = plugin filter\n")
 	b.WriteString("palette=" + strconv.Itoa(c.Palette) + "\n")
 	b.WriteString("sgbborder=" + strconv.Itoa(c.SGBBorder) + " # SGB frame source (fix25, 0.8.7.2): 0 = game's border, 1 = original MusashiGB border\n")
 	b.WriteString("ghost=" + strconv.Itoa(c.Ghost) + "\n")
-	cc := 0
-	if c.ColorCorrection {
-		cc = 1
-	}
+	cc := boolInt(c.ColorCorrection)
 	b.WriteString("colorcorrection=" + strconv.Itoa(cc) + "\n")
-	pr := 0
-	if c.PopReduction {
-		pr = 1
-	}
-	fd := 0
-	if c.ForceDMG {
-		fd = 1
-	}
-	ba := 0
-	if c.BootAnim {
-		ba = 1
-	}
-	bi := 0
-	if c.Bios {
-		bi = 1
-	}
+	pr := boolInt(c.PopReduction)
+	fd := boolInt(c.ForceDMG)
+	ba := boolInt(c.BootAnim)
+	bi := boolInt(c.Bios)
 	ks := make([]string, 8)
 	for i, k := range c.Keys {
 		ks[i] = strconv.FormatInt(int64(k), 16)
@@ -399,12 +389,7 @@ func saveConfig(path string, c Config) {
 	// Tilt calibration for cartridge extensions (cart API v1). The
 	// "[tilt]" header is cosmetic: loadConfig skips lines without "=",
 	// and the tilt_* keys parse in the flat namespace.
-	ti := func(b bool) string {
-		if b {
-			return "1"
-		}
-		return "0"
-	}
+	ti := func(b bool) string { return strconv.Itoa(boolInt(b)) }
 	b.WriteString("[tilt]\n")
 	b.WriteString("tilt_axis_x=" + strconv.Itoa(c.Tilt.AxisX) + " # DS4 accel axis for left/right (0-2)\n")
 	b.WriteString("tilt_axis_y=" + strconv.Itoa(c.Tilt.AxisY) + " # DS4 accel axis for front/back (0-2)\n")

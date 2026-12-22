@@ -141,36 +141,10 @@ func ps4Bits(s ps4State, turboTick uint32) (uint32, bool) {
 	if s.options {
 		k |= ps4BitStart
 	}
-	// D-pad hat: 0=N, 1=NE, 2=E, 3=SE, 4=S, 5=SW, 6=W, 7=NW, 8=neutral.
-	switch s.hat {
-	case 0:
-		k |= ps4BitUp
-	case 1:
-		k |= ps4BitUp | ps4BitRight
-	case 2:
-		k |= ps4BitRight
-	case 3:
-		k |= ps4BitDown | ps4BitRight
-	case 4:
-		k |= ps4BitDown
-	case 5:
-		k |= ps4BitDown | ps4BitLeft
-	case 6:
-		k |= ps4BitLeft
-	case 7:
-		k |= ps4BitUp | ps4BitLeft
-	}
-	// Left stick (dead zone ps4DeadZone around centre 128).
-	if s.lx < 128-ps4DeadZone {
-		k |= ps4BitLeft
-	} else if s.lx > 128+ps4DeadZone {
-		k |= ps4BitRight
-	}
-	if s.ly < 128-ps4DeadZone {
-		k |= ps4BitUp
-	} else if s.ly > 128+ps4DeadZone {
-		k |= ps4BitDown
-	}
+	// D-pad hat and left stick both drive directions.
+	hUp, hRight, hDown, hLeft := ps4HatBits(s.hat)
+	sUp, sRight, sDown, sLeft := ps4StickBits(s.lx, s.ly)
+	k |= dirBits(hUp || sUp, hRight || sRight, hDown || sDown, hLeft || sLeft)
 	ff := s.r2 || s.r2an > ps4R2FF
 	return k, ff
 }
@@ -229,28 +203,10 @@ func ps4MapSourceActive(src int, s ps4State) bool {
 	switch {
 	case src >= padSrcPOVUp && src <= padSrcPOVLeft:
 		up, right, down, left := ps4HatBits(s.hat)
-		switch src {
-		case padSrcPOVUp:
-			return up
-		case padSrcPOVRight:
-			return right
-		case padSrcPOVDown:
-			return down
-		case padSrcPOVLeft:
-			return left
-		}
+		return dirSrcActive(src, padSrcPOVUp, [4]bool{up, right, down, left})
 	case src >= padSrcAxisLeft && src <= padSrcAxisDown:
 		up, right, down, left := ps4StickBits(s.lx, s.ly)
-		switch src {
-		case padSrcAxisLeft:
-			return left
-		case padSrcAxisRight:
-			return right
-		case padSrcAxisUp:
-			return up
-		case padSrcAxisDown:
-			return down
-		}
+		return dirSrcActive(src, padSrcAxisLeft, [4]bool{left, right, up, down})
 	case src >= padSrcDS4Square && src <= padSrcDS4Touch:
 		switch src {
 		case padSrcDS4Square:
@@ -290,26 +246,8 @@ func ps4MapSourceActive(src int, s ps4State) bool {
 // using the given mapping. The second return reports R2
 // fast-forward (as in ps4Bits).
 func ps4MapApply(m [8]int, s ps4State) (uint32, bool) {
-	var k uint32
-	for i, src := range m {
-		if ps4MapSourceActive(src, s) {
-			k |= 1 << uint(i)
-		}
-	}
-	if up, right, down, left := ps4StickBits(s.lx, s.ly); up || right || down || left {
-		if up {
-			k |= ps4BitUp
-		}
-		if right {
-			k |= ps4BitRight
-		}
-		if down {
-			k |= ps4BitDown
-		}
-		if left {
-			k |= ps4BitLeft
-		}
-	}
+	up, right, down, left := ps4StickBits(s.lx, s.ly)
+	k := padMapBits(m, func(src int) bool { return ps4MapSourceActive(src, s) }, up, right, down, left)
 	return k, s.r2 || s.r2an > ps4R2FF
 }
 
@@ -322,26 +260,15 @@ func ps4MapApply(m [8]int, s ps4State) (uint32, bool) {
 func ps4DetectNewPress(cur, prev ps4State) (src int, found bool) {
 	up, right, down, left := ps4HatBits(cur.hat)
 	pUp, pRight, pDown, pLeft := ps4HatBits(prev.hat)
-	dirs := []struct {
-		src    int
-		active bool
-		was    bool
-	}{
+	if src, found := firstNewPress([]padPressSrc{
 		{padSrcPOVUp, up, pUp},
 		{padSrcPOVRight, right, pRight},
 		{padSrcPOVDown, down, pDown},
 		{padSrcPOVLeft, left, pLeft},
+	}); found {
+		return src, true
 	}
-	for _, d := range dirs {
-		if d.active && !d.was {
-			return d.src, true
-		}
-	}
-	buttons := []struct {
-		src    int
-		active bool
-		was    bool
-	}{
+	if src, found := firstNewPress([]padPressSrc{
 		{padSrcDS4Square, cur.square, prev.square},
 		{padSrcDS4Cross, cur.cross, prev.cross},
 		{padSrcDS4Circle, cur.circle, prev.circle},
@@ -356,28 +283,18 @@ func ps4DetectNewPress(cur, prev ps4State) (src int, found bool) {
 		{padSrcDS4R3, cur.r3, prev.r3},
 		{padSrcDS4PS, cur.ps, prev.ps},
 		{padSrcDS4Touch, cur.touch, prev.touch},
-	}
-	for _, b := range buttons {
-		if b.active && !b.was {
-			return b.src, true
-		}
+	}); found {
+		return src, true
 	}
 	aUp, aRight, aDown, aLeft := ps4StickBits(cur.lx, cur.ly)
 	pAUp, pARight, pADown, pALeft := ps4StickBits(prev.lx, prev.ly)
-	axisDirs := []struct {
-		src    int
-		active bool
-		was    bool
-	}{
+	if src, found := firstNewPress([]padPressSrc{
 		{padSrcAxisUp, aUp, pAUp},
 		{padSrcAxisRight, aRight, pARight},
 		{padSrcAxisDown, aDown, pADown},
 		{padSrcAxisLeft, aLeft, pALeft},
-	}
-	for _, d := range axisDirs {
-		if d.active && !d.was {
-			return d.src, true
-		}
+	}); found {
+		return src, true
 	}
 	return 0, false
 }

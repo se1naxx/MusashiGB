@@ -14,9 +14,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync/atomic"
-	"syscall"
 	"time"
-	"unsafe"
 )
 
 var muppiRestoreBusy atomic.Bool
@@ -25,23 +23,7 @@ var muppiRestoreBusy atomic.Bool
 func pickGBMemBackup() string {
 	pat := "gbmem-*.gb"
 	filter := L("GB メモリの控え (") + pat + ")\x00" + pat + L("\x00すべてのファイル (*.*)\x00*.*\x00")
-	buf := make([]uint16, 1024)
-	ofn := OPENFILENAMEW{
-		LStructSize:     uint32(unsafe.Sizeof(OPENFILENAMEW{})),
-		HwndOwner:       app.hwnd,
-		LpstrFilter:     u16z(filter),
-		NFilterIndex:    1,
-		LpstrFile:       &buf[0],
-		NMaxFile:        uint32(len(buf)),
-		LpstrInitialDir: u16(muppiBackupDir(app.exeDir)),
-		LpstrTitle:      u16(L("戻す控えを選ぶ")),
-		Flags:           0x1000 | 0x800 | 0x8 | 0x80000,
-	}
-	r, _, _ := pGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
-	if r == 0 {
-		return ""
-	}
-	return syscall.UTF16ToString(buf)
+	return openFileDialog(filter, muppiBackupDir(app.exeDir), L("戻す控えを選ぶ"))
 }
 
 // muppiRestoreStart is the menu command.

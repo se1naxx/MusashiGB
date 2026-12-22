@@ -5,31 +5,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../core/gb.c"
+#include "probe_util.h"
+#include "probe_load.h"
 
-static void h3mode(uint8_t m) { busWrite(0x0000, m); }
-static int h3ready(void) { h3mode(0x0D); return busRead(0xA000) & 1; }
-static int h3cmd(int c, int arg) {
-    int n = 0;
-    while (!h3ready()) if (++n > 100000) return -1;
-    h3mode(0x0B); busWrite(0xA000, (uint8_t)((c << 4) | (arg & 0xF)));
-    h3mode(0x0D); busWrite(0xA000, 0xFE);
-    n = 0;
-    while (!h3ready()) { emu_run_slice(64); if (++n > 100000) return -2; }
-    h3mode(0x0C); return busRead(0xA000) & 0x7F;
-}
-static void h3setAddr(int a) { h3cmd(4, a & 0xF); h3cmd(5, (a >> 4) & 0xF); }
-static int h3readNib(void) { return h3cmd(1, 0) & 0x0F; }
-static int h3read3(int a) { h3setAddr(a); int v = h3readNib(); v |= h3readNib() << 4; v |= h3readNib() << 8; return v; }
 static void h3write3(int a, int v) { h3setAddr(a); h3cmd(3, v & 0xF); h3cmd(3, (v >> 4) & 0xF); h3cmd(3, (v >> 8) & 0xF); }
 static int h3minutes(void) { h3cmd(6, 0); return h3read3(0x00); }
 static int h3days(void) { h3cmd(6, 0); return h3read3(0x03); }
 
 int main(int argc, char **argv) {
     static uint8_t buf[0x800000];
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { printf("cannot open %s\n", argv[1]); return 1; }
-    size_t n = fread(buf, 1, sizeof buf, f);
-    fclose(f);
+    size_t n;
+    if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { printf("cannot open %s\n", argv[1]); return 1; }
     emu_set_option("boot_anim", 0);
     emu_set_option("hardware", 0);
     emu_set_time(1764860000);

@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
-	"unsafe"
 )
 
 // ROM picker (UI Phase 2) — retired in 0.8.7 fix33.
@@ -105,29 +103,6 @@ func ensurePutRomsHere() {
 	os.WriteFile(p, []byte("Put your own dumped ROMs (.gb / .gbc / .zip) in this folder.\n"), 0644)
 }
 
-func registerPickClass() {
-	if pickWinClassRegistered {
-		return
-	}
-	hinst, _, _ := pGetModuleHandleW.Call(0)
-	icon, _, _ := pLoadIconW.Call(0, 32512)
-	cursor, _, _ := pLoadCursorW.Call(0, 32512)
-	brush, _, _ := pGetStockObject.Call(16) // COLOR_BTNFACE+1: standard dialog background
-	wc := WNDCLASSEXW{
-		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
-		Style:         3,
-		LpfnWndProc:   syscall.NewCallback(pickWndProc),
-		HInstance:     hinst,
-		HIcon:         icon,
-		HCursor:       cursor,
-		HbrBackground: brush,
-		LpszClassName: u16("MusashiGBPickWindow"),
-		HIconSm:       icon,
-	}
-	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-	pickWinClassRegistered = true
-}
-
 // showRomPicker implements the File menu ROM picker.
 // Returns true when a ROM was loaded (or the picker window is showing).
 func showRomPicker() {
@@ -141,48 +116,24 @@ func showRomPicker() {
 		loadROM(entries[0].path)
 		return
 	}
-	registerPickClass()
-	hinst, _, _ := pGetModuleHandleW.Call(0)
-	r := RECT{0, 0, 360, 300}
-	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&r)), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 0, 0)
-	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
-	var mr RECT
-	pGetWindowRect.Call(app.hwnd, uintptr(unsafe.Pointer(&mr)))
-	x := int(mr.Left) + (int(mr.Right-mr.Left)-w)/2
-	y := int(mr.Top) + (int(mr.Bottom-mr.Top)-h)/2
-	if x < 0 {
-		x = 0
-	}
-	if y < 0 {
-		y = 0
-	}
-	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("MusashiGBPickWindow"))),
-		uintptr(unsafe.Pointer(u16(L("ROM を選ぶ")))),
-		WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_VISIBLE, uintptr(x), uintptr(y), uintptr(w), uintptr(h),
-		app.hwnd, 0, hinst, 0)
+	ensureDialogClass(&pickWinClassRegistered, "MusashiGBPickWindow", pickWndProc)
+	hwnd := createDialog(app.hwnd, "MusashiGBPickWindow", L("ROM を選ぶ"), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 360, 300)
 	if hwnd == 0 {
 		return
 	}
 	app.pickWin = hwnd
 	app.pickPaths = nil
-	app.pickHint, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(""))), WS_CHILD|WS_VISIBLE, 12, 10, 336, 16, hwnd, 0, hinst, 0)
-	app.pickList, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("LISTBOX"))),
-		0, WS_CHILD|WS_VISIBLE|WS_BORDER|WS_VSCROLL|WS_TABSTOP|LBS_NOTIFY,
-		12, 32, 336, 198, hwnd, 0, hinst, 0)
-	app.pickOK, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("開く")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,
-		188, 242, 72, 24, hwnd, uintptr(IDOK), hinst, 0)
-	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("キャンセル")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-		268, 242, 72, 24, hwnd, uintptr(IDCANCEL), hinst, 0)
+	app.pickHint = makeCtl(hwnd, "STATIC", u16(""), WS_CHILD|WS_VISIBLE, 12, 10, 336, 16, 0)
+	app.pickList = makeCtl(hwnd, "LISTBOX", nil, WS_CHILD|WS_VISIBLE|WS_BORDER|WS_VSCROLL|WS_TABSTOP|LBS_NOTIFY, 12, 32, 336, 198, 0)
+	app.pickOK = makeCtl(hwnd, "BUTTON", u16(L("開く")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON, 188, 242, 72, 24, IDOK)
+	makeCtl(hwnd, "BUTTON", u16(L("キャンセル")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 268, 242, 72, 24, IDCANCEL)
 	if len(entries) == 0 {
 		setText(app.pickHint, L("ROM が見つかりません。roms/ フォルダに .gb/.gbc を入れてください"))
 		pEnableWindow.Call(app.pickOK, 0)
 	} else {
 		setText(app.pickHint, fmt.Sprintf(L("ROM が %d 件あります。選んでください（ダブルクリックで開く）"), len(entries)))
 		for _, e := range entries {
-			sendMsg(app.pickList, LB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(e.label))))
+			addString(app.pickList, LB_ADDSTRING, e.label)
 			app.pickPaths = append(app.pickPaths, e.path)
 		}
 		sendMsg(app.pickList, LB_SETCURSEL, 0, 0)

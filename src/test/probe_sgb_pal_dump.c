@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../core/gb.c"
+#include "probe_load.h"
 
 static void printPal(void) {
     for (int p = 0; p < 4; p++) {
@@ -25,10 +26,8 @@ static void printPal(void) {
 
 int main(int argc, char **argv) {
     static uint8_t buf[0x800000];
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { printf("cannot open %s\n", argv[1]); return 1; }
-    size_t n = fread(buf, 1, sizeof buf, f);
-    fclose(f);
+    size_t n;
+    if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { printf("cannot open %s\n", argv[1]); return 1; }
     int maxframes = argc > 2 ? atoi(argv[2]) : 3600;
     int interval = argc > 3 ? atoi(argv[3]) : 0;
     emu_set_option("boot_anim", 0);

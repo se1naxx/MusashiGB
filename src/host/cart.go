@@ -96,26 +96,14 @@ func cartTypeOf(data []byte) (byte, bool) {
 }
 
 // mmm01MenuType returns the menu header's cartridge type ($0B-$0D)
-// when the last 32 KB holds a valid MMM01 header.
+// when the last 32 KB holds a valid MMM01 header (mmm01MenuOffset
+// in dumpcommon.go owns the trust check).
 func mmm01MenuType(data []byte) (byte, bool) {
-	const menuSize = 32 * 1024
-	if len(data) < menuSize+0x150 {
+	menu, ok := mmm01MenuOffset(data)
+	if !ok {
 		return 0, false
 	}
-	menu := len(data) - menuSize
-	t := data[menu+0x147]
-	if t < 0x0B || t > 0x0D {
-		return 0, false
-	}
-	for i, b := range gbNintendoLogo {
-		if data[menu+0x104+i] != b {
-			return 0, false
-		}
-	}
-	if gbHeaderChecksum(data[menu:]) != data[menu+0x14D] {
-		return 0, false
-	}
-	return t, true
+	return data[menu+0x147], true
 }
 
 // cartAttach attaches an extension's table to a core. It returns false

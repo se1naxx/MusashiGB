@@ -174,14 +174,9 @@ func ps4Attributes(path string) (vid, pid uint16, ok bool) {
 	if err != nil {
 		return 0, 0, false
 	}
-	const genericRead = 0x80000000
-	const genericWrite = 0x40000000
-	const fileShareRead = 0x00000001
-	const fileShareWrite = 0x00000002
-	const openExisting = 3
 	handle, _, _ := pCreateFileW.Call(
 		uintptr(unsafe.Pointer(pathPtr)),
-		genericRead|genericWrite, fileShareRead|fileShareWrite, 0, openExisting, 0, 0)
+		GENERIC_READ|GENERIC_WRITE, FILE_SHARE_READ|FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0)
 	if handle == ^uintptr(0) {
 		return 0, 0, false
 	}

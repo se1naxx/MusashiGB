@@ -499,12 +499,7 @@ func dumpSaveFile(save []byte, destPath, romPath string) (bool, error) {
 			return false, fmt.Errorf("既存セーブのバックアップに失敗しました: %w", err)
 		}
 	}
-	tmp := destPath + ".tmp"
-	if err := os.WriteFile(tmp, save, 0644); err != nil {
-		return false, err
-	}
-	if err := os.Rename(tmp, destPath); err != nil {
-		os.Remove(tmp)
+	if err := writeFileAtomic(destPath, save); err != nil {
 		return false, err
 	}
 	if app.core != nil && app.romPath == romPath {

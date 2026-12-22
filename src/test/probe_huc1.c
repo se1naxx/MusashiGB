@@ -14,6 +14,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_rom.h"
 
 static int fails = 0;
 static int total = 0;
@@ -40,9 +41,7 @@ static uint8_t *build_rom(void) {
     romimg[0x14A] = 0x01;
     romimg[0x14B] = 0x33;
     /* header checksum: chk = 0; for $0134..$014C: chk = chk - rom[i] - 1 */
-    int chk = 0;
-    for (int i = 0x134; i <= 0x14C; i++) chk = chk - romimg[i] - 1;
-    romimg[0x14D] = (uint8_t)(chk & 0xFF);
+    probe_fix_header_checksum(romimg);
     /* global checksum: sum of all bytes except $014E/$014F */
     uint32_t sum = 0;
     for (int i = 0; i < 0x100000; i++) if (i != 0x14E && i != 0x14F) sum += romimg[i];

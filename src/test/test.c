@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_load.h"
 
 static uint8_t romb[0x8000];
 static void put(int at, const uint8_t *b, int n){ memcpy(romb+at,b,n); }
@@ -66,7 +67,7 @@ static int stopScreenCheck(int hardware, int ly, int darkLine){
 int main(int argc, char **argv){
     emu_set_option("boot_anim", 0);
     if(argc>1){ /* run a real ROM: test <rom> <frames> */
-        FILE *f=fopen(argv[1],"rb"); static uint8_t buf[0x800000]; size_t n=fread(buf,1,sizeof buf,f); fclose(f);
+        static uint8_t buf[0x800000]; size_t n=probe_read_file_unchecked(argv[1],buf,sizeof buf);
         emu_load_rom(buf,(uint32_t)n); int frames=argc>2?atoi(argv[2]):600;
         for(int i=0;i<frames;i++) emu_run_frame();
         printf("serial: %s\n", emu_serial_log()); writePPM("out.ppm"); return 0;

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 	"unsafe"
 )
@@ -165,11 +164,7 @@ func startLink() {
 	core.Call("emu_set_time", uintptr(time.Now().Unix()))
 	applyPalette()
 	applySGBBorderMode()
-	if n := core.Call("emu_sram_size"); n > 0 {
-		if b, err := os.ReadFile(p2SavePath()); err == nil && len(b) > 0 {
-			core.Call("emu_sram_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
-		}
-	}
+	loadSRAMFrom(core, p2SavePath())
 	app.core.Call("emu_link_enable", 1)
 	core.Call("emu_link_enable", 1)
 	p2.pend1, p2.pend2 = -1, -1
@@ -214,21 +209,8 @@ func stopLink() {
 }
 
 func writeSRAM2() {
-	p := app.p2
-	if p == nil {
-		return
-	}
-	n := p.core.Call("emu_sram_size")
-	if n == 0 {
-		return
-	}
-	buf := make([]byte, n)
-	if p.core.Call("emu_sram_save", uintptr(unsafe.Pointer(&buf[0])), n) == 0 {
-		return
-	}
-	tmp := p2SavePath() + ".tmp"
-	if os.WriteFile(tmp, buf, 0644) == nil {
-		os.Rename(tmp, p2SavePath())
+	if app.p2 != nil {
+		writeSRAMTo(app.p2.core, p2SavePath())
 	}
 }
 
@@ -366,14 +348,9 @@ func emulateLinked(fast bool) {
 func linkStateSuffix() string { return ".2p" }
 
 func saveState2(slot int) error {
-	p := app.p2
-	n := p.core.Call("emu_state_size")
-	if n == 0 {
-		return fmt.Errorf("no state")
-	}
-	buf := make([]byte, n)
-	if p.core.Call("emu_state_save", uintptr(unsafe.Pointer(&buf[0])), n) == 0 {
-		return fmt.Errorf("save failed")
+	buf, fail := coreStateBytes(app.p2.core)
+	if fail != "" {
+		return fmt.Errorf("%s", fail)
 	}
 	return os.WriteFile(statePath(slot)+linkStateSuffix(), buf, 0644)
 }
@@ -408,21 +385,5 @@ func pickROM(title string) string {
 	exts = append(exts, "*.zip")
 	pat := strings.Join(exts, ";")
 	filter := L("ROMファイル (") + pat + ")\x00" + pat + L("\x00すべてのファイル (*.*)\x00*.*\x00")
-	buf := make([]uint16, 1024)
-	ofn := OPENFILENAMEW{
-		LStructSize:     uint32(unsafe.Sizeof(OPENFILENAMEW{})),
-		HwndOwner:       app.hwnd,
-		LpstrFilter:     u16z(filter),
-		NFilterIndex:    1,
-		LpstrFile:       &buf[0],
-		NMaxFile:        uint32(len(buf)),
-		LpstrInitialDir: u16(filepath.Join(app.exeDir, "roms")),
-		LpstrTitle:      u16(title),
-		Flags:           0x1000 | 0x800 | 0x8 | 0x80000,
-	}
-	r, _, _ := pGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
-	if r == 0 {
-		return ""
-	}
-	return syscall.UTF16ToString(buf)
+	return openFileDialog(filter, filepath.Join(app.exeDir, "roms"), title)
 }

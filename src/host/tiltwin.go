@@ -5,8 +5,6 @@ package main
 import (
 	"fmt"
 	"path/filepath"
-	"syscall"
-	"unsafe"
 )
 
 // Tilt calibration (cart API v1, 0.8.1).
@@ -41,75 +39,27 @@ var tiltCalib tiltCalibState
 
 var tiltCalibClassRegistered bool
 
-func registerTiltCalibClass() {
-	if tiltCalibClassRegistered {
-		return
-	}
-	hinst, _, _ := pGetModuleHandleW.Call(0)
-	icon, _, _ := pLoadIconW.Call(0, 32512)
-	cursor, _, _ := pLoadCursorW.Call(0, 32512)
-	brush, _, _ := pGetStockObject.Call(16) // COLOR_BTNFACE+1: standard dialog background
-	wc := WNDCLASSEXW{
-		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
-		Style:         3,
-		LpfnWndProc:   syscall.NewCallback(tiltCalibWndProc),
-		HInstance:     hinst,
-		HIcon:         icon,
-		HCursor:       cursor,
-		HbrBackground: brush,
-		LpszClassName: u16("MusashiGB TiltCalibWindow"),
-		HIconSm:       icon,
-	}
-	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-	tiltCalibClassRegistered = true
-}
-
 // tiltCalibOpen shows the modeless calibration window (or brings it to
 // front when it is already open).
 func tiltCalibOpen() {
-	registerTiltCalibClass()
+	ensureDialogClass(&tiltCalibClassRegistered, "MusashiGB TiltCalibWindow", tiltCalibWndProc)
 	if app.tiltWin != 0 {
-		pShowWindow.Call(app.tiltWin, SW_SHOW)
-		pSetForegroundWindow.Call(app.tiltWin)
+		bringToFront(app.tiltWin)
 		return
 	}
-	hinst, _, _ := pGetModuleHandleW.Call(0)
-	// client area 320x140; adjust for caption + borders.
-	r := RECT{0, 0, 320, 140}
-	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&r)), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 0, 0)
-	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
-	// centre on the main window.
-	var mr RECT
-	pGetWindowRect.Call(app.hwnd, uintptr(unsafe.Pointer(&mr)))
-	x := int(mr.Left) + (int(mr.Right-mr.Left)-w)/2
-	y := int(mr.Top) + (int(mr.Bottom-mr.Top)-h)/2
-	if x < 0 {
-		x = 0
-	}
-	if y < 0 {
-		y = 0
-	}
-	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("MusashiGB TiltCalibWindow"))),
-		uintptr(unsafe.Pointer(u16(L("傾きの校正")))),
-		WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_VISIBLE, uintptr(x), uintptr(y), uintptr(w), uintptr(h),
-		app.hwnd, 0, hinst, 0)
+	hwnd := createDialog(app.hwnd, "MusashiGB TiltCalibWindow", L("傾きの校正"), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 320, 140)
 	if hwnd == 0 {
 		return
 	}
 	app.tiltWin = hwnd
 	logf("tilt calibration opened")
 	// step instruction
-	app.tiltStepLabel, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(L("1/3 水平：水平に置いて「次へ」")))), WS_CHILD|WS_VISIBLE, 14, 12, 292, 20, hwnd, 0, hinst, 0)
+	app.tiltStepLabel = makeCtl(hwnd, "STATIC", u16(L("1/3 水平：水平に置いて「次へ」")), WS_CHILD|WS_VISIBLE, 14, 12, 292, 20, 0)
 	// live accelerometer readout
-	app.tiltReadLabel, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))), uintptr(unsafe.Pointer(u16(""))), WS_CHILD|WS_VISIBLE, 14, 44, 292, 20, hwnd, 0, hinst, 0)
+	app.tiltReadLabel = makeCtl(hwnd, "STATIC", u16(""), WS_CHILD|WS_VISIBLE, 14, 44, 292, 20, 0)
 	// "Next" (default button: Enter advances) and "Cancel" (Esc).
-	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("次へ")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,
-		150, 100, 80, 24, hwnd, uintptr(IDOK), hinst, 0)
-	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("中止")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP,
-		240, 100, 80, 24, hwnd, uintptr(IDCANCEL), hinst, 0)
+	makeCtl(hwnd, "BUTTON", u16(L("次へ")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON, 150, 100, 80, 24, IDOK)
+	makeCtl(hwnd, "BUTTON", u16(L("中止")), WS_CHILD|WS_VISIBLE|WS_TABSTOP, 240, 100, 80, 24, IDCANCEL)
 	tiltCalib = tiltCalibState{active: true, step: 1}
 	app.tiltReadTick = 0
 }
@@ -127,6 +77,16 @@ func tiltCalibAccel() ([3]int, bool) {
 	return [3]int{}, false
 }
 
+// tiltCalibNoAccelLabel shows why no accelerometer reading is
+// available (Bluetooth DS4, or no DS4 at all).
+func tiltCalibNoAccelLabel() {
+	if ps4NoAccelDS4() {
+		setText(app.tiltReadLabel, L("USB で接続してください"))
+	} else {
+		setText(app.tiltReadLabel, L("DualShock 4 が見つかりません"))
+	}
+}
+
 // tiltCalibNext advances one calibration step, capturing the current
 // accelerometer reading. A tilt too small to trust stays on the same
 // step with a "tilt more" message.
@@ -136,11 +96,7 @@ func tiltCalibNext() {
 	}
 	accel, ok := tiltCalibAccel()
 	if !ok {
-		if ps4NoAccelDS4() {
-			setText(app.tiltReadLabel, L("USB で接続してください"))
-		} else {
-			setText(app.tiltReadLabel, L("DualShock 4 が見つかりません"))
-		}
+		tiltCalibNoAccelLabel()
 		tiltCalib.msgHold = 60
 		return
 	}
@@ -213,11 +169,7 @@ func tiltCalibFrameTick() {
 	}
 	accel, ok := tiltCalibAccel()
 	if !ok {
-		if ps4NoAccelDS4() {
-			setText(app.tiltReadLabel, L("USB で接続してください"))
-		} else {
-			setText(app.tiltReadLabel, L("DualShock 4 が見つかりません"))
-		}
+		tiltCalibNoAccelLabel()
 		return
 	}
 	setText(app.tiltReadLabel, fmt.Sprintf("X: %d  Y: %d  Z: %d", accel[0], accel[1], accel[2]))

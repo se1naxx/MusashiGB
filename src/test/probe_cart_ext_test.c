@@ -23,6 +23,8 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_load.h"
+#include "probe_ppm.h"
 /* gb.c defines STATE_MAGIC ("TGBS"); the template defines its own
    STATE_MAGIC (0x5A) for its 64-byte state. Undef here so the template's
    definition does not warn or leak into code after it. */
@@ -30,32 +32,10 @@
 #include "../../sdk/cart_template/cart_template.c"
 
 static uint8_t *readFile(const char *path, size_t *outLen) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (n <= 0) { fclose(f); return NULL; }
-    uint8_t *buf = (uint8_t *)malloc((size_t)n);
-    if (!buf) { fclose(f); return NULL; }
-    if (fread(buf, 1, (size_t)n, f) != (size_t)n) { free(buf); fclose(f); return NULL; }
-    fclose(f);
-    *outLen = (size_t)n;
-    return buf;
+    return probe_read_file_malloc(path, outLen, 1);
 }
 
-static void writePpm(const char *path) {
-    const uint32_t *fb = emu_framebuffer();
-    FILE *o = fopen(path, "wb");
-    if (!o) return;
-    int w = emu_width(), h = emu_height();
-    fprintf(o, "P6 %d %d 255\n", w, h);
-    for (int i = 0; i < w * h; i++) {
-        uint8_t p[3] = {(uint8_t)(fb[i] >> 16), (uint8_t)(fb[i] >> 8), (uint8_t)fb[i]};
-        fwrite(p, 1, 3, o);
-    }
-    fclose(o);
-}
+static void writePpm(const char *path) { probe_ppm_space_wh_silent(path); }
 
 int main(int argc, char **argv) {
     const char *romPath = argc > 1 ? argv[1] : "../../tests/cart_ext_test.gb";

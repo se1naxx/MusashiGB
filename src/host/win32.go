@@ -207,6 +207,14 @@ const (
 
 	PM_REMOVE = 1
 
+	// CreateFileW (HID device open in ps4.go / rumble.go).
+	GENERIC_READ         = 0x80000000
+	GENERIC_WRITE        = 0x40000000
+	FILE_SHARE_READ      = 0x00000001
+	FILE_SHARE_WRITE     = 0x00000002
+	OPEN_EXISTING        = 3
+	FILE_FLAG_OVERLAPPED = 0x40000000
+
 	MF_STRING     = 0x0000
 	MF_GRAYED     = 0x0001
 	MF_CHECKED    = 0x0008
@@ -577,4 +585,202 @@ func sendMsg(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 // setText sets the text of a window/control.
 func setText(hwnd uintptr, s string) {
 	pSetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(u16(s))))
+}
+
+// showCtl shows or hides a control/window; hwnd 0 is a no-op
+// (ShowWindow(0) was one anyway). Dedup trial 2026-12-21.
+func showCtl(hwnd uintptr, on bool) {
+	if hwnd == 0 {
+		return
+	}
+	cmd := uintptr(SW_HIDE)
+	if on {
+		cmd = SW_SHOW
+	}
+	pShowWindow.Call(hwnd, cmd)
+}
+
+// bringToFront re-shows an already-open modeless window and
+// foregrounds it (the opener's "already open" path).
+func bringToFront(hwnd uintptr) {
+	pShowWindow.Call(hwnd, SW_SHOW)
+	pSetForegroundWindow.Call(hwnd)
+}
+
+// getCtlText reads a control's text (WM_GETTEXT), "" when empty.
+func getCtlText(hwnd uintptr, capacity int) string {
+	buf := make([]uint16, capacity)
+	rn, _, _ := pSendMessageW.Call(hwnd, WM_GETTEXT, uintptr(len(buf)), uintptr(unsafe.Pointer(&buf[0])))
+	n := int(rn)
+	if n <= 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:n])
+}
+
+// addString appends a string to a list/combo box (LB_/CB_ADDSTRING).
+// The uintptr conversion stays inside the Call arguments
+// (uintptrescapes): converting in a helper like the old ctlText
+// hid the text from the GC until the call (2026-12-22, Claude).
+func addString(hwnd uintptr, msg uint32, s string) {
+	pSendMessageW.Call(hwnd, uintptr(msg), 0, uintptr(unsafe.Pointer(u16(s))))
+}
+
+// sendMsgText is sendMsg with a text lParam, same GC reason.
+func sendMsgText(hwnd uintptr, msg uint32, wp uintptr, s string) uintptr {
+	r, _, _ := pSendMessageW.Call(hwnd, uintptr(msg), wp, uintptr(unsafe.Pointer(u16(s))))
+	return r
+}
+
+// initBarControls registers the comctl32 trackbar class
+// (msctls_trackbar32) for the volume and dump windows.
+func initBarControls() {
+	icc := INITCOMMONCONTROLSEX{DwSize: uint32(unsafe.Sizeof(INITCOMMONCONTROLSEX{})), DwICC: ICC_BAR_CLASSES}
+	pInitCommonControlsEx.Call(uintptr(unsafe.Pointer(&icc)))
+}
+
+// registerDialogClass is the shared form of the per-window class
+// registration boilerplate (dedup copy, 2026-12-21): standard icon,
+// cursor and dialog background, Style 3. Callers keep their own
+// registered flag and class name / wndproc.
+func registerDialogClass(name string, proc uintptr) {
+	icon, _, _ := pLoadIconW.Call(0, 32512)
+	brush, _, _ := pGetStockObject.Call(16)
+	registerClass(name, proc, icon, brush)
+}
+
+// ensureDialogClass registers a dialog class once: the flag check,
+// the callback creation (only when actually registering, as
+// before) and the flag set were identical in every window file.
+func ensureDialogClass(registered *bool, name string, wndproc interface{}) {
+	if *registered {
+		return
+	}
+	registerDialogClass(name, syscall.NewCallback(wndproc))
+	*registered = true
+}
+
+// registerClass is registerDialogClass with the icon and background
+// chosen by the caller (main window: embedded icon + black brush;
+// debugger memory view: no icon + window brush). Style 3 and the
+// standard cursor are the same for every class in the host.
+func registerClass(name string, proc, icon, brush uintptr) {
+	hinst, _, _ := pGetModuleHandleW.Call(0)
+	cursor, _, _ := pLoadCursorW.Call(0, 32512)
+	wc := WNDCLASSEXW{
+		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
+		Style:         3,
+		LpfnWndProc:   proc,
+		HInstance:     hinst,
+		HIcon:         icon,
+		HCursor:       cursor,
+		HbrBackground: brush,
+		LpszClassName: u16(name),
+		HIconSm:       icon,
+	}
+	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+}
+
+// ------------------------------------------------------------------
+// Window template (dedup trial 2026-12-21, リコ's "one template,
+// apply each screen to it" idea). Every modeless dialog used to
+// repeat the same three blocks: adjust the client rect for the
+// caption/borders, centre on the owner, CreateWindowExW; and every
+// child control repeated the same 12-argument CreateWindowExW call.
+// These helpers are that template. They pass exactly the styles,
+// sizes and text pointers the call sites passed before; a control
+// whose text was NULL still gets NULL (nil text).
+// text is *uint16, not uintptr: a uintptr text argument hid the
+// converted string from the GC between conversion and the
+// CreateWindowExW call (2026-12-22, Claude). The conversion to
+// uintptr happens inside the Call arguments in makeCtl.
+
+// makeCtl creates one child control. style is passed through
+// unchanged (callers include WS_CHILD|WS_VISIBLE as before).
+func makeCtl(parent uintptr, cls string, text *uint16, style uintptr, x, y, w, h, id int) uintptr {
+	hinst, _, _ := pGetModuleHandleW.Call(0)
+	c, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16(cls))), uintptr(unsafe.Pointer(text)), style,
+		uintptr(x), uintptr(y), uintptr(w), uintptr(h), parent, uintptr(id), hinst, 0)
+	return c
+}
+
+// makeCtlFont is makeCtl plus the WM_SETFONT the debugger / audio
+// log / dump / GBA-check windows applied to every control.
+func makeCtlFont(parent uintptr, cls string, text *uint16, style uintptr, x, y, w, h, id int, font uintptr) uintptr {
+	c := makeCtl(parent, cls, text, style, x, y, w, h, id)
+	if c != 0 && font != 0 {
+		sendMsg(c, WM_SETFONT, font, 1)
+	}
+	return c
+}
+
+// adjustedSize converts a client size to the outer window size for
+// the given (non-WS_VISIBLE) style.
+func adjustedSize(clientW, clientH int, style uintptr) (int, int) {
+	r := RECT{0, 0, int32(clientW), int32(clientH)}
+	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&r)), style, 0, 0)
+	return int(r.Right - r.Left), int(r.Bottom - r.Top)
+}
+
+// createDialog creates a modeless dialog of the given client size,
+// centred on owner and clamped to the top-left of the screen,
+// exactly as each open* function did inline before. style is the
+// base style (caption etc.); WS_VISIBLE is added here, as before.
+func createDialog(owner uintptr, class, title string, style uintptr, clientW, clientH int) uintptr {
+	w, h := adjustedSize(clientW, clientH, style)
+	var mr RECT
+	pGetWindowRect.Call(owner, uintptr(unsafe.Pointer(&mr)))
+	x := int(mr.Left) + (int(mr.Right-mr.Left)-w)/2
+	y := int(mr.Top) + (int(mr.Bottom-mr.Top)-h)/2
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	hinst, _, _ := pGetModuleHandleW.Call(0)
+	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16(class))),
+		uintptr(unsafe.Pointer(u16(title))), style|WS_VISIBLE,
+		uintptr(x), uintptr(y), uintptr(w), uintptr(h), owner, 0, hinst, 0)
+	return hwnd
+}
+
+// createFont is the shared CreateFontW call shape. height is the
+// signed logical height (negative = character height, as before).
+func createFont(height, weight int, charset, quality, pitchFamily uintptr, face string) uintptr {
+	f, _, _ := pCreateFontW.Call(uintptr(uint32(int32(height))), 0, 0, 0, uintptr(weight),
+		0, 0, 0, charset, 0, 0, quality, pitchFamily,
+		uintptr(unsafe.Pointer(u16(face))))
+	return f
+}
+
+// monoFont is the fixed-width font the debugger and audio log use.
+func monoFont() uintptr {
+	return createFont(-16, FW_NORMAL, SHIFTJIS_CHARSET, 0, FIXED_PITCH|FF_MODERN, "MS Gothic")
+}
+
+// openFileDialog is the shared GetOpenFileNameW shape (dedup trial
+// 2026-12-21; was repeated in pickROM and pickGBMemBackup). filter
+// is the NUL-separated filter string, initialDir the starting
+// folder, title the dialog title. Returns "" when cancelled.
+// Flags are unchanged: OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|
+// OFN_NOCHANGEDIR|OFN_EXPLORER.
+func openFileDialog(filter, initialDir, title string) string {
+	buf := make([]uint16, 1024)
+	ofn := OPENFILENAMEW{
+		LStructSize:     uint32(unsafe.Sizeof(OPENFILENAMEW{})),
+		HwndOwner:       app.hwnd,
+		LpstrFilter:     u16z(filter),
+		NFilterIndex:    1,
+		LpstrFile:       &buf[0],
+		NMaxFile:        uint32(len(buf)),
+		LpstrInitialDir: u16(initialDir),
+		LpstrTitle:      u16(title),
+		Flags:           0x1000 | 0x800 | 0x8 | 0x80000,
+	}
+	r, _, _ := pGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	if r == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf)
 }

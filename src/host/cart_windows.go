@@ -3,10 +3,8 @@
 package main
 
 import (
-	"fmt"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"time"
 	"unsafe"
 )
@@ -27,52 +25,20 @@ import (
 // not emuCartAPIVersion. A skipped DLL never stops the host: the
 // emulator runs exactly as without it.
 func loadCartExts(dir string) ([]*cartExt, []string) {
-	// dllFilesInDir, not filepath.Glob: Go's Glob is case-sensitive
-	// even on Windows, so Glob("cart_*.dll") misses CART_X.dll (0.8.5).
-	files := dllFilesInDir(dir, "cart_")
-	var out []*cartExt
-	var errs []string
-	for _, f := range files {
-		ext, err := loadCartExtDLL(f)
-		if err != nil {
-			errs = append(errs, filepath.Base(f)+": "+err.Error())
-			continue
-		}
-		out = append(out, ext)
-	}
-	return out, errs
+	return loadPluginDLLs(dir, "cart_", loadCartExtDLL)
 }
 
 // loadCartExtDLL opens one cartridge extension DLL and reads its
 // version and function table.
 func loadCartExtDLL(path string) (*cartExt, error) {
-	// Network imports are refused before the DLL is loaded at all:
-	// a DLL that talks to the network must never run inside the
-	// host (pluginimport.go). A file debug/pe cannot read is left
-	// to the normal load path below, which reports it.
-	if lib, err := dllNetworkImport(path); err == nil && lib != "" {
-		return nil, fmt.Errorf("uses network DLL %s", lib)
-	}
-	dll, err := syscall.LoadDLL(path)
+	dll, procs, err := openPluginDLL(path, "cart_api_version", "cart_handles", "cart_api")
 	if err != nil {
 		return nil, err
 	}
 	fail := func(format string, args ...interface{}) (*cartExt, error) {
-		dll.Release()
-		return nil, fmt.Errorf(format, args...)
+		return pluginFail[cartExt](dll, format, args...)
 	}
-	verProc, err := dll.FindProc("cart_api_version")
-	if err != nil {
-		return fail("no cart_api_version")
-	}
-	handlesProc, err := dll.FindProc("cart_handles")
-	if err != nil {
-		return fail("no cart_handles")
-	}
-	apiProc, err := dll.FindProc("cart_api")
-	if err != nil {
-		return fail("no cart_api")
-	}
+	verProc, handlesProc, apiProc := procs[0], procs[1], procs[2]
 	ver, _, _ := verProc.Call()
 	if uint32(ver) != emuCartAPIVersion {
 		return fail("API v%d (core is v%d)", uint32(ver), emuCartAPIVersion)

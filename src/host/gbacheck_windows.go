@@ -4,7 +4,6 @@ package main
 
 import (
 	"strings"
-	"syscall"
 	"time"
 	"unsafe"
 )
@@ -55,29 +54,6 @@ var gbaDlg struct {
 
 var gbaCheckClassRegistered bool
 
-func registerGBACheckClass() {
-	if gbaCheckClassRegistered {
-		return
-	}
-	hinst, _, _ := pGetModuleHandleW.Call(0)
-	icon, _, _ := pLoadIconW.Call(0, 32512)
-	cursor, _, _ := pLoadCursorW.Call(0, 32512)
-	brush, _, _ := pGetStockObject.Call(16) // COLOR_BTNFACE+1: standard dialog background
-	wc := WNDCLASSEXW{
-		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
-		Style:         3,
-		LpfnWndProc:   syscall.NewCallback(gbaCheckWndProc),
-		HInstance:     hinst,
-		HIcon:         icon,
-		HCursor:       cursor,
-		HbrBackground: brush,
-		LpszClassName: u16("MusashiGBGBACheckWindow"),
-		HIconSm:       icon,
-	}
-	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-	gbaCheckClassRegistered = true
-}
-
 // gbaConfirmDump is the GBA-cartridge safety gate: before a dump of
 // the given system starts, it asks whether the inserted cartridge
 // is NOT a GBA cartridge. It returns false when the dump must not
@@ -106,26 +82,11 @@ func gbaConfirmDump(system string) bool {
 // user's answer and whether "don't show again" was checked. A
 // failure to show the dialog fails safe (no, do not dump).
 func gbaConfirmDialog(owner uintptr) (yes, dontShow bool) {
-	registerGBACheckClass()
+	ensureDialogClass(&gbaCheckClassRegistered, "MusashiGBGBACheckWindow", gbaCheckWndProc)
 	dpi := dumpWindowDPI()
 	font := dumpWindowFont(dpi)
 	lines, checkW, yesW, noW, fontH := gbaMeasureTexts(font)
 	lay := gbaCalcLayout(dpi, fontH, lines, checkW, yesW, noW)
-	r := RECT{0, 0, int32(lay.ClientW), int32(lay.ClientH)}
-	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&r)), WS_CAPTION|WS_SYSMENU, 0, 0)
-	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
-	// Centre on the owner (the dump window, or the main window).
-	var or RECT
-	pGetWindowRect.Call(owner, uintptr(unsafe.Pointer(&or)))
-	x := int(or.Left) + (int(or.Right-or.Left)-w)/2
-	y := int(or.Top) + (int(or.Bottom-or.Top)-h)/2
-	if x < 0 {
-		x = 0
-	}
-	if y < 0 {
-		y = 0
-	}
-	hinst, _, _ := pGetModuleHandleW.Call(0)
 	// Modal: disable the owner windows while the dialog is up (like
 	// MessageBoxW), so no other app window can be used meanwhile.
 	// Re-enabled when the dialog closes (defer).
@@ -142,44 +103,17 @@ func gbaConfirmDialog(owner uintptr) (yes, dontShow bool) {
 		yes   bool
 		dont  bool
 	}{}
-	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("MusashiGBGBACheckWindow"))),
-		uintptr(unsafe.Pointer(u16(L("吸い出しの確認")))),
-		WS_CAPTION|WS_SYSMENU|WS_VISIBLE, uintptr(x), uintptr(y), uintptr(w), uintptr(h),
-		owner, 0, hinst, 0)
+	hwnd := createDialog(owner, "MusashiGBGBACheckWindow", L("吸い出しの確認"), WS_CAPTION|WS_SYSMENU, lay.ClientW, lay.ClientH)
 	if hwnd == 0 {
 		return false, false
 	}
 	gbaDlg.hwnd = hwnd
 	// Message (3 lines), "don't show again" checkbox, Yes (default)
 	// / No buttons. Enter = Yes, Esc = No (IsDialogMessage).
-	msg, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(L(gbaMsgJP)))), uintptr(WS_CHILD|WS_VISIBLE),
-		uintptr(lay.Msg.X), uintptr(lay.Msg.Y), uintptr(lay.Msg.W), uintptr(lay.Msg.H),
-		hwnd, 0, hinst, 0)
-	if msg != 0 && font != 0 {
-		sendMsg(msg, WM_SETFONT, font, 1)
-	}
-	gbaDlg.check, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("今後表示しない")))), uintptr(WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_AUTOCHECKBOX),
-		uintptr(lay.Check.X), uintptr(lay.Check.Y), uintptr(lay.Check.W), uintptr(lay.Check.H),
-		hwnd, uintptr(idGBACheckBox), hinst, 0)
-	if gbaDlg.check != 0 && font != 0 {
-		sendMsg(gbaDlg.check, WM_SETFONT, font, 1)
-	}
-	yesBtn, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("はい")))), uintptr(WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON),
-		uintptr(lay.Yes.X), uintptr(lay.Yes.Y), uintptr(lay.Yes.W), uintptr(lay.Yes.H),
-		hwnd, uintptr(IDOK), hinst, 0)
-	if yesBtn != 0 && font != 0 {
-		sendMsg(yesBtn, WM_SETFONT, font, 1)
-	}
-	noBtn, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("いいえ")))), uintptr(WS_CHILD|WS_VISIBLE|WS_TABSTOP),
-		uintptr(lay.No.X), uintptr(lay.No.Y), uintptr(lay.No.W), uintptr(lay.No.H),
-		hwnd, uintptr(IDCANCEL), hinst, 0)
-	if noBtn != 0 && font != 0 {
-		sendMsg(noBtn, WM_SETFONT, font, 1)
-	}
+	makeCtlFont(hwnd, "STATIC", u16(L(gbaMsgJP)), WS_CHILD|WS_VISIBLE, lay.Msg.X, lay.Msg.Y, lay.Msg.W, lay.Msg.H, 0, font)
+	gbaDlg.check = makeCtlFont(hwnd, "BUTTON", u16(L("今後表示しない")), uintptr(WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_AUTOCHECKBOX), lay.Check.X, lay.Check.Y, lay.Check.W, lay.Check.H, idGBACheckBox, font)
+	makeCtlFont(hwnd, "BUTTON", u16(L("はい")), uintptr(WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON), lay.Yes.X, lay.Yes.Y, lay.Yes.W, lay.Yes.H, IDOK, font)
+	makeCtlFont(hwnd, "BUTTON", u16(L("いいえ")), uintptr(WS_CHILD|WS_VISIBLE|WS_TABSTOP), lay.No.X, lay.No.Y, lay.No.W, lay.No.H, IDCANCEL, font)
 	pSetForegroundWindow.Call(hwnd)
 	// Modal message loop: pump messages (like run() does) until the
 	// dialog sets its result. The main loop — and the emulation —
@@ -221,28 +155,19 @@ func gbaConfirmDialog(owner uintptr) (yes, dontShow bool) {
 // the message lines, the checkbox label, and the two buttons, plus
 // the font height. Widths are physical pixels at the current DPI.
 func gbaMeasureTexts(font uintptr) (lines [3]int, checkW, yesW, noW, fontH int) {
-	hdc, _, _ := pGetDC.Call(app.hwnd)
-	if hdc == 0 {
-		return lines, checkW, yesW, noW, 0
-	}
-	defer pReleaseDC.Call(app.hwnd, hdc)
-	var old uintptr
-	if font != 0 {
-		old, _, _ = pSelectObject.Call(hdc, font)
-		defer pSelectObject.Call(hdc, old)
-	}
-	for i, s := range strings.Split(L(gbaMsgJP), "\n") {
-		if i >= len(lines) {
-			break
+	if !withMeasureDC(font, func(hdc uintptr) {
+		for i, s := range strings.Split(L(gbaMsgJP), "\n") {
+			if i >= len(lines) {
+				break
+			}
+			lines[i] = dumpTextWidth(hdc, s)
 		}
-		lines[i] = dumpTextWidth(hdc, s)
-	}
-	checkW = dumpTextWidth(hdc, L("今後表示しない"))
-	yesW = dumpTextWidth(hdc, L("はい"))
-	noW = dumpTextWidth(hdc, L("いいえ"))
-	var tm TEXTMETRIC
-	if _, _, _ = pGetTextMetricsW.Call(hdc, uintptr(unsafe.Pointer(&tm))); tm.TmHeight > 0 {
-		fontH = int(tm.TmHeight)
+		checkW = dumpTextWidth(hdc, L("今後表示しない"))
+		yesW = dumpTextWidth(hdc, L("はい"))
+		noW = dumpTextWidth(hdc, L("いいえ"))
+		fontH = measureFontH(hdc)
+	}) {
+		return lines, checkW, yesW, noW, 0
 	}
 	return lines, checkW, yesW, noW, fontH
 }

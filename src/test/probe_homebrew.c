@@ -11,22 +11,14 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_ppm.h"
+#include "probe_load.h"
 
 #define W 160
 #define H 144
 #define TOTAL (W * H)
 
-static void write_ppm(const char *path) {
-    const uint32_t *fb = emu_framebuffer();
-    FILE *o = fopen(path, "wb");
-    if (!o) return;
-    fprintf(o, "P6 160 144 255\n");
-    for (int i = 0; i < TOTAL; i++) {
-        uint8_t p[3] = {(uint8_t)(fb[i] >> 16), (uint8_t)(fb[i] >> 8), (uint8_t)fb[i]};
-        fwrite(p, 1, 3, o);
-    }
-    fclose(o);
-}
+static void write_ppm(const char *path) { probe_ppm_space160_silent(path); }
 
 int main(int argc, char **argv) {
     if (argc < 3) {
@@ -35,10 +27,9 @@ int main(int argc, char **argv) {
     }
     int maxframes = argc >= 4 ? atoi(argv[3]) : 3000;
     static uint8_t buf[0x800000];
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { puts("NOFILE"); return 1; }
-    int n = (int)fread(buf, 1, sizeof buf, f);
-    fclose(f);
+    size_t n_;
+    if (!probe_read_file(argv[1], buf, sizeof buf, &n_)) { puts("NOFILE"); return 1; }
+    int n = (int)n_;
     emu_set_option("boot_anim", 0);
     emu_load_rom(buf, (uint32_t)n);
     emu_set_time(1700000000);

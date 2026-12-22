@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -49,22 +48,7 @@ import (
 // DLL, and the host uses DUMPER_HAS (dumperFuncsPresent) to call only
 // the functions it has (Claude's correction, 2026-12-05).
 func loadDumperPlugins(dir string) ([]*dumperPlugin, []string) {
-	// dllFilesInDir, not filepath.Glob: Go's Glob is case-sensitive
-	// even on Windows, so Glob("dumper_*.dll") misses Dumper_Fake.DLL
-	// (0.8.5). The old comment here claimed "Windows matching is
-	// case-insensitive" — that is wrong for Go's Glob.
-	files := dllFilesInDir(dir, "dumper_")
-	var out []*dumperPlugin
-	var errs []string
-	for _, f := range files {
-		p, err := loadDumperPluginDLL(f)
-		if err != nil {
-			errs = append(errs, filepath.Base(f)+": "+err.Error())
-			continue
-		}
-		out = append(out, p)
-	}
-	return out, errs
+	return loadPluginDLLs(dir, "dumper_", loadDumperPluginDLL)
 }
 
 // dumperInfoC is the C DumperInfo layout (sdk/dumper_plugin.h, v4):
@@ -188,33 +172,14 @@ func dumperCancelledCB(user uintptr) uintptr {
 // pointers are read from the table and kept (dumperPlugin.api) so
 // the Windows caller (newDumperWindowsCaller) can wrap them.
 func loadDumperPluginDLL(path string) (*dumperPlugin, error) {
-	// Network imports are refused before the DLL is loaded at all:
-	// a DLL that talks to the network must never run inside the
-	// host (pluginimport.go). A file debug/pe cannot read is left
-	// to the normal load path below, which reports it.
-	if lib, err := dllNetworkImport(path); err == nil && lib != "" {
-		return nil, fmt.Errorf("uses network DLL %s", lib)
-	}
-	dll, err := syscall.LoadDLL(path)
+	dll, procs, err := openPluginDLL(path, "dumper_api_version", "dumper_info", "dumper_api")
 	if err != nil {
 		return nil, err
 	}
 	fail := func(format string, args ...interface{}) (*dumperPlugin, error) {
-		dll.Release()
-		return nil, fmt.Errorf(format, args...)
+		return pluginFail[dumperPlugin](dll, format, args...)
 	}
-	verProc, err := dll.FindProc("dumper_api_version")
-	if err != nil {
-		return fail("no dumper_api_version")
-	}
-	infoProc, err := dll.FindProc("dumper_info")
-	if err != nil {
-		return fail("no dumper_info")
-	}
-	apiProc, err := dll.FindProc("dumper_api")
-	if err != nil {
-		return fail("no dumper_api")
-	}
+	verProc, infoProc, apiProc := procs[0], procs[1], procs[2]
 	ver, _, _ := verProc.Call()
 	if !dumperVersionOK(uint32(ver)) {
 		return fail("API v%d (host is v%d)", uint32(ver), dumperAPIVersion)
@@ -264,9 +229,7 @@ func loadDumperPluginDLL(path string) (*dumperPlugin, error) {
 		funcs:       present,
 		api:         apiPtr,
 	}
-	if p.dispName == "" {
-		p.dispName = strings.TrimSuffix(p.name, filepath.Ext(p.name))
-	}
+	p.dispName = pluginDispName(p.dispName, p.name)
 	// systems (v4): v3 DLLs were refused above, so the field is
 	// always present here.
 	p.hasSystems = dumperInfoHasSystems(info.structSize)
@@ -455,10 +418,17 @@ func (c *dumperWindowsCaller) close(s dumperSession) {
 	syscall.SyscallN(c.fnClose, uintptr(s))
 }
 
-// dumperCallDump is the shared SyscallN wrapper for dumpRom /
-// dumpSave / dumpClock (same 6-argument shape): session, host,
-// cart, buf, cap, *size. It returns the bytes written.
-func (c *dumperWindowsCaller) dumperCallDump(fn uintptr, h *dumperHost, s dumperSession, cart dumperCartArg, buf []byte) (int, error) {
+// dumperCallBuf is the shared SyscallN wrapper for the buffer
+// calls: dumpRom / dumpSave / dumpClock / dumpMap (read into buf)
+// and restoreSave / writeFlash / writeMap (write from buf), all
+// session, host, cart, [mid...], buf, cap, *size. writeFlash
+// passes its start offset as the one mid argument. The variants
+// are parameters, not flattened: writtenOnErr keeps restoreSave
+// and the dumps reporting 0 on a plugin error while
+// writeFlash/writeMap report the plugin's count, and oversizeFmt
+// keeps each direction's error wording. rewriteAll stays separate
+// (two buffers, different shape).
+func (c *dumperWindowsCaller) dumperCallBuf(fn uintptr, h *dumperHost, s dumperSession, cart dumperCartArg, buf []byte, writtenOnErr bool, oversizeFmt string, mid ...uintptr) (int, error) {
 	if fn == 0 {
 		return 0, dumperErrText(dumperEUnsupported, "")
 	}
@@ -472,129 +442,65 @@ func (c *dumperWindowsCaller) dumperCallDump(fn uintptr, h *dumperHost, s dumper
 	if len(buf) > 0 {
 		bufPtr = uintptr(unsafe.Pointer(&buf[0]))
 	}
-	r, _, _ := syscall.SyscallN(fn, uintptr(s), uintptr(unsafe.Pointer(&m.host)), uintptr(unsafe.Pointer(&m.cart)), bufPtr, uintptr(len(buf)), uintptr(unsafe.Pointer(&m.out)))
+	args := make([]uintptr, 0, len(mid)+6)
+	args = append(args, uintptr(s), uintptr(unsafe.Pointer(&m.host)), uintptr(unsafe.Pointer(&m.cart)))
+	args = append(args, mid...)
+	args = append(args, bufPtr, uintptr(len(buf)), uintptr(unsafe.Pointer(&m.out)))
+	r, _, _ := syscall.SyscallN(fn, args...)
 	runtime.KeepAlive(sysBytes)
 	runtime.KeepAlive(cart.header)
 	runtime.KeepAlive(buf)
 	runtime.KeepAlive(m)
 	size := m.out
 	if err := dumperCodeErr(int(int32(r)), size, h.state.lastLogLine()); err != nil {
+		if writtenOnErr {
+			return int(size), err
+		}
 		return 0, err
 	}
 	// A misbehaving DLL must not crash the host (robustness): never
-	// trust a size past the buffer it was given.
+	// trust a size past the buffer it was given (the verify step
+	// slices save[:written]).
 	if int(size) > len(buf) {
-		return 0, fmt.Errorf("吸い出し機が受け取り場所より大きいサイズを返しました（%d バイト、場所は %d バイト）", size, len(buf))
+		return 0, fmt.Errorf(oversizeFmt, size, len(buf))
 	}
 	return int(size), nil
 }
 
+const (
+	dumperDumpOversize  = "吸い出し機が受け取り場所より大きいサイズを返しました（%d バイト、場所は %d バイト）"
+	dumperWriteOversize = "吸い出し機が送ったデータより大きい書き込みサイズを返しました（%d バイト、送信 %d バイト）"
+)
+
 func (c *dumperWindowsCaller) dumpRom(h *dumperHost, s dumperSession, cart dumperCartArg, buf []byte) (int, error) {
-	return c.dumperCallDump(c.fnDumpRom, h, s, cart, buf)
+	return c.dumperCallBuf(c.fnDumpRom, h, s, cart, buf, false, dumperDumpOversize)
 }
 
 func (c *dumperWindowsCaller) dumpSave(h *dumperHost, s dumperSession, cart dumperCartArg, buf []byte) (int, error) {
-	return c.dumperCallDump(c.fnDumpSave, h, s, cart, buf)
+	return c.dumperCallBuf(c.fnDumpSave, h, s, cart, buf, false, dumperDumpOversize)
 }
 
 func (c *dumperWindowsCaller) dumpClock(h *dumperHost, s dumperSession, cart dumperCartArg, buf []byte) (int, error) {
-	return c.dumperCallDump(c.fnDumpClock, h, s, cart, buf)
+	return c.dumperCallBuf(c.fnDumpClock, h, s, cart, buf, false, dumperDumpOversize)
 }
 
 func (c *dumperWindowsCaller) restoreSave(h *dumperHost, s dumperSession, cart dumperCartArg, data []byte) (int, error) {
-	if c.fnRestoreSave == 0 {
-		return 0, dumperErrText(dumperEUnsupported, "")
-	}
-	h.state.resetLog()
-	m := c.mem
-	m.host = dumperHostCFor(h)
-	var sysBytes *byte
-	m.cart, sysBytes = dumperCartCFor(cart)
-	m.out = 0
-	dataPtr := uintptr(0)
-	if len(data) > 0 {
-		dataPtr = uintptr(unsafe.Pointer(&data[0]))
-	}
-	r, _, _ := syscall.SyscallN(c.fnRestoreSave, uintptr(s), uintptr(unsafe.Pointer(&m.host)), uintptr(unsafe.Pointer(&m.cart)), dataPtr, uintptr(len(data)), uintptr(unsafe.Pointer(&m.out)))
-	runtime.KeepAlive(sysBytes)
-	runtime.KeepAlive(cart.header)
-	runtime.KeepAlive(data)
-	runtime.KeepAlive(m)
-	written := m.out
-	if err := dumperCodeErr(int(int32(r)), written, h.state.lastLogLine()); err != nil {
-		return 0, err
-	}
-	// Never trust a written length past what was sent (the verify step
-	// slices save[:written]).
-	if int(written) > len(data) {
-		return 0, fmt.Errorf("吸い出し機が送ったデータより大きい書き込みサイズを返しました（%d バイト、送信 %d バイト）", written, len(data))
-	}
-	return int(written), nil
+	return c.dumperCallBuf(c.fnRestoreSave, h, s, cart, data, false, dumperWriteOversize)
 }
 
 func (c *dumperWindowsCaller) writeFlash(h *dumperHost, s dumperSession, cart dumperCartArg, start uint32, data []byte) (int, error) {
-	if c.fnWriteFlash == 0 {
-		return 0, dumperErrText(dumperEUnsupported, "")
-	}
-	h.state.resetLog()
-	m := c.mem
-	m.host = dumperHostCFor(h)
-	var sysBytes *byte
-	m.cart, sysBytes = dumperCartCFor(cart)
-	m.out = 0
-	dataPtr := uintptr(0)
-	if len(data) > 0 {
-		dataPtr = uintptr(unsafe.Pointer(&data[0]))
-	}
-	r, _, _ := syscall.SyscallN(c.fnWriteFlash, uintptr(s), uintptr(unsafe.Pointer(&m.host)), uintptr(unsafe.Pointer(&m.cart)), uintptr(start), dataPtr, uintptr(len(data)), uintptr(unsafe.Pointer(&m.out)))
-	runtime.KeepAlive(sysBytes)
-	runtime.KeepAlive(cart.header)
-	runtime.KeepAlive(data)
-	runtime.KeepAlive(m)
-	written := m.out
-	if err := dumperCodeErr(int(int32(r)), written, h.state.lastLogLine()); err != nil {
-		return int(written), err
-	}
-	if int(written) > len(data) {
-		return 0, fmt.Errorf("吸い出し機が送ったデータより大きい書き込みサイズを返しました（%d バイト、送信 %d バイト）", written, len(data))
-	}
-	return int(written), nil
+	return c.dumperCallBuf(c.fnWriteFlash, h, s, cart, data, true, dumperWriteOversize, uintptr(start))
 }
 
 func (c *dumperWindowsCaller) dumpMap(h *dumperHost, s dumperSession, cart dumperCartArg, buf []byte) (int, error) {
-	return c.dumperCallDump(c.fnDumpMap, h, s, cart, buf)
+	return c.dumperCallBuf(c.fnDumpMap, h, s, cart, buf, false, dumperDumpOversize)
 }
 
 // writeMap writes the GB Memory map (W2 registration; the host
 // checks the empty slot and the backup before calling, and reads
 // back after). Same call shape as restoreSave.
 func (c *dumperWindowsCaller) writeMap(h *dumperHost, s dumperSession, cart dumperCartArg, data []byte) (int, error) {
-	if c.fnWriteMap == 0 {
-		return 0, dumperErrText(dumperEUnsupported, "")
-	}
-	h.state.resetLog()
-	m := c.mem
-	m.host = dumperHostCFor(h)
-	var sysBytes *byte
-	m.cart, sysBytes = dumperCartCFor(cart)
-	m.out = 0
-	dataPtr := uintptr(0)
-	if len(data) > 0 {
-		dataPtr = uintptr(unsafe.Pointer(&data[0]))
-	}
-	r, _, _ := syscall.SyscallN(c.fnWriteMap, uintptr(s), uintptr(unsafe.Pointer(&m.host)), uintptr(unsafe.Pointer(&m.cart)), dataPtr, uintptr(len(data)), uintptr(unsafe.Pointer(&m.out)))
-	runtime.KeepAlive(sysBytes)
-	runtime.KeepAlive(cart.header)
-	runtime.KeepAlive(data)
-	runtime.KeepAlive(m)
-	written := m.out
-	if err := dumperCodeErr(int(int32(r)), written, h.state.lastLogLine()); err != nil {
-		return int(written), err
-	}
-	if int(written) > len(data) {
-		return 0, fmt.Errorf("吸い出し機が送ったデータより大きい書き込みサイズを返しました（%d バイト、送信 %d バイト）", written, len(data))
-	}
-	return int(written), nil
+	return c.dumperCallBuf(c.fnWriteMap, h, s, cart, data, true, dumperWriteOversize)
 }
 
 // rewriteAll erases a GB Memory cartridge whole (chip + map) and

@@ -279,6 +279,33 @@ func isGBMemoryMenuDump(data []byte) bool {
 	return data[0x148] == 0x02
 }
 
+// mmm01MenuOffset returns the offset of the last 32 KB (the MMM01
+// menu) when its header can be trusted: cartridge type 0x0B-0x0D,
+// Nintendo logo and header checksum all matching. The header is at
+// menu+0x100..0x14F, the same offsets as at the start of a ROM.
+// Shared by gbSRAMSizeForDump and gbROMSizeForDump; an untrusted or
+// absent menu header means the start header's size stands.
+func mmm01MenuOffset(data []byte) (int, bool) {
+	const menuSize = 32 * 1024
+	if len(data) < menuSize+0x150 {
+		return 0, false
+	}
+	menu := len(data) - menuSize
+	typ := data[menu+0x147]
+	if typ < 0x0B || typ > 0x0D {
+		return 0, false
+	}
+	for i, b := range gbNintendoLogo {
+		if data[menu+0x104+i] != b {
+			return 0, false
+		}
+	}
+	if gbHeaderChecksum(data[menu:]) != data[menu+0x14D] {
+		return 0, false
+	}
+	return menu, true
+}
+
 // gbSRAMSizeForDump returns the expected save (SRAM) size for a
 // dumped ROM. For MMM01 cartridges (types 0x0B-0x0D), the header at
 // the start of the ROM belongs to the first game (e.g. Dengeki 2,
@@ -296,23 +323,8 @@ func gbSRAMSizeForDump(data []byte) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	const menuSize = 32 * 1024
-	if len(data) < menuSize+0x150 {
-		return sz, true
-	}
-	// menu is the start of the last 32 KB (the menu); its header is
-	// at menu+0x100..0x14F, the same offsets as at the start of a ROM.
-	menu := len(data) - menuSize
-	typ := data[menu+0x147]
-	if typ < 0x0B || typ > 0x0D {
-		return sz, true
-	}
-	for i, b := range gbNintendoLogo {
-		if data[menu+0x104+i] != b {
-			return sz, true
-		}
-	}
-	if gbHeaderChecksum(data[menu:]) != data[menu+0x14D] {
+	menu, trusted := mmm01MenuOffset(data)
+	if !trusted {
 		return sz, true
 	}
 	return gbSRAMSize(data[menu:])
@@ -335,23 +347,8 @@ func gbROMSizeForDump(data []byte) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	const menuSize = 32 * 1024
-	if len(data) < menuSize+0x150 {
-		return sz, true
-	}
-	// menu is the start of the last 32 KB (the menu); its header is
-	// at menu+0x100..0x14F, the same offsets as at the start of a ROM.
-	menu := len(data) - menuSize
-	typ := data[menu+0x147]
-	if typ < 0x0B || typ > 0x0D {
-		return sz, true
-	}
-	for i, b := range gbNintendoLogo {
-		if data[menu+0x104+i] != b {
-			return sz, true
-		}
-	}
-	if gbHeaderChecksum(data[menu:]) != data[menu+0x14D] {
+	menu, trusted := mmm01MenuOffset(data)
+	if !trusted {
 		return sz, true
 	}
 	code := data[menu+0x148]

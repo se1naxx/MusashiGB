@@ -109,28 +109,10 @@ func xinputMapSourceActive(src int, st xinputState) bool {
 		return st.Buttons&(1<<uint(src-padSrcXInputBase)) != 0
 	case src >= padSrcXStickLLeft && src <= padSrcXStickLDown:
 		up, right, down, left := xinputStickBits(st.LX, st.LY)
-		switch src {
-		case padSrcXStickLLeft:
-			return left
-		case padSrcXStickLRight:
-			return right
-		case padSrcXStickLUp:
-			return up
-		case padSrcXStickLDown:
-			return down
-		}
+		return dirSrcActive(src, padSrcXStickLLeft, [4]bool{left, right, up, down})
 	case src >= padSrcXStickRLeft && src <= padSrcXStickRDown:
 		up, right, down, left := xinputStickBits(st.RX, st.RY)
-		switch src {
-		case padSrcXStickRLeft:
-			return left
-		case padSrcXStickRRight:
-			return right
-		case padSrcXStickRUp:
-			return up
-		case padSrcXStickRDown:
-			return down
-		}
+		return dirSrcActive(src, padSrcXStickRLeft, [4]bool{left, right, up, down})
 	case src == padSrcXLT:
 		return st.LT > xinputTriggerThreshold
 	case src == padSrcXRT:
@@ -147,26 +129,8 @@ func xinputMapSourceActive(src int, st xinputState) bool {
 // return reports RT fast-forward, which stays live regardless of
 // the mapping (as in the legacy readPad).
 func xinputMapApply(m [8]int, st xinputState) (uint32, bool) {
-	var k uint32
-	for i, src := range m {
-		if xinputMapSourceActive(src, st) {
-			k |= 1 << uint(i)
-		}
-	}
-	if up, right, down, left := xinputStickBits(st.LX, st.LY); up || right || down || left {
-		if up {
-			k |= xinputBitUp
-		}
-		if right {
-			k |= xinputBitRight
-		}
-		if down {
-			k |= xinputBitDown
-		}
-		if left {
-			k |= xinputBitLeft
-		}
-	}
+	up, right, down, left := xinputStickBits(st.LX, st.LY)
+	k := padMapBits(m, func(src int) bool { return xinputMapSourceActive(src, st) }, up, right, down, left)
 	return k, st.RT > xinputTriggerThreshold
 }
 
@@ -181,43 +145,25 @@ func xinputDetectNewPress(cur, prev xinputState) (src int, found bool) {
 			return padSrcXInputBase + i, true
 		}
 	}
-	dirs := []struct {
-		src    int
-		active bool
-		was    bool
-	}{
-		{padSrcXStickLLeft, false, false},
-		{padSrcXStickLRight, false, false},
-		{padSrcXStickLUp, false, false},
-		{padSrcXStickLDown, false, false},
-	}
 	up, right, down, left := xinputStickBits(cur.LX, cur.LY)
 	pUp, pRight, pDown, pLeft := xinputStickBits(prev.LX, prev.LY)
-	dirs[0].active, dirs[0].was = left, pLeft
-	dirs[1].active, dirs[1].was = right, pRight
-	dirs[2].active, dirs[2].was = up, pUp
-	dirs[3].active, dirs[3].was = down, pDown
-	for _, d := range dirs {
-		if d.active && !d.was {
-			return d.src, true
-		}
+	if src, found := firstNewPress([]padPressSrc{
+		{padSrcXStickLLeft, left, pLeft},
+		{padSrcXStickLRight, right, pRight},
+		{padSrcXStickLUp, up, pUp},
+		{padSrcXStickLDown, down, pDown},
+	}); found {
+		return src, true
 	}
 	up, right, down, left = xinputStickBits(cur.RX, cur.RY)
 	pUp, pRight, pDown, pLeft = xinputStickBits(prev.RX, prev.RY)
-	rdirs := []struct {
-		src    int
-		active bool
-		was    bool
-	}{
+	if src, found := firstNewPress([]padPressSrc{
 		{padSrcXStickRLeft, left, pLeft},
 		{padSrcXStickRRight, right, pRight},
 		{padSrcXStickRUp, up, pUp},
 		{padSrcXStickRDown, down, pDown},
-	}
-	for _, d := range rdirs {
-		if d.active && !d.was {
-			return d.src, true
-		}
+	}); found {
+		return src, true
 	}
 	if cur.LT > xinputTriggerThreshold && prev.LT <= xinputTriggerThreshold {
 		return padSrcXLT, true

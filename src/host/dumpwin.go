@@ -46,29 +46,6 @@ const (
 
 var dumpWinClassRegistered bool
 
-func registerDumpClass() {
-	if dumpWinClassRegistered {
-		return
-	}
-	hinst, _, _ := pGetModuleHandleW.Call(0)
-	icon, _, _ := pLoadIconW.Call(0, 32512)
-	cursor, _, _ := pLoadCursorW.Call(0, 32512)
-	brush, _, _ := pGetStockObject.Call(16) // COLOR_BTNFACE+1
-	wc := WNDCLASSEXW{
-		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
-		Style:         3,
-		LpfnWndProc:   syscall.NewCallback(dumpWndProc),
-		HInstance:     hinst,
-		HIcon:         icon,
-		HCursor:       cursor,
-		HbrBackground: brush,
-		LpszClassName: u16("MusashiGBDumpWindow"),
-		HIconSm:       icon,
-	}
-	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-	dumpWinClassRegistered = true
-}
-
 // openDumpPluginWindow shows the modeless dump window for a dumper
 // plugin (app.dumpPlugin == p). The buttons follow the plugin's caps
 // and the port field is hidden when the plugin needs no port.
@@ -107,14 +84,40 @@ func dumpWindowFont(dpi int) uintptr {
 		return dumpWinFont
 	}
 	h := -(9*dpi + 36) / 72
-	f, _, _ := pCreateFontW.Call(uintptr(uint32(int32(h))), 0, 0, 0, FW_NORMAL,
-		0, 0, 0, SHIFTJIS_CHARSET, 0, 0, 4, 0,
-		uintptr(unsafe.Pointer(u16("Meiryo UI"))))
+	f := createFont(h, FW_NORMAL, SHIFTJIS_CHARSET, 4, 0, "Meiryo UI")
 	if f == 0 {
 		return 0
 	}
 	dumpWinFont = f
 	return f
+}
+
+// withMeasureDC runs fn with a DC on the main window and font
+// selected into it (when font is non-zero), releasing both after.
+// Returns false when no DC could be taken (fn not run). Shared by
+// the dump window and GBA-check text measurement (dedup trial
+// 2026-12-21).
+func withMeasureDC(font uintptr, fn func(hdc uintptr)) bool {
+	hdc, _, _ := pGetDC.Call(app.hwnd)
+	if hdc == 0 {
+		return false
+	}
+	defer pReleaseDC.Call(app.hwnd, hdc)
+	if font != 0 {
+		old, _, _ := pSelectObject.Call(hdc, font)
+		defer pSelectObject.Call(hdc, old)
+	}
+	fn(hdc)
+	return true
+}
+
+// measureFontH returns the selected font's TmHeight, 0 on failure.
+func measureFontH(hdc uintptr) int {
+	var tm TEXTMETRIC
+	if _, _, _ = pGetTextMetricsW.Call(hdc, uintptr(unsafe.Pointer(&tm))); tm.TmHeight > 0 {
+		return int(tm.TmHeight)
+	}
+	return 0
 }
 
 // dumpTextWidth measures one string's width in physical pixels with
@@ -140,34 +143,25 @@ func dumpTextWidth(hdc uintptr, s string) int {
 // sizes its control: JP "セーブ書き戻し" and "COM ポート:", EN
 // "Restore save" and "COM port:".
 func dumpMeasureTexts(font uintptr, ports []dumpPortInfo) (labelW int, btnW [5]int, refreshW, fontH, comboW int) {
-	hdc, _, _ := pGetDC.Call(app.hwnd)
-	if hdc == 0 {
-		return 0, btnW, 0, 0, 0
-	}
-	defer pReleaseDC.Call(app.hwnd, hdc)
-	var old uintptr
-	if font != 0 {
-		old, _, _ = pSelectObject.Call(hdc, font)
-		defer pSelectObject.Call(hdc, old)
-	}
-	labelW = dumpTextWidth(hdc, L("COM ポート:"))
-	btnTexts := [5]string{L("ROM吸い出し"), L("セーブ吸い出し"), L("セーブ書き戻し"), L("キャンセル"), L("閉じる")}
-	for i, s := range btnTexts {
-		btnW[i] = dumpTextWidth(hdc, s)
-	}
-	// Slot 2 is shared by restore and "GB メモリに書く" (only one shows).
-	if w := dumpTextWidth(hdc, L("GB メモリに書く")); w > btnW[2] {
-		btnW[2] = w
-	}
-	refreshW = dumpTextWidth(hdc, L("更新"))
-	for _, p := range ports {
-		if w := dumpTextWidth(hdc, p.dumpDisplay()); w > comboW {
-			comboW = w
+	if !withMeasureDC(font, func(hdc uintptr) {
+		labelW = dumpTextWidth(hdc, L("COM ポート:"))
+		btnTexts := [5]string{L("ROM吸い出し"), L("セーブ吸い出し"), L("セーブ書き戻し"), L("キャンセル"), L("閉じる")}
+		for i, s := range btnTexts {
+			btnW[i] = dumpTextWidth(hdc, s)
 		}
-	}
-	var tm TEXTMETRIC
-	if _, _, _ = pGetTextMetricsW.Call(hdc, uintptr(unsafe.Pointer(&tm))); tm.TmHeight > 0 {
-		fontH = int(tm.TmHeight)
+		// Slot 2 is shared by restore and "GB メモリに書く" (only one shows).
+		if w := dumpTextWidth(hdc, L("GB メモリに書く")); w > btnW[2] {
+			btnW[2] = w
+		}
+		refreshW = dumpTextWidth(hdc, L("更新"))
+		for _, p := range ports {
+			if w := dumpTextWidth(hdc, p.dumpDisplay()); w > comboW {
+				comboW = w
+			}
+		}
+		fontH = measureFontH(hdc)
+	}) {
+		return 0, btnW, 0, 0, 0
 	}
 	return labelW, btnW, refreshW, fontH, comboW
 }
@@ -176,30 +170,20 @@ func dumpMeasureTexts(font uintptr, ports []dumpPortInfo) (labelW int, btnW [5]i
 // given layout rectangle and sets the window font on it (like
 // alogMakeCtl / dbgMakeCtl).
 func dumpMakeCtl(cls, text string, style uint32, r dumpWinRect, id int) uintptr {
-	hinst, _, _ := pGetModuleHandleW.Call(0)
-	c, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16(cls))),
-		uintptr(unsafe.Pointer(u16(text))), uintptr(WS_CHILD|WS_VISIBLE|style),
-		uintptr(r.X), uintptr(r.Y), uintptr(r.W), uintptr(r.H), app.dumpWin, uintptr(id), hinst, 0)
-	if c != 0 && dumpWinFont != 0 {
-		sendMsg(c, WM_SETFONT, dumpWinFont, 1)
-	}
-	return c
+	return makeCtlFont(app.dumpWin, cls, u16(text), uintptr(WS_CHILD|WS_VISIBLE|style), r.X, r.Y, r.W, r.H, id, dumpWinFont)
 }
 
 // openDumpWindowFor is the plugin window's opener.
 func openDumpWindowFor(plugin *dumperPlugin) {
 	app.dumpPlugin = plugin
-	registerDumpClass()
+	ensureDialogClass(&dumpWinClassRegistered, "MusashiGBDumpWindow", dumpWndProc)
 	if app.dumpWin != 0 {
 		dumpApplyPluginMode()
-		pShowWindow.Call(app.dumpWin, SW_SHOW)
-		pSetForegroundWindow.Call(app.dumpWin)
+		bringToFront(app.dumpWin)
 		return
 	}
-	icc := INITCOMMONCONTROLSEX{DwSize: uint32(unsafe.Sizeof(INITCOMMONCONTROLSEX{})), DwICC: ICC_BAR_CLASSES}
-	pInitCommonControlsEx.Call(uintptr(unsafe.Pointer(&icc)))
+	initBarControls()
 
-	hinst, _, _ := pGetModuleHandleW.Call(0)
 	// Layout from the display DPI and the measured text widths (see
 	// the file header): at 96 DPI with the design font this is the
 	// 416x242 design (the 228 px of the pre-0.8.5 window plus 14 px
@@ -214,9 +198,7 @@ func openDumpWindowFor(plugin *dumperPlugin) {
 	ports := dumpListPorts()
 	labelW, btnW, refreshW, fontH, comboW := dumpMeasureTexts(font, ports)
 	lay := dumpCalcWindowLayout(dpi, fontH, labelW, btnW, refreshW, comboW)
-	r := RECT{0, 0, int32(lay.ClientW), int32(lay.ClientH)}
-	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&r)), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 0, 0)
-	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
+	w, h := adjustedSize(lay.ClientW, lay.ClientH, WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX)
 	// bottom-right of the main window, 12 px margin, clamped into
 	// the monitor work area so the window is never off-screen.
 	var mr RECT
@@ -240,10 +222,7 @@ func openDumpWindowFor(plugin *dumperPlugin) {
 		y = int(wa.Bottom) - h
 	}
 	title := plugin.dispName + L("（プラグイン）") + " — MusashiGB"
-	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("MusashiGBDumpWindow"))),
-		uintptr(unsafe.Pointer(u16(title))),
-		WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_VISIBLE, uintptr(x), uintptr(y), uintptr(w), uintptr(h),
-		app.hwnd, 0, hinst, 0)
+	hwnd := makeCtl(app.hwnd, "MusashiGBDumpWindow", u16(title), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_VISIBLE, x, y, w, h, 0)
 	if hwnd == 0 {
 		return
 	}
@@ -283,8 +262,7 @@ func openDumpWindowFor(plugin *dumperPlugin) {
 	dumpRefreshWindow(dumpSess.snapshot())
 	// Foreground on first creation too, matching the re-show path
 	// above; without this the window can open behind Explorer.
-	pShowWindow.Call(app.dumpWin, SW_SHOW)
-	pSetForegroundWindow.Call(app.dumpWin)
+	bringToFront(app.dumpWin)
 }
 
 // dumpApplyPluginMode shows or hides the dump window's controls for
@@ -298,16 +276,7 @@ func dumpApplyPluginMode() {
 		return
 	}
 	p := app.dumpPlugin
-	show := func(hwnd uintptr, on bool) {
-		if hwnd == 0 {
-			return
-		}
-		cmd := uintptr(SW_HIDE)
-		if on {
-			cmd = SW_SHOW
-		}
-		pShowWindow.Call(hwnd, cmd)
-	}
+	show := showCtl
 	rom, save, restore, port := dumperPluginButtons(p)
 	show(app.dumpPortLabel, port)
 	show(app.dumpCombo, port)
@@ -335,12 +304,7 @@ func dumpPortText() string {
 	if app.dumpCombo == 0 {
 		return ""
 	}
-	buf := make([]uint16, 256)
-	n := sendMsg(app.dumpCombo, WM_GETTEXT, uintptr(len(buf)), uintptr(unsafe.Pointer(&buf[0])))
-	if n <= 0 {
-		return ""
-	}
-	return syscall.UTF16ToString(buf[:n])
+	return getCtlText(app.dumpCombo, 256)
 }
 
 // dumpResolvePort maps combo text to a port name: a display name (or
@@ -366,7 +330,7 @@ func dumpRefreshPorts() {
 	app.dumpPorts = dumpListPorts()
 	sendMsg(app.dumpCombo, CB_RESETCONTENT, 0, 0)
 	for _, p := range app.dumpPorts {
-		sendMsg(app.dumpCombo, CB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(p.dumpDisplay()))))
+		addString(app.dumpCombo, CB_ADDSTRING, p.dumpDisplay())
 	}
 	sel := -1
 	for i, p := range app.dumpPorts {
@@ -412,7 +376,7 @@ func dumpAppendLog(line string) {
 		return
 	}
 	sendMsg(app.dumpLog, EM_SETSEL, ^uintptr(0), ^uintptr(0))
-	sendMsg(app.dumpLog, EM_REPLACESEL, 0, uintptr(unsafe.Pointer(u16(line+"\r\n"))))
+	sendMsgText(app.dumpLog, EM_REPLACESEL, 0, line+"\r\n")
 	sendMsg(app.dumpLog, EM_SCROLLCARET, 0, 0)
 }
 
