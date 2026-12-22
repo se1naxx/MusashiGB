@@ -127,7 +127,18 @@ func loadConfig(path string) Config {
 			// saveConfig always writes comments as " # ...", and
 			// a display name with a duplicate suffix ("Foo #2")
 			// has no space after its '#', so it survives too.
-			v = strings.TrimSpace(strings.SplitN(v, " # ", 2)[0])
+			// An empty value written with its comment ("dumpport= # ...")
+			// trims to "# ..." above, which the " # " split cannot cut,
+			// so the comment text itself became the value and grew on
+			// every save. A value starting with "# " is that comment
+			// (possibly already duplicated); treat it as empty. Real
+			// values never start with "# ": device identities carry
+			// '#' inside (dinput#0), not at the front.
+			if strings.HasPrefix(v, "# ") {
+				v = ""
+			} else {
+				v = strings.TrimSpace(strings.SplitN(v, " # ", 2)[0])
+			}
 		}
 		n, _ := strconv.Atoi(v)
 		switch k {
