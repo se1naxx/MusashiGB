@@ -51,9 +51,10 @@ Thumbs.db
 *.rej
 
 # --- test-probe binaries in src/test (extensionless build outputs) ---
-# Only *.c sources are kept; everything else in src/test is generated.
+# Only *.c/*.h sources are kept; everything else in src/test is generated.
 src/test/*
 !src/test/*.c
+!src/test/*.h
 
 # --- research-only probes (not public) ---
 # These probes load research ROMs and boot ROMs from paths given on
