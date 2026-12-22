@@ -9,6 +9,31 @@ English below.
 
 <p align="center"><img src="docs/musashi-icon.jpg" alt="MusashiGB のマスコット、愛犬ムサシ" width="240"></p>
 
+## はじめての方へ
+
+### 遊ぶだけなら、zip はこの 2 つ
+
+1. [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から **`musashigb-v0.9.0a.zip`** を落として、展開します。
+2. [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases) から **`etc_Plug-in-v1.2.0a.zip`** を落として、中の `plugins` フォルダを MusashiGB のフォルダに上書きします（MBC7・MMM01・GB メモリカートリッジを遊ぶときや、吸い出し・書き込みをするときに要ります）。
+3. 自分で吸い出した ROM を `roms` フォルダに入れて、`MusashiGB.exe` を起動します。
+
+合わせる番号は、**本体 v0.9.0a と etc_Plug-in v1.2.0a** の 2 つだけです。チビ 0.8.3 やムッピー 0.5.4 などは部品ごとの番号なので、気にしなくて大丈夫です。
+
+### 名前の一覧
+
+| 名前 | 種類 | 何をするもの | どこにある |
+|---|---|---|---|
+| MusashiGB | ソフト（本体） | ゲームを動かす | このリポジトリ |
+| チビ（Chibi） | プラグイン・**吸い出し専用** | GBxCart RW v1.3 を使って、カートの ROM・セーブ・時計を読む | etc_Plug-in |
+| ムサシダンパー（MusashiDumper） | プラグイン・吸い出し用 | CheapDumperJP の基板を使って、カートの ROM・セーブ・時計を読む | etc_Plug-in |
+| ムッピー（Muppi） | プラグイン・**書き込み専用** | GB メモリカートリッジにゲームを書く（GBxCart RW v1.3 とチビもいる） | etc_Plug-in |
+| MusashiRipper | ファームウェア（機械の中で動くプログラム） | CheapDumperJP の基板に入れて使う | [MusashiRipper](https://github.com/se1naxx/MusashiRipper) |
+| ポチ | ファームウェア（準備中） | GBxCart RW v1.3 用の MusashiRipper。まだ使えません | MusashiRipper |
+| GBxCart RW v1.3 | 機械 | カートを挿して、パソコンにつなぐ | 他の方の製品 |
+| CheapDumperJP | 機械 | カートを挿して、パソコンにつなぐ | 他の方が公開している自作の基板 |
+
+持っている機械が GBxCart RW v1.3 なら**チビ**、CheapDumperJP なら**ムサシダンパー**です。機械はどちらか 1 つで足ります。書き込み（ムッピー）には GBxCart RW v1.3 が要ります。
+
 ## スクリーンショット
 
 ドラゴンクエストモンスターズ テリーのワンダーランドのタイトル画面です。SGB のフレームとカラーに対応していることが分かります。左の ROM リスト（サイドバー）から ROM を選んで開けます。
@@ -26,6 +51,8 @@ MusashiGB という名前は、作者の愛犬ムサシからとりました。
 ムサシの名前がこの先もずっと残るように、という願いをこめています。どうか、このソフトを悪いことに使わないでください。
 
 ## 開発について
+
+作者のリコ、KuroiLoliko、GitHub の se1naxx は、同じ一人の人です。
 
 GBEmu は作者がスクラッチで作りました。MusashiGB は GBEmu を土台に、AI アシスタント（Muse、Claude など）と一緒に開発しています。精度の検証や実機確認は作者が行い、採用する変更は作者が決めています。
 
@@ -96,6 +123,26 @@ v0.8.9bとしてリリースする予定でしたが、bの開発ロック中に
 
 MusashiGB v0.8.9cでは、自前のテストマニフェスト163本を使用して検証しています。あわせて、GB Emulator Shootout の公式マニフェスト全264行も測定しています（条件は下記の測定条件を参照）。
 
+**どの版の数字か**
+
+- 下の表は、**v0.8.9c** で測ったものです。
+- コア（`gb.dll`）は v0.9.0 で変わりました（GB メモリカートリッジ、MMM01、STOP 命令、MBC3 の時計など）。v0.9.0a のコアは v0.9.0 と同じです。
+- Shootout は 2026-12-22 に、**v0.9.0a を土台に重複を整理した開発中のコード**（[PR #89](https://github.com/se1naxx/MusashiGB/pull/89)）で測りました。公式ハーネスそのものではなく、公式判定を再現したヘッドレスの測定です。結果は Official 248/264、Strict 245/261 で、v0.9.0a の結果と264行すべて一致しました。
+- 自前の163本などは、v0.9.0 以降ではまだ測り直していません。
+
+**ことばの説明**
+
+| ことば | 意味 |
+|---|---|
+| PASS / FAIL | 合格 / 不合格 |
+| no-verdict | 合格か不合格かを、結果から自動では決められなかったもの |
+| INFO | 合格・不合格のない、参考のための行 |
+| Official | PASS と INFO を合わせて数えた結果（全264行） |
+| Strict | INFO の3行を除いて、PASS だけを数えた結果（261行） |
+| 退行 | 前は合格だったテストが、不合格になること |
+| GATE PASS | 前の版と比べて、退行が0だったこと。全部合格という意味ではありません |
+| マジックワード | 実機の仕組みがまだ分かっていないまま、結果に合わせて入れている調整 |
+
 以下は、各テストスイートの個別結果と、自前マニフェスト全体の測定結果です。テストごとに判定方法や測定条件は異なります。
 
 | テスト | 結果 |
@@ -131,7 +178,7 @@ v0.8.9c には、実機の機構がまだ特定できていない調整、いわ
 
 マジックワードが入っていても、外部への通信を行ったり、実カートリッジへ書き込んだりするものではありません。通常のゲーム実行やセーブデータの扱いが危険になるものではなく、影響があるとすれば、ごく細かいタイミングや初期値の再現が実機と異なる可能性がある、という範囲です。
 
-248/264 という数字は測定結果であり、そのすべてを機構まで理解した結果という意味ではありません。監査の記録は MusashiGB-reports PR #265 に残しています。
+248/264 という数字は測定結果であり、そのすべてを機構まで理解した結果という意味ではありません。監査の記録は [MusashiGB-reports PR #265](https://github.com/se1naxx/MusashiGB-reports/pull/265) に残しています（公開しているので、どなたでも読めます）。
 
 ### 個別テストの内容
 
@@ -317,6 +364,31 @@ Donating is completely optional, and every feature of MusashiGB is free. Donatio
 
 **Latest: v0.9.0a** — [Release notes](https://github.com/se1naxx/MusashiGB/releases) / [Changelog](CHANGELOG.txt)
 
+## New here?
+
+### Just want to play? You need two zips
+
+1. Download **`musashigb-v0.9.0a.zip`** from [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases) and extract it.
+2. Download **`etc_Plug-in-v1.2.0a.zip`** from [etc_Plug-in Releases](https://github.com/se1naxx/etc_Plug-in/releases) and copy its `plugins` folder over the one in your MusashiGB folder. You need this to play MBC7, MMM01, and GB Memory cartridges, and to dump or write cartridges.
+3. Put ROMs you dumped yourself in the `roms` folder and start `MusashiGB.exe`.
+
+Only two version numbers have to match: **MusashiGB v0.9.0a and etc_Plug-in v1.2.0a**. Numbers such as Chibi 0.8.3 or Muppi 0.5.4 belong to individual parts, and you can ignore them.
+
+### Who's who
+
+| Name | What it is | What it does | Where to find it |
+|---|---|---|---|
+| MusashiGB | The emulator | Runs games | This repository |
+| Chibi | Plugin, **for dumping only** | Reads ROMs, saves, and clocks using a GBxCart RW v1.3 | etc_Plug-in |
+| MusashiDumper | Plugin, for dumping | Reads ROMs, saves, and clocks using a CheapDumperJP board | etc_Plug-in |
+| Muppi | Plugin, **for writing only** | Writes games to GB Memory cartridges (also needs a GBxCart RW v1.3 and Chibi) | etc_Plug-in |
+| MusashiRipper | Firmware (the program inside the device) | Runs on a CheapDumperJP board | [MusashiRipper](https://github.com/se1naxx/MusashiRipper) |
+| Pochi | Firmware (not ready yet) | MusashiRipper for the GBxCart RW v1.3; not usable yet | MusashiRipper |
+| GBxCart RW v1.3 | Hardware | Connects a cartridge to your PC | Made by someone else |
+| CheapDumperJP | Hardware | Connects a cartridge to your PC | A build-it-yourself board published by someone else |
+
+If your device is a GBxCart RW v1.3, use **Chibi**. If it is a CheapDumperJP, use **MusashiDumper**. One device is enough for dumping; writing with Muppi needs a GBxCart RW v1.3.
+
 ## Screenshots
 
 The title screen of Dragon Quest Monsters: Terry's Wonderland, showing SGB frame and color support. Pick a ROM from the list (sidebar) on the left. See the tables above for SGB frame / DMG-CGB mode, with and without the sidebar.
@@ -326,6 +398,8 @@ The title screen of Dragon Quest Monsters: Terry's Wonderland, showing SGB frame
 MusashiGB is named after the author's beloved dog, Musashi, in the hope that his name will live on. Please do not use this software for anything bad.
 
 ## Development
+
+The author goes by Rico, KuroiLoliko, and se1naxx (on GitHub). They are all the same person.
 
 GBEmu was written from scratch by the author. MusashiGB builds on GBEmu and is developed together with AI assistants (Muse, Claude, etc.). Accuracy verification and real-hardware checks are done by the author, who decides which changes are adopted.
 
@@ -386,6 +460,26 @@ See [CHANGELOG.txt](CHANGELOG.txt) for details.
 
 Measured with **MusashiGB v0.8.9c** (not v0.9.0): an in-house manifest of 163 tests, plus all 264 rows of the GB Emulator Shootout official manifest (conditions below). Judging methods and conditions differ per test.
 
+**Which version do these numbers describe?**
+
+- The table below was measured with **v0.8.9c**.
+- The core (`gb.dll`) changed in v0.9.0 (GB Memory cartridges, MMM01, the STOP instruction, the MBC3 clock, and more). The v0.9.0a core is the same as v0.9.0.
+- On December 22, 2026, the Shootout was measured with **development code based on v0.9.0a, with duplicate code cleaned up** ([PR #89](https://github.com/se1naxx/MusashiGB/pull/89)). This was a headless run that reproduces the official verdict, not the official harness itself. The result was Official 248/264, Strict 245/261, and all 264 rows matched the v0.9.0a results.
+- The 163 in-house tests and the other suites have not been measured again since v0.9.0.
+
+**What the words mean**
+
+| Word | Meaning |
+|---|---|
+| PASS / FAIL | The test passed / failed |
+| no-verdict | The result could not be judged automatically as a pass or a fail |
+| INFO | A row for reference only, with no pass or fail |
+| Official | Counts PASS and INFO together (all 264 rows) |
+| Strict | Leaves out the 3 INFO rows and counts only PASS (261 rows) |
+| Regression | A test that used to pass and now fails |
+| GATE PASS | No regressions compared with the previous version. It does not mean every test passed |
+| Magic word | An adjustment made to match results before the real hardware's mechanism is understood |
+
 | Test | Result |
 |---|---:|
 | In-house manifest | STD 154 PASS / 6 FAIL / 3 no-verdict, CGB 153 PASS / 7 FAIL / 3 no-verdict |
@@ -414,7 +508,7 @@ Measured with **MusashiGB v0.8.9c** (not v0.9.0): an in-house manifest of 163 te
 
 **Accuracy note (v0.8.9c)**
 
-v0.8.9c contains adjustments whose real-hardware mechanism is not yet identified — so-called "magic words" — concerning fine timing and initial values inside the emulator. They do not communicate externally or write to real cartridges, and do not make normal play or save handling dangerous; at most, very fine timing or initial values may differ from real hardware. 248/264 is a measurement result, not proof that all of it is understood mechanistically. The audit record is in MusashiGB-reports PR #265.
+v0.8.9c contains adjustments whose real-hardware mechanism is not yet identified — so-called "magic words" — concerning fine timing and initial values inside the emulator. They do not communicate externally or write to real cartridges, and do not make normal play or save handling dangerous; at most, very fine timing or initial values may differ from real hardware. 248/264 is a measurement result, not proof that all of it is understood mechanistically. The audit record is in [MusashiGB-reports PR #265](https://github.com/se1naxx/MusashiGB-reports/pull/265), which anyone can read.
 
 ### Individual tests
 
