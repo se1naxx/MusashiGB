@@ -127,7 +127,7 @@ MusashiGB v0.8.9cでは、自前のテストマニフェスト163本を使用し
 
 - 下の表は、**v0.8.9c** で測ったものです。
 - コア（`gb.dll`）は v0.9.0 で変わりました（GB メモリカートリッジ、MMM01、STOP 命令、MBC3 の時計など）。v0.9.0a のコアは v0.9.0 と同じです。
-- Shootout は **v0.9.0a** でも同じ方法で測り直し、結果は同じ Official 248/264、Strict 245/261 でした（2026-12-22）。
+- Shootout は 2026-12-22 に、**v0.9.0a を土台に重複を整理した開発中のコード**（[PR #89](https://github.com/se1naxx/MusashiGB/pull/89)）で測りました。公式ハーネスそのものではなく、公式判定を再現したヘッドレスの測定です。結果は Official 248/264、Strict 245/261 で、v0.9.0a の結果と264行すべて一致しました。
 - 自前の163本などは、v0.9.0 以降ではまだ測り直していません。
 
 **ことばの説明**
@@ -464,7 +464,7 @@ Measured with **MusashiGB v0.8.9c** (not v0.9.0): an in-house manifest of 163 te
 
 - The table below was measured with **v0.8.9c**.
 - The core (`gb.dll`) changed in v0.9.0 (GB Memory cartridges, MMM01, the STOP instruction, the MBC3 clock, and more). The v0.9.0a core is the same as v0.9.0.
-- The Shootout was measured again with **v0.9.0a** in the same way, with the same result: Official 248/264, Strict 245/261 (December 22, 2026).
+- On December 22, 2026, the Shootout was measured with **development code based on v0.9.0a, with duplicate code cleaned up** ([PR #89](https://github.com/se1naxx/MusashiGB/pull/89)). This was a headless run that reproduces the official verdict, not the official harness itself. The result was Official 248/264, Strict 245/261, and all 264 rows matched the v0.9.0a results.
 - The 163 in-house tests and the other suites have not been measured again since v0.9.0.
 
 **What the words mean**
