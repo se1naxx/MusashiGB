@@ -638,6 +638,10 @@ func buildMenu() uintptr {
 	// Always available — it works before opening an extension cart,
 	// and the values apply when one is opened.
 	addItem(emu, idTiltCalib, L("傾きの校正..."))
+	addSep(emu)
+	addItem(emu, idMute, L("ミュート\tM"))
+	addItem(emu, idPopReduce, L("ポップノイズ軽減（音の切り替え時のプチッを消す）"))
+	addItem(emu, idVolDialog, L("音量..."))
 	addSub(bar, emu, L("エミュレーション(&E)"))
 
 	// Operation menu (0.8.7): unified input settings, moved out of
