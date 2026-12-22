@@ -2428,9 +2428,12 @@ static void mode3Dot(void) {
     }
     /* background / window fetcher */
     fetchStep(pos);
-    if (g.fstep == 3 && g.bgN == 0 && !g.cgb && g.wyTrig && !(g.lcdc & 0x20) && !g.noWinGlitch &&
+    if (g.fstep == 3 && g.bgN == 0 && !g.cgb && g.winLine >= 0 && !(g.lcdc & 0x20) && !g.noWinGlitch &&
         (int)g.wx == (pos + 7 > 167 ? 0 : pos + 7)) {
-        /* DMG: with the window switched off, a WX match at push time pushes a single blank pixel */
+        /* DMG: with the window switched off, a WX match at push time pushes a single blank pixel.
+           Only after the window has been drawn in this frame (winLine >= 0); LY==WY alone
+           (wyTrig) is not enough. A real DMG shows no such pixel in the Pokemon Yellow intro,
+           where WX=7 and WY=0 but the window is never switched on (2026-12-22). */
         g.bgC[0] = 0; g.bgA[0] = 0; g.bgN = 1; g.bgH = 0;
     } else if (g.fstep == 3 && g.bgN == 0) {
         for (int p = 0; p < 8; p++) {

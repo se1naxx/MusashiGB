@@ -174,3 +174,50 @@ func TestSGBBorderConfigRoundTrip(t *testing.T) {
 		t.Errorf("loadConfig sgbborder=7 = %d, want 0", loaded.SGBBorder)
 	}
 }
+
+// Empty string settings are written with their comment
+// ("dumpport= # remembered ..."). The loader trims the value first,
+// so it used to read the comment text itself as the value, and the
+// text grew on every save. Empty, already-duplicated, plain, and
+// commented values must all load correctly.
+func TestEmptyValueCommentConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.ini")
+	content := "dumpport= # remembered COM port for the ROM dumper\n" +
+		"dumpsystem=# target system for ROM dumps # target system for ROM dumps\n" +
+		"pad1name= # remembered display name for 1P's controller\n" +
+		"pad2name=Foo #2 # remembered display name for 2P's controller\n"
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	loaded := loadConfig(path)
+	if loaded.DumpPort != "" {
+		t.Errorf("DumpPort = %q, want empty", loaded.DumpPort)
+	}
+	if loaded.DumpSystem != "" {
+		t.Errorf("DumpSystem = %q, want empty", loaded.DumpSystem)
+	}
+	if loaded.Pad1Name != "" {
+		t.Errorf("Pad1Name = %q, want empty", loaded.Pad1Name)
+	}
+	if loaded.Pad2Name != "Foo #2" {
+		t.Errorf("Pad2Name = %q, want %q", loaded.Pad2Name, "Foo #2")
+	}
+	// A plain value with its comment, and a save/load round-trip of
+	// the empty value, must both stay stable.
+	content = "dumpport=COM5 # remembered COM port for the ROM dumper\n" +
+		"dumpsystem=gb # target system for ROM dumps\n"
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	loaded = loadConfig(path)
+	if loaded.DumpPort != "COM5" || loaded.DumpSystem != "gb" {
+		t.Errorf("DumpPort/DumpSystem = %q/%q, want COM5/gb", loaded.DumpPort, loaded.DumpSystem)
+	}
+	saveConfig(path, defaultConfig())
+	loaded = loadConfig(path)
+	if loaded.DumpPort != "" || loaded.DumpSystem != "" || loaded.Pad1Name != "" {
+		t.Errorf("round-trip empty values = %q/%q/%q, want all empty",
+			loaded.DumpPort, loaded.DumpSystem, loaded.Pad1Name)
+	}
+}
