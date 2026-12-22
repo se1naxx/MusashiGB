@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../core/gb.c"
+#include "probe_load.h"
 
 static int fails = 0;
 #define CHECK(cond, ...) do { \
@@ -21,10 +22,8 @@ static int fails = 0;
 
 static int load_rom(const char *path, int hw) {
     static uint8_t buf[0x800000];
-    FILE *f = fopen(path, "rb");
-    if (!f) { printf("cannot open %s\n", path); return 0; }
-    size_t n = fread(buf, 1, sizeof buf, f);
-    fclose(f);
+    size_t n;
+    if (!probe_read_file(path, buf, sizeof buf, &n)) { printf("cannot open %s\n", path); return 0; }
     emu_set_option("boot_anim", 0);
     emu_set_option("hardware", hw);
     if (!emu_load_rom(buf, (uint32_t)n)) { printf("load failed: %s\n", path); return 0; }

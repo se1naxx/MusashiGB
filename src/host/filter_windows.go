@@ -3,7 +3,6 @@
 package main
 
 import (
-	"fmt"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -47,21 +46,7 @@ import (
 // functions it has (the dumper's rule, Claude's correction,
 // 2026-12-05).
 func loadFilterPlugins(dir string) ([]*filterPlugin, []string) {
-	// dllFilesInDir, not filepath.Glob: Go's Glob is case-sensitive
-	// even on Windows, so Glob("filter_*.dll") misses FILTER_X.DLL
-	// (0.8.5).
-	files := dllFilesInDir(dir, "filter_")
-	var out []*filterPlugin
-	var errs []string
-	for _, f := range files {
-		p, err := loadFilterPluginDLL(f)
-		if err != nil {
-			errs = append(errs, filepath.Base(f)+": "+err.Error())
-			continue
-		}
-		out = append(out, p)
-	}
-	return out, errs
+	return loadPluginDLLs(dir, "filter_", loadFilterPluginDLL)
 }
 
 // filterInfoC is the C FilterInfo layout (sdk/filter_plugin.h):
@@ -131,33 +116,14 @@ const filterApiMinSize = 40
 // loadFilterPluginDLL opens one filter plugin DLL and reads its
 // version, info and function table.
 func loadFilterPluginDLL(path string) (*filterPlugin, error) {
-	// Network imports are refused before the DLL is loaded at all:
-	// a DLL that talks to the network must never run inside the
-	// host (pluginimport.go). A file debug/pe cannot read is left
-	// to the normal load path below, which reports it.
-	if lib, err := dllNetworkImport(path); err == nil && lib != "" {
-		return nil, fmt.Errorf("uses network DLL %s", lib)
-	}
-	dll, err := syscall.LoadDLL(path)
+	dll, procs, err := openPluginDLL(path, "filter_api_version", "filter_info", "filter_api")
 	if err != nil {
 		return nil, err
 	}
 	fail := func(format string, args ...interface{}) (*filterPlugin, error) {
-		dll.Release()
-		return nil, fmt.Errorf(format, args...)
+		return pluginFail[filterPlugin](dll, format, args...)
 	}
-	verProc, err := dll.FindProc("filter_api_version")
-	if err != nil {
-		return fail("no filter_api_version")
-	}
-	infoProc, err := dll.FindProc("filter_info")
-	if err != nil {
-		return fail("no filter_info")
-	}
-	apiProc, err := dll.FindProc("filter_api")
-	if err != nil {
-		return fail("no filter_api")
-	}
+	verProc, infoProc, apiProc := procs[0], procs[1], procs[2]
 	ver, _, _ := verProc.Call()
 	if uint32(ver) != filterAPIVersion {
 		return fail("API v%d (host is v%d)", uint32(ver), filterAPIVersion)
@@ -215,9 +181,7 @@ func loadFilterPluginDLL(path string) (*filterPlugin, error) {
 		funcs:       present,
 		api:         apiPtr,
 	}
-	if p.dispName == "" {
-		p.dispName = strings.TrimSuffix(p.name, filepath.Ext(p.name))
-	}
+	p.dispName = pluginDispName(p.dispName, p.name)
 	// variants: "" or NULL means one variant (the name alone).
 	variants := cstr(info.variants)
 	if variants == "" {

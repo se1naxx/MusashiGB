@@ -406,16 +406,6 @@ func TestAttachCartExtForROM(t *testing.T) {
 			builtin:    map[byte]bool{0x01: true, 0x19: true}, // MBC1 / MBC5 built in
 		}
 	}
-	// lastAttach returns the argument of the most recent
-	// emu_cart_attach call, or false when there was none.
-	lastAttach := func(c *fakeCartCore) (uintptr, bool) {
-		for i := len(c.calls) - 1; i >= 0; i-- {
-			if c.calls[i].name == "emu_cart_attach" && len(c.calls[i].args) > 0 {
-				return c.calls[i].args[0], true
-			}
-		}
-		return 0, false
-	}
 
 	// Extension type (0x22): the table is attached.
 	core := newCore(1)
@@ -423,8 +413,8 @@ func TestAttachCartExtForROM(t *testing.T) {
 	if got != ext {
 		t.Fatalf("0x22: got %v, want the extension", got)
 	}
-	if arg, ok := lastAttach(core); !ok || arg != 0x1000 {
-		t.Fatalf("0x22: last attach arg got (%#x, %v), want (0x1000, true)", arg, ok)
+	if arg := lastAttachArg(core.calls); arg != 0x1000 {
+		t.Fatalf("0x22: last attach arg got %#x, want 0x1000", arg)
 	}
 	if note == "" {
 		t.Fatalf("0x22: want a log note, got empty")
@@ -437,8 +427,8 @@ func TestAttachCartExtForROM(t *testing.T) {
 	if got != nil {
 		t.Fatalf("built-in 0x01: got %v, want nil", got)
 	}
-	if arg, ok := lastAttach(core); !ok || arg != 0 {
-		t.Fatalf("built-in 0x01: last attach arg got (%#x, %v), want (0, true)", arg, ok)
+	if arg := lastAttachArg(core.calls); arg != 0 {
+		t.Fatalf("built-in 0x01: last attach arg got %#x, want 0", arg)
 	}
 
 	// Non-built-in type no extension handles (0xFC, Pocket Camera):
@@ -448,8 +438,8 @@ func TestAttachCartExtForROM(t *testing.T) {
 	if got != nil {
 		t.Fatalf("0xFC: got %v, want nil", got)
 	}
-	if arg, ok := lastAttach(core); !ok || arg != 0 {
-		t.Fatalf("0xFC: last attach arg got (%#x, %v), want (0, true)", arg, ok)
+	if arg := lastAttachArg(core.calls); arg != 0 {
+		t.Fatalf("0xFC: last attach arg got %#x, want 0", arg)
 	}
 
 	// Extension type, but the core refuses the table: nothing stays
@@ -459,8 +449,8 @@ func TestAttachCartExtForROM(t *testing.T) {
 	if got != nil {
 		t.Fatalf("refused: got %v, want nil", got)
 	}
-	if arg, ok := lastAttach(core); !ok || arg != 0 {
-		t.Fatalf("refused: last attach arg got (%#x, %v), want (0, true)", arg, ok)
+	if arg := lastAttachArg(core.calls); arg != 0 {
+		t.Fatalf("refused: last attach arg got %#x, want 0", arg)
 	}
 	if note == "" {
 		t.Fatalf("refused: want a log note, got empty")
@@ -472,8 +462,8 @@ func TestAttachCartExtForROM(t *testing.T) {
 	if got != nil {
 		t.Fatalf("short ROM: got %v, want nil", got)
 	}
-	if arg, ok := lastAttach(core); !ok || arg != 0 {
-		t.Fatalf("short ROM: last attach arg got (%#x, %v), want (0, true)", arg, ok)
+	if arg := lastAttachArg(core.calls); arg != 0 {
+		t.Fatalf("short ROM: last attach arg got %#x, want 0", arg)
 	}
 
 	// Nil core: nothing happens, no crash.
@@ -502,53 +492,45 @@ func TestAttachCartExtForROMSwitchExt(t *testing.T) {
 		attachRet:  1,
 		builtin:    map[byte]bool{0x01: true, 0x19: true}, // MBC1 / MBC5 built in
 	}
-	lastAttach := func(c *fakeCartCore) (uintptr, bool) {
-		for i := len(c.calls) - 1; i >= 0; i-- {
-			if c.calls[i].name == "emu_cart_attach" && len(c.calls[i].args) > 0 {
-				return c.calls[i].args[0], true
-			}
-		}
-		return 0, false
-	}
 
 	// $22 ROM: extA attaches.
 	if got, _ := attachCartExtForROM(core, exts, rom(0x22)); got != extA {
 		t.Fatalf("$22: got %v, want extA", got)
 	}
-	if arg, ok := lastAttach(core); !ok || arg != 0x1000 {
-		t.Fatalf("$22: last attach got (%#x, %v), want (0x1000, true)", arg, ok)
+	if arg := lastAttachArg(core.calls); arg != 0x1000 {
+		t.Fatalf("$22: last attach got %#x, want 0x1000", arg)
 	}
 
 	// $EE ROM on the same core: extB attaches (replaces extA).
 	if got, _ := attachCartExtForROM(core, exts, rom(0xEE)); got != extB {
 		t.Fatalf("$EE: got %v, want extB", got)
 	}
-	if arg, ok := lastAttach(core); !ok || arg != 0x2000 {
-		t.Fatalf("$EE: last attach got (%#x, %v), want (0x2000, true)", arg, ok)
+	if arg := lastAttachArg(core.calls); arg != 0x2000 {
+		t.Fatalf("$EE: last attach got %#x, want 0x2000", arg)
 	}
 
 	// $22 ROM again: extA attaches back.
 	if got, _ := attachCartExtForROM(core, exts, rom(0x22)); got != extA {
 		t.Fatalf("$22 again: got %v, want extA", got)
 	}
-	if arg, ok := lastAttach(core); !ok || arg != 0x1000 {
-		t.Fatalf("$22 again: last attach got (%#x, %v), want (0x1000, true)", arg, ok)
+	if arg := lastAttachArg(core.calls); arg != 0x1000 {
+		t.Fatalf("$22 again: last attach got %#x, want 0x1000", arg)
 	}
 
 	// Built-in type: detaches (attach 0).
 	if got, _ := attachCartExtForROM(core, exts, rom(0x01)); got != nil {
 		t.Fatalf("built-in $01: got %v, want nil", got)
 	}
-	if arg, ok := lastAttach(core); !ok || arg != 0 {
-		t.Fatalf("built-in $01: last attach got (%#x, %v), want (0, true)", arg, ok)
+	if arg := lastAttachArg(core.calls); arg != 0 {
+		t.Fatalf("built-in $01: last attach got %#x, want 0", arg)
 	}
 
 	// $EE ROM after the detach: extB attaches again.
 	if got, _ := attachCartExtForROM(core, exts, rom(0xEE)); got != extB {
 		t.Fatalf("$EE after detach: got %v, want extB", got)
 	}
-	if arg, ok := lastAttach(core); !ok || arg != 0x2000 {
-		t.Fatalf("$EE after detach: last attach got (%#x, %v), want (0x2000, true)", arg, ok)
+	if arg := lastAttachArg(core.calls); arg != 0x2000 {
+		t.Fatalf("$EE after detach: last attach got %#x, want 0x2000", arg)
 	}
 }
 

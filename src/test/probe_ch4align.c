@@ -33,6 +33,7 @@
 #include <stdint.h>
 #include <limits.h>
 #include "../core/gb.c"
+#include "probe_load.h"
 
 static int fails = 0;
 static int total = 0;
@@ -44,9 +45,8 @@ static int total = 0;
 
 int main(int argc, char **argv) {
     static uint8_t buf[0x800000];
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { fprintf(stderr, "no rom\n"); return 1; }
-    size_t n = fread(buf, 1, sizeof buf, f); fclose(f);
+    size_t n;
+    if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { fprintf(stderr, "no rom\n"); return 1; }
     long long ticks = argc > 2 ? atoll(argv[2]) : 1074000000LL;
 
     printf("sizeof(GB)=%zu (expect 274808)\n", sizeof(GB));

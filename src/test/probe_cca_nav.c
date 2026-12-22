@@ -7,33 +7,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../core/gb.c"
-
-static void write_ppm(const char *path) {
-    const uint32_t *fb = emu_framebuffer();
-    FILE *f = fopen(path, "wb");
-    if (!f) { printf("cannot write %s\n", path); return; }
-    fprintf(f, "P6\n160 144\n255\n");
-    for (int i = 0; i < 160 * 144; i++) {
-        uint32_t p = fb[i];
-        uint8_t px[3] = { (uint8_t)(p >> 16), (uint8_t)(p >> 8), (uint8_t)p };
-        fwrite(px, 1, 3, f);
-    }
-    fclose(f);
-    printf("wrote %s PC=%04X\n", path, emu_debug_pc());
-}
-
-static void press(uint32_t keys, int frames) {
-    for (int i = 0; i < frames; i++) { emu_set_input(keys); emu_run_frame(); }
-    emu_set_input(0);
-    for (int i = 0; i < 20; i++) { emu_set_input(0); emu_run_frame(); }
-}
+#include "probe_load.h"
+#include "probe_common.h"
 
 int main(int argc, char **argv) {
     static uint8_t buf[0x800000];
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { printf("cannot open %s\n", argv[1]); return 1; }
-    size_t n = fread(buf, 1, sizeof buf, f);
-    fclose(f);
+    size_t n;
+    if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { printf("cannot open %s\n", argv[1]); return 1; }
     emu_set_option("boot_anim", 0);
     emu_set_option("hardware", 0);
     if (!emu_load_rom(buf, (uint32_t)n)) { printf("load failed\n"); return 1; }
@@ -41,7 +21,7 @@ int main(int argc, char **argv) {
 
     /* title -> A to start */
     for (int fr = 0; fr < 600; fr++) { emu_set_input(0); emu_run_frame(); }
-    press(0x10, 10); /* A */
+    probe_press(0x10, 10); /* A */
 
     /* advance intro with A presses until name entry (PC 0x0270-0x027F) */
     int reached = 0;
@@ -56,16 +36,16 @@ int main(int argc, char **argv) {
     }
     if (!reached) { printf("name entry NOT reached\n"); return 1; }
     emu_set_input(0);
-    write_ppm("/tmp/cca/nav_nameentry.ppm");
+    write_ppm_pc("/tmp/cca/nav_nameentry.ppm");
 
     /* navigate to きまり: Right x10 (5 frames each), then A */
-    for (int i = 0; i < 10; i++) press(0x01, 5); /* Right = bit0 */
-    press(0, 30);
-    write_ppm("/tmp/cca/nav_kimari.ppm");
-    press(0x10, 10); /* A to confirm */
-    press(0, 600);
-    write_ppm("/tmp/cca/nav_after_confirm.ppm");
-    press(0, 1200);
-    write_ppm("/tmp/cca/nav_light_scene.ppm");
+    for (int i = 0; i < 10; i++) probe_press(0x01, 5); /* Right = bit0 */
+    probe_press(0, 30);
+    write_ppm_pc("/tmp/cca/nav_kimari.ppm");
+    probe_press(0x10, 10); /* A to confirm */
+    probe_press(0, 600);
+    write_ppm_pc("/tmp/cca/nav_after_confirm.ppm");
+    probe_press(0, 1200);
+    write_ppm_pc("/tmp/cca/nav_light_scene.ppm");
     return 0;
 }

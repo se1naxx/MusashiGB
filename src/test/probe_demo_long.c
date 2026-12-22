@@ -1,18 +1,9 @@
 #include "../core/gb.c"
+#include "probe_ppm.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static void write_ppm(const char *path) {
-    const uint32_t *fb = emu_framebuffer();
-    FILE *o = fopen(path, "wb");
-    if (!o) return;
-    fprintf(o, "P6 160 144 255\n");
-    for (int i = 0; i < 160*144; i++) {
-        uint8_t p[3] = {(uint8_t)(fb[i] >> 16), (uint8_t)(fb[i] >> 8), (uint8_t)fb[i]};
-        fwrite(p, 1, 3, o);
-    }
-    fclose(o);
-}
+static void write_ppm(const char *path) { probe_ppm_space160_silent(path); }
 int main(int argc, char **argv) {
     if (argc < 3) { fprintf(stderr, "usage: probe_demo_long rom outprefix frames\n"); return 1; }
     const char *rom = argv[1]; const char *out = argv[2]; int frames = atoi(argv[3]);

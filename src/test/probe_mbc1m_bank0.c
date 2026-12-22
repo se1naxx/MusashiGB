@@ -28,6 +28,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_rom.h"
 
 static int npass, nfail;
 #define CHECK(c, ...) do { \
@@ -35,13 +36,6 @@ static int npass, nfail;
     else { nfail++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } \
 } while (0)
 
-/* The 48-byte Nintendo logo (Pan Docs). */
-static const uint8_t logo[48] = {
-    0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B, 0x03, 0x73, 0x00, 0x83,
-    0x00, 0x0C, 0x00, 0x0D, 0x00, 0x08, 0x11, 0x1F, 0x88, 0x89, 0x00, 0x0E,
-    0xDC, 0xCC, 0x6E, 0xE6, 0xDD, 0xDD, 0xD9, 0x99, 0xBB, 0xBB, 0x67, 0x63,
-    0x6E, 0x0E, 0xEC, 0xCC, 0xDD, 0xDC, 0x99, 0x9F, 0xBB, 0xB9, 0x33, 0x3E
-};
 
 /* Build a synthetic MBC1 ROM of romBanks 16 KB banks. If mbc1m, put the
    Nintendo logo at 0x40104 too (second game's header). Every bank gets
@@ -50,15 +44,13 @@ static uint8_t *makeRom(int romBanks, int mbc1m, uint32_t *outSize) {
     uint32_t size = (uint32_t)romBanks * 0x4000u;
     uint8_t *r = (uint8_t *)calloc(1, size);
     if (!r) return NULL;
-    memcpy(r + 0x104, logo, 48);
-    if (mbc1m) memcpy(r + 0x40104, logo, 48);
+    memcpy(r + 0x104, probe_nintendo_logo, 48);
+    if (mbc1m) memcpy(r + 0x40104, probe_nintendo_logo, 48);
     r[0x147] = 0x03; /* MBC1+RAM+BATTERY */
     r[0x148] = romBanks == 64 ? 0x06 : 0x05; /* 1 MB / 512 KB */
     r[0x149] = 0x02; /* 8 KB RAM */
     /* Header checksum (Pan Docs): chk = 0; for 0x134..0x14C: chk -= rom[i]+1 */
-    int chk = 0;
-    for (int i = 0x134; i <= 0x14C; i++) chk = chk - r[i] - 1;
-    r[0x14D] = (uint8_t)(chk & 0xFF);
+    probe_fix_header_checksum(r);
     for (int b = 0; b < romBanks; b++) r[(uint32_t)b * 0x4000u] = (uint8_t)b;
     *outSize = size;
     return r;

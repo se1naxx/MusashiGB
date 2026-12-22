@@ -22,20 +22,10 @@ MAP, WMAP = 0x9800, 0x9C00
 def build():
     a = Asm(0x150)
     db = a.db
-    ld_a = lambda n: db(0x3E, n & 0xFF)
-    ldh_w = lambda r: db(0xE0, r)
-    ldh_r = lambda r: db(0xF0, r)
-    st = lambda addr: (db(0xEA), a.dw(addr))
-    lda = lambda addr: (db(0xFA), a.dw(addr))
-    call = lambda n: (db(0xCD), a.ref16(n))
-    jp = lambda n: (db(0xC3), a.ref16(n))
-    jpz = lambda n: (db(0xCA), a.ref16(n))
-    jpnz = lambda n: (db(0xC2), a.ref16(n))
-    ret = lambda: db(0xC9)
-    def ld_hl(v):
-        db(0x21); a.dw(v) if isinstance(v, int) else a.ref16(v)
-    def ld_de(v):
-        db(0x11); a.dw(v) if isinstance(v, int) else a.ref16(v)
+    ld_a, ldh_w, ldh_r = a.ld_a, a.ldh_w, a.ldh_r
+    st, lda, call = a.st, a.lda, a.call
+    jp, jpz, jpnz, ret = a.jp, a.jpz, a.jpnz, a.ret
+    ld_hl, ld_de = a.ld_hl, a.ld_de
     def text(row, col, s, base=MAP):
         ld_hl(base + row * 32 + col); ld_de(s); call('print')
     strings = {}
@@ -226,11 +216,7 @@ def build():
     a.label('sp5'); ldh_w(0x25); ret()
 
     # ---------------- helpers
-    a.label('wait_vblank')
-    a.label('wv1'); ldh_r(LY); db(0xFE, 144); a.rel(0x28, 'wv1')
-    a.label('wv2'); ldh_r(LY); db(0xFE, 144); a.rel(0x20, 'wv2')
-    ret()
-    a.label('print'); db(0x1A, 0xB7, 0xC8, 0x22, 0x13); a.rel(0x18, 'print')
+    a.emit_wait_vblank_print(LY)
     a.label('dec3'); db(0x06, 0)
     a.label('d3h'); db(0xFE, 100); a.rel(0x38, 'd3t'); db(0xD6, 100, 0x04); a.rel(0x18, 'd3h')
     a.label('d3t'); db(0x4F, 0x78, 0xC6, ord('0'), 0x22, 0x79)
@@ -244,27 +230,9 @@ def build():
     return a
 
 def main(path):
-    rom = bytearray(0x8000)
-    rom[0x100:0x104] = bytes((0x00, 0xC3, 0x50, 0x01))
-    rom[0x104:0x134] = bytes.fromhex('CEED6666CC0D000B03730083000C000D0008111F8889000EDCCC6EE6DDDDD999BBBB67636E0EECCCDDDC999FBBB9333E')
-    rom[0x134:0x143] = b'GBEMUCHECK'.ljust(15, b'\0')
-    rom[0x143] = 0x00
-    rom[0x147] = 0x10; rom[0x148] = 0x00; rom[0x149] = 0x02   # MBC3+TIMER+RAM+BATTERY, 8 KB RAM
-    a = build()
-    font_at = 0x2000
-    a.labels['font'] = font_at
-    a.resolve()
-    assert 0x150 + len(a.b) < font_at, len(a.b)
-    rom[0x150:0x150 + len(a.b)] = a.b
     stripe = bytes([0xF0, 0xF0] * 8)                            # tile $60: 4 px dark / 4 px light
-    rom[font_at:font_at + 0x410] = font_tiles() + stripe
-    hc = 0
-    for i in range(0x134, 0x14D): hc = (hc - rom[i] - 1) & 0xFF
-    rom[0x14D] = hc
-    gc = sum(rom) - rom[0x14E] - rom[0x14F]
-    rom[0x14E] = (gc >> 8) & 0xFF; rom[0x14F] = gc & 0xFF
-    open(path, 'wb').write(rom)
-    print('wrote', path, 'code bytes', len(a.b))
+    # MBC3+TIMER+RAM+BATTERY, 8 KB RAM
+    lt.write_rom(path, b'GBEMUCHECK', 0x10, 0x02, 0x2000, build, stripe)
 
 if __name__ == '__main__':
     main(sys.argv[1] if len(sys.argv) > 1 else 'gbemu_check.gb')

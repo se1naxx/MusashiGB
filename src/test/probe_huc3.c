@@ -5,20 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../core/gb.c"
-
-static void write_ppm(const char *path) {
-    const uint32_t *fb = emu_framebuffer();
-    FILE *f = fopen(path, "wb");
-    if (!f) { printf("cannot write %s\n", path); return; }
-    fprintf(f, "P6\n160 144\n255\n");
-    for (int i = 0; i < 160 * 144; i++) {
-        uint32_t p = fb[i];
-        uint8_t px[3] = { (uint8_t)(p >> 16), (uint8_t)(p >> 8), (uint8_t)p };
-        fwrite(px, 1, 3, f);
-    }
-    fclose(f);
-    printf("wrote %s\n", path);
-}
+#include "probe_util.h"
+#include "probe_load.h"
+#include "probe_common.h"
 
 /* count non-white pixels (the game shows a blank white screen when it does not boot) */
 static int nonwhite(void) {
@@ -28,28 +17,11 @@ static int nonwhite(void) {
     return n;
 }
 
-/* HuC3 bus helpers (same protocol as huc3_test.c) */
-static void h3mode(uint8_t m) { busWrite(0x0000, m); }
-static int h3ready(void) { h3mode(0x0D); return busRead(0xA000) & 1; }
-static int h3cmd(int c, int arg) {
-    int n = 0;
-    while (!h3ready()) if (++n > 100000) return -1;
-    h3mode(0x0B); busWrite(0xA000, (uint8_t)((c << 4) | (arg & 0xF)));
-    h3mode(0x0D); busWrite(0xA000, 0xFE);
-    n = 0;
-    while (!h3ready()) { emu_run_slice(64); if (++n > 100000) return -2; }
-    h3mode(0x0C); return busRead(0xA000) & 0x7F;
-}
-static void h3setAddr(int a) { h3cmd(4, a & 0xF); h3cmd(5, (a >> 4) & 0xF); }
-static int h3readNib(void) { return h3cmd(1, 0) & 0x0F; }
-static int h3read3(int a) { h3setAddr(a); int v = h3readNib(); v |= h3readNib() << 4; v |= h3readNib() << 8; return v; }
 
 int main(int argc, char **argv) {
     static uint8_t buf[0x800000];
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { printf("cannot open %s\n", argv[1]); return 1; }
-    size_t n = fread(buf, 1, sizeof buf, f);
-    fclose(f);
+    size_t n;
+    if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { printf("cannot open %s\n", argv[1]); return 1; }
     emu_set_option("boot_anim", 0);
     emu_set_option("hardware", 0);
     emu_set_time(1764860000);

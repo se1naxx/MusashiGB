@@ -10,20 +10,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../core/gb.c"
+#include "probe_util.h"
+#include "probe_load.h"
 
-static int nz(const void *p, size_t n) {
-    const uint8_t *b = (const uint8_t *)p;
-    int c = 0;
-    for (size_t i = 0; i < n; i++) if (b[i]) c++;
-    return c;
-}
+static int nz(const void *p, size_t n) { return probe_nz_count(p, n); }
 
 int main(int argc, char **argv) {
     static uint8_t buf[0x800000];
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { printf("cannot open %s\n", argv[1]); return 1; }
-    size_t n = fread(buf, 1, sizeof buf, f);
-    fclose(f);
+    size_t n;
+    if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { printf("cannot open %s\n", argv[1]); return 1; }
     int maxframes = argc > 2 ? atoi(argv[2]) : 7200;
     int interval = argc > 3 ? atoi(argv[3]) : 300;
     emu_set_option("boot_anim", 0);

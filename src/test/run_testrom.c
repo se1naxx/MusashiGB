@@ -39,6 +39,8 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_load.h"
+#include "probe_ppm.h"
 
 #define W 160
 #define H 144
@@ -183,11 +185,9 @@ static int shade_acid2(uint32_t px) {
  * kind: 0 = mealybug (RGB nearest), 1 = acid2 (luminance).
  * Returns diff pixel count, or -1 if the map cannot be loaded. */
 static int compare_shades(const char *path, int kind) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return -1;
     static uint8_t want[TOTAL];
-    size_t n = fread(want, 1, TOTAL, f);
-    fclose(f);
+    size_t n;
+    if (!probe_read_file(path, want, TOTAL, &n)) return -1;
     if (n != TOTAL) return -1;
     const uint32_t *fb = emu_framebuffer();
     int diff = 0;
@@ -198,19 +198,7 @@ static int compare_shades(const char *path, int kind) {
     return diff;
 }
 
-static void write_ppm(const char *path) {
-    const uint32_t *fb = emu_framebuffer();
-    FILE *o = fopen(path, "wb");
-    if (!o) return;
-    /* Core Phase 8 Stage 3: the frame is 256x224 in SGB mode. */
-    int w = emu_width(), h = emu_height();
-    fprintf(o, "P6 %d %d 255\n", w, h);
-    for (int i = 0; i < w * h; i++) {
-        uint8_t p[3] = {fb[i] >> 16, fb[i] >> 8, fb[i]};
-        fwrite(p, 1, 3, o);
-    }
-    fclose(o);
-}
+static void write_ppm(const char *path) { probe_ppm_space_wh_silent(path); }
 
 /* ---------------- one ROM run ---------------- */
 
@@ -221,10 +209,8 @@ typedef struct {
 } RunResult;
 
 static int load_rom_file(const char *path, uint8_t *buf, size_t cap, int model) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
-    size_t n = fread(buf, 1, cap, f);
-    fclose(f);
+    size_t n;
+    if (!probe_read_file(path, buf, cap, &n)) return 0;
     if (n < 0x150) return 0;
     if (model == 1) buf[0x143] = 0;       /* DMG */
     else if (model == 2) buf[0x143] = 0x80; /* CGB */

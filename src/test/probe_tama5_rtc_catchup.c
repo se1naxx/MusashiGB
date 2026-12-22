@@ -12,6 +12,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_load.h"
 
 static void print_timer(const char *tag) {
     /* g.ram[32..47] is the timer page: sec1,sec10,min1,min10,hour1,hour10,
@@ -37,17 +38,15 @@ int main(int argc, char **argv) {
     static uint8_t buf[0x800000];
     static uint8_t sav[256];
     static uint8_t out[256];
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { fprintf(stderr, "no rom\n"); return 1; }
-    size_t n = fread(buf, 1, sizeof buf, f); fclose(f);
+    size_t n;
+    if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { fprintf(stderr, "no rom\n"); return 1; }
     const int64_t T0 = 1796000000LL; /* fixed host time */
     emu_set_option("boot_anim", 0);
     emu_set_time(T0);
     emu_load_rom(buf, (uint32_t)n);
     if (argc > 2 && strcmp(argv[2], "-") != 0) {
-        FILE *s = fopen(argv[2], "rb");
-        if (!s) { fprintf(stderr, "no sav\n"); return 1; }
-        size_t sn = fread(sav, 1, sizeof sav, s); fclose(s);
+        size_t sn;
+        if (!probe_read_file(argv[2], sav, sizeof sav, &sn)) { fprintf(stderr, "no sav\n"); return 1; }
         printf("sav loaded: %zu bytes, sram_load=%d sram_size=%u\n",
                sn, emu_sram_load(sav, (uint32_t)sn), emu_sram_size());
     } else {

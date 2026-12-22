@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"unsafe"
 )
 
 // ROM sidebar (0.8.7 fix14).
@@ -63,13 +62,8 @@ func romSidebarOffset() int {
 // romSidebarCreate builds the sidebar controls. Called once from
 // createWindow, after the main window exists.
 func romSidebarCreate() {
-	hinst, _, _ := pGetModuleHandleW.Call(0)
 	mk := func(cls, text string, style uintptr, x, y, w, h, id int) uintptr {
-		hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16(cls))),
-			uintptr(unsafe.Pointer(u16(text))), style,
-			uintptr(x), uintptr(y), uintptr(w), uintptr(h),
-			app.hwnd, uintptr(id), hinst, 0)
-		return hwnd
+		return makeCtl(app.hwnd, cls, u16(text), style, x, y, w, h, id)
 	}
 	// The collapse button floats at the top-left (YouTube's hamburger
 	// spot); the list fills the rest of the sidebar below it.
@@ -112,13 +106,7 @@ func layoutRomSidebar() {
 	}
 	_, ch := clientSize()
 	vis := romSidebarVisible()
-	show := func(h uintptr, v bool) {
-		cmd := uintptr(SW_HIDE)
-		if v {
-			cmd = uintptr(SW_SHOW)
-		}
-		pShowWindow.Call(h, cmd)
-	}
+	show := showCtl
 	show(app.romSideList, vis)
 	show(app.romSideCollapse, vis)
 	show(app.romSidePrev, vis)
@@ -281,7 +269,7 @@ func romSidebarShowPage() {
 	start, end := romSidePageRange(app.romSideCur, app.romSideSize, len(app.romSidePaths))
 	sendMsg(app.romSideList, LB_RESETCONTENT, 0, 0)
 	for i := start; i < end; i++ {
-		sendMsg(app.romSideList, LB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(app.romSideLabels[i]))))
+		addString(app.romSideList, LB_ADDSTRING, app.romSideLabels[i])
 	}
 	if app.romSideSel != "" {
 		for i := start; i < end; i++ {

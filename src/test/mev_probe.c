@@ -8,16 +8,15 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_load.h"
 
 static uint8_t buf[0x800000];
 
 int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: mev_probe <rom.gb> [maxframes]\n"); return 2; }
     int maxframes = argc >= 3 ? atoi(argv[2]) : 600;
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { fprintf(stderr, "cannot open %s\n", argv[1]); return 2; }
-    size_t n = fread(buf, 1, sizeof buf, f);
-    fclose(f);
+    size_t n;
+    if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { fprintf(stderr, "cannot open %s\n", argv[1]); return 2; }
     if (n < 0x150) { fprintf(stderr, "ROM too small\n"); return 2; }
 
     emu_set_option("boot_anim", 0);

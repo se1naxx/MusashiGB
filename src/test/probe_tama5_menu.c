@@ -16,15 +16,11 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_util.h"
+#include "probe_ppm.h"
+#include "probe_load.h"
 
-static uint32_t fbhash(void) {
-    const uint32_t *fb = emu_framebuffer();
-    int w = emu_width();
-    int h = (w == 256) ? 224 : 144;
-    uint32_t x = 2166136261u;
-    for (int i = 0; i < w * h; i++) { x ^= fb[i]; x *= 16777619u; }
-    return x;
-}
+static uint32_t fbhash(void) { return probe_fbhash(); }
 
 static void print_timer(void) {
     uint8_t *t = &g.ram[32];
@@ -34,20 +30,11 @@ static void print_timer(void) {
 }
 
 static void dump_ppm(int fr, const char *tag) {
-    const uint32_t *fb = emu_framebuffer();
     int w = emu_width();
     int h = (w == 256) ? 224 : 144;
     char path[160];
     snprintf(path, sizeof path, "/tmp/menu_%s_f%04d.ppm", tag, fr);
-    FILE *p = fopen(path, "wb");
-    if (!p) return;
-    fprintf(p, "P6\n%d %d\n255\n", w, h);
-    for (int i = 0; i < w * h; i++) {
-        uint32_t c = fb[i];
-        uint8_t px[3] = {(uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c};
-        fwrite(px, 1, 3, p);
-    }
-    fclose(p);
+    if (!probe_ppm_nl_wh_silent(path, w, h)) return;
     printf("F%-5d PPM %s\n", fr, path);
     fflush(stdout);
 }
@@ -55,9 +42,8 @@ static void dump_ppm(int fr, const char *tag) {
 int main(int argc, char **argv) {
     static uint8_t buf[0x800000];
     static uint8_t sav[256];
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { fprintf(stderr, "no rom\n"); return 1; }
-    size_t n = fread(buf, 1, sizeof buf, f); fclose(f);
+    size_t n;
+    if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { fprintf(stderr, "no rom\n"); return 1; }
     int64_t ht = argc > 3 ? atoll(argv[3]) : 0;
     int frames = argc > 4 ? atoi(argv[4]) : 1200;
     int presses[64]; int npress = 0;
@@ -69,9 +55,8 @@ int main(int argc, char **argv) {
     if (ht > 0) emu_set_time(ht);
     emu_load_rom(buf, (uint32_t)n);
     if (argc > 2 && strcmp(argv[2], "-") != 0) {
-        FILE *s = fopen(argv[2], "rb");
-        if (!s) { fprintf(stderr, "no sav\n"); return 1; }
-        size_t sn = fread(sav, 1, sizeof sav, s); fclose(s);
+        size_t sn;
+        if (!probe_read_file(argv[2], sav, sizeof sav, &sn)) { fprintf(stderr, "no sav\n"); return 1; }
         printf("sav loaded: %zu bytes, sram_load=%d sram_size=%u\n",
                sn, emu_sram_load(sav, (uint32_t)sn), emu_sram_size());
     } else {

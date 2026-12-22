@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_load.h"
 
 static void screen_text(void) {
     int mapBase = (g.lcdc & 8) ? 0x1C00 : 0x1800;
@@ -23,9 +24,8 @@ static void screen_text(void) {
 
 int main(int argc, char **argv) {
     static uint8_t buf[0x800000];
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { fprintf(stderr, "no rom\n"); return 1; }
-    size_t n = fread(buf, 1, sizeof buf, f); fclose(f);
+    size_t n;
+    if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { fprintf(stderr, "no rom\n"); return 1; }
     int maxframes = atoi(argv[2]);
     emu_set_option("boot_anim", 0);
     emu_load_rom(buf, (uint32_t)n);

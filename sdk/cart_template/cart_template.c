@@ -119,7 +119,9 @@ static const EmuCartApi api = {
     tRamPeek,   /* ramPeek */
     0,          /* tick    */
     0,          /* input   */
-    0           /* rumble  */
+    0,          /* rumble  */
+    0, 0, 0     /* wantReset / setMap / romRead: appended 2026-12-18,
+                   optional; 0 = not provided (see emu_cart.h) */
 };
 
 EXPORT uint32_t cart_api_version(void) { return EMU_CART_API_VERSION; }

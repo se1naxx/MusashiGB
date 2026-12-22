@@ -4,7 +4,6 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -114,37 +113,22 @@ func (p *Plugin) Release() {
 }
 
 func loadPlugins(dir string) ([]*Plugin, []string) {
-	var out []*Plugin
-	var errs []string
-	// dllFilesInDir, not filepath.Glob: Go's Glob is case-sensitive
-	// even on Windows, so Glob("*.dll") misses Dumper_Fake.DLL and
-	// GB.DLL. The extension skip below (isExtensionDLLName) now
-	// actually sees uppercase names instead of the glob hiding them
-	// (0.8.5).
-	files := dllFilesInDir(dir, "")
-	for _, f := range files {
-		// Cartridge and dumper extension DLLs (cart_*.dll /
-		// dumper_*.dll) are not emulation cores: they are loaded by
-		// loadCartExts (cart API v1) and loadDumperPlugins (dumper
-		// API v1), so skip them here instead of logging a "not a
-		// plugin" error for each one on every startup. The match is
-		// case-insensitive (isExtensionDLLName): Windows file names
-		// are case-insensitive, so Dumper_Fake.DLL is a dumper
-		// plugin too. A refused extension (bad version, missing
-		// export, not a DLL at all) is still skipped here — its
-		// loader logs the reason — so a stray DLL never breaks the
-		// host (robustness, 0.8.3).
-		if isExtensionDLLName(filepath.Base(f)) || isMuppiDLLName(filepath.Base(f)) {
-			continue // muppi.dll is a tool: loadMuppiTool loads it
-		}
-		p, err := openPlugin(f)
-		if err != nil {
-			errs = append(errs, filepath.Base(f)+": "+err.Error())
-			continue
-		}
-		out = append(out, p)
+	// Cartridge and dumper extension DLLs (cart_*.dll /
+	// dumper_*.dll) are not emulation cores: they are loaded by
+	// loadCartExts (cart API v1) and loadDumperPlugins (dumper
+	// API v1), so skip them here instead of logging a "not a
+	// plugin" error for each one on every startup. The match is
+	// case-insensitive (isExtensionDLLName): Windows file names
+	// are case-insensitive, so Dumper_Fake.DLL is a dumper
+	// plugin too. A refused extension (bad version, missing
+	// export, not a DLL at all) is still skipped here — its
+	// loader logs the reason — so a stray DLL never breaks the
+	// host (robustness, 0.8.3). muppi.dll is a tool:
+	// loadMuppiTool loads it.
+	skip := func(name string) bool {
+		return isExtensionDLLName(name) || isMuppiDLLName(name)
 	}
-	return out, errs
+	return loadPluginDLLsSkip(dir, "", skip, openPlugin)
 }
 
 func pluginFor(plugins []*Plugin, ext string) *Plugin {

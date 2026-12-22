@@ -5,8 +5,6 @@ package main
 import (
 	"fmt"
 	"strings"
-	"syscall"
-	"unsafe"
 )
 
 // UI Phase 6: live audio log (diagnostic). A modeless window, like the
@@ -105,38 +103,8 @@ func alogFreqHz(freq int) int {
 	return 131072 / (2048 - freq)
 }
 
-func registerAudioLogClass() {
-	if alogWinClassRegistered {
-		return
-	}
-	hinst, _, _ := pGetModuleHandleW.Call(0)
-	icon, _, _ := pLoadIconW.Call(0, 32512)
-	cursor, _, _ := pLoadCursorW.Call(0, 32512)
-	brush, _, _ := pGetStockObject.Call(16) // COLOR_BTNFACE+1
-	wc := WNDCLASSEXW{
-		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
-		Style:         3,
-		LpfnWndProc:   syscall.NewCallback(audioLogWndProc),
-		HInstance:     hinst,
-		HIcon:         icon,
-		HCursor:       cursor,
-		HbrBackground: brush,
-		LpszClassName: u16("MusashiGBAudioLogWindow"),
-		HIconSm:       icon,
-	}
-	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-	alogWinClassRegistered = true
-}
-
 func alogMakeCtl(cls, text string, style uint32, x, y, w, h, id int) uintptr {
-	hinst, _, _ := pGetModuleHandleW.Call(0)
-	c, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16(cls))),
-		uintptr(unsafe.Pointer(u16(text))), uintptr(WS_CHILD|WS_VISIBLE|style),
-		uintptr(x), uintptr(y), uintptr(w), uintptr(h), alog.hwnd, uintptr(id), hinst, 0)
-	if c != 0 && alog.font != 0 {
-		sendMsg(c, WM_SETFONT, alog.font, 1)
-	}
-	return c
+	return makeCtlFont(alog.hwnd, cls, u16(text), uintptr(WS_CHILD|WS_VISIBLE|style), x, y, w, h, id, alog.font)
 }
 
 // openAudioLog shows the modeless audio log window (or brings it to
@@ -146,37 +114,16 @@ func openAudioLog() {
 	if app.core == nil {
 		return
 	}
-	registerAudioLogClass()
+	ensureDialogClass(&alogWinClassRegistered, "MusashiGBAudioLogWindow", audioLogWndProc)
 	if alog.hwnd != 0 {
-		pShowWindow.Call(alog.hwnd, SW_SHOW)
-		pSetForegroundWindow.Call(alog.hwnd)
+		bringToFront(alog.hwnd)
 		return
 	}
 	// Fixed-width font for the state view and the log list.
-	alog.font, _, _ = pCreateFontW.Call(uintptr(uint32(0xFFFFFFF0)), 0, 0, 0, FW_NORMAL,
-		0, 0, 0, SHIFTJIS_CHARSET, 0, 0, 0, FIXED_PITCH|FF_MODERN,
-		uintptr(unsafe.Pointer(u16("MS Gothic"))))
-	hinst, _, _ := pGetModuleHandleW.Call(0)
+	alog.font = monoFont()
 	// Client 620x480: state view on top, log list in the middle,
 	// Clear / Close buttons at the bottom.
-	r := RECT{0, 0, 620, 480}
-	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&r)), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 0, 0)
-	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
-	// Centre on the main window.
-	var mr RECT
-	pGetWindowRect.Call(app.hwnd, uintptr(unsafe.Pointer(&mr)))
-	x := int(mr.Left) + (int(mr.Right-mr.Left)-w)/2
-	y := int(mr.Top) + (int(mr.Bottom-mr.Top)-h)/2
-	if x < 0 {
-		x = 0
-	}
-	if y < 0 {
-		y = 0
-	}
-	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("MusashiGBAudioLogWindow"))),
-		uintptr(unsafe.Pointer(u16(L("音声ログ — MusashiGB")))),
-		WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_VISIBLE, uintptr(x), uintptr(y), uintptr(w), uintptr(h),
-		app.hwnd, 0, hinst, 0)
+	hwnd := createDialog(app.hwnd, "MusashiGBAudioLogWindow", L("音声ログ — MusashiGB"), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 620, 480)
 	if hwnd == 0 {
 		return
 	}
@@ -300,8 +247,21 @@ func alogAddLine(line string) {
 		sendMsg(alog.list, LB_DELETESTRING, 0, 0)
 		n--
 	}
-	sendMsg(alog.list, LB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(line))))
+	addString(alog.list, LB_ADDSTRING, line)
 	sendMsg(alog.list, LB_SETTOPINDEX, uintptr(n), 0)
+}
+
+// nrDiffLines formats the NR register changes between snap and
+// cur. Pure: the snapshot state itself is NOT shared between the
+// audio log window keeps its own snapshot (dedup trial 2026-12-21).
+func nrDiffLines(snap, cur []byte, frame uint64) []string {
+	var lines []string
+	for i, a := range alogNRAddrs {
+		if cur[i] != snap[i] {
+			lines = append(lines, fmt.Sprintf("F%d %04X %02X->%02X", frame, a, snap[i], cur[i]))
+		}
+	}
+	return lines
 }
 
 // audioLogRefresh updates the live display (called once per main-loop
@@ -322,12 +282,10 @@ func audioLogRefresh() {
 		alog.snap = cur
 		alog.seeded = true
 	} else {
-		for i, a := range alogNRAddrs {
-			if cur[i] != alog.snap[i] {
-				alogAddLine(fmt.Sprintf("F%d %04X %02X->%02X", alog.frame, a, alog.snap[i], cur[i]))
-				alog.snap[i] = cur[i]
-			}
+		for _, line := range nrDiffLines(alog.snap, cur, alog.frame) {
+			alogAddLine(line)
 		}
+		copy(alog.snap, cur)
 	}
 	text := alogStateText()
 	if text != alog.stateText {

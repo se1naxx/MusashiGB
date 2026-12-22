@@ -84,6 +84,18 @@ func muppiListSlots(flash, mapData []byte) ([]muppiSlotInfo, error) {
 	return out, nil
 }
 
+// fillFF erases a range to 0xFF (the flash erased state).
+func fillFF(b []byte) {
+	for i := range b {
+		b[i] = 0xFF
+	}
+}
+
+// rangesOverlap reports whether [a, a+an) and [b, b+bn) overlap.
+func rangesOverlap(a, an, b, bn int) bool {
+	return a < b+bn && b < a+an
+}
+
 func allFF(b []byte) bool {
 	for _, v := range b {
 		if v != 0xFF {
@@ -132,34 +144,24 @@ func muppiPlanDelete(flash, sav, mapData []byte, slot int, clearSave bool, saveO
 		if s.slot == slot {
 			continue
 		}
-		if s.firstBlock < target.firstBlock+target.blockCount && target.firstBlock < s.firstBlock+s.blockCount {
+		if rangesOverlap(s.firstBlock, s.blockCount, target.firstBlock, target.blockCount) {
 			return nil, fmt.Errorf("欄%dと欄%dの場所が重なっています。削除計画を作りません", slot, s.slot)
 		}
 	}
 	plan := &muppiDeletePlan{slot: slot, eraseMap: true, clearSave: clearSave}
 	plan.newFlash = append([]byte(nil), flash...)
 	dirOff := int(muppiDirBase + muppiDirSlotSz*uint32(slot))
-	for i := range plan.newFlash[dirOff : dirOff+muppiDirSlotSz] {
-		plan.newFlash[dirOff+i] = 0xFF
-	}
-	for b := target.firstBlock; b < target.firstBlock+target.blockCount; b++ {
-		for i := range plan.newFlash[b*muppiWBlock : (b+1)*muppiWBlock] {
-			plan.newFlash[b*muppiWBlock+i] = 0xFF
-		}
-	}
+	fillFF(plan.newFlash[dirOff : dirOff+muppiDirSlotSz])
+	fillFF(plan.newFlash[target.firstBlock*muppiWBlock : (target.firstBlock+target.blockCount)*muppiWBlock])
 	plan.newMap = append([]byte(nil), mapData...)
-	for i := 0; i < 3; i++ {
-		plan.newMap[slot*3+i] = 0xFF
-	}
+	fillFF(plan.newMap[slot*3 : slot*3+3])
 	plan.newSav = append([]byte(nil), sav...)
 	if clearSave {
 		if saveLen <= 0 || saveOff < 0 || saveOff%0x2000 != 0 || saveLen%0x2000 != 0 ||
 			saveOff+saveLen > len(sav) {
 			return nil, errors.New("セーブを消す範囲は8KB単位で指定してください")
 		}
-		for i := range plan.newSav[saveOff : saveOff+saveLen] {
-			plan.newSav[saveOff+i] = 0xFF
-		}
+		fillFF(plan.newSav[saveOff : saveOff+saveLen])
 	}
 	plan.eraseSectors = muppiEraseSectors(flash, plan.newFlash)
 	if err := muppiCheckDeleteInvariants(flash, mapData, plan); err != nil {
@@ -311,7 +313,7 @@ func muppiCheckUnregisteredRange(flash, sav, mapData []byte, first, count int) (
 		return nil, err
 	}
 	for _, s := range slots {
-		if first < s.firstBlock+s.blockCount && s.firstBlock < first+count {
+		if rangesOverlap(first, count, s.firstBlock, s.blockCount) {
 			return nil, fmt.Errorf("ブロック%dから%dブロックは、登録済みの欄%dと重なっています。受け付けません", first, count, s.slot)
 		}
 	}
@@ -329,9 +331,7 @@ func muppiPlanDeleteUnregistered(flash, sav, mapData []byte, first, count int) (
 	}
 	plan := &muppiDeletePlan{slot: 0}
 	plan.newFlash = append([]byte(nil), flash...)
-	for i := first * muppiWBlock; i < (first+count)*muppiWBlock; i++ {
-		plan.newFlash[i] = 0xFF
-	}
+	fillFF(plan.newFlash[first*muppiWBlock : (first+count)*muppiWBlock])
 	plan.newMap = append([]byte(nil), mapData...)
 	plan.newSav = append([]byte(nil), sav...)
 	plan.eraseSectors = muppiEraseSectors(flash, plan.newFlash)
@@ -407,7 +407,7 @@ func muppiPlanReplaceUnregistered(flash, sav, mapData []byte, sub *muppiWritePla
 			e := mapData[s.slot*3 : s.slot*3+3]
 			if _, u := muppiEntrySaveCode(e); u > 0 {
 				o := int(e[2]) / 4
-				if ramOff < o+u && o < ramOff+units {
+				if rangesOverlap(ramOff, units, o, u) {
 					return nil, fmt.Errorf("新しいROMのセーブの場所が欄%dと重なっています", s.slot)
 				}
 			}
@@ -415,9 +415,7 @@ func muppiPlanReplaceUnregistered(flash, sav, mapData []byte, sub *muppiWritePla
 	}
 	plan := &muppiDeletePlan{slot: slot, eraseMap: true}
 	plan.newFlash = append([]byte(nil), flash...)
-	for i := int(sub.firstBlock) * muppiWBlock; i < int(sub.firstBlock+sub.blockCount)*muppiWBlock; i++ {
-		plan.newFlash[i] = 0xFF
-	}
+	fillFF(plan.newFlash[int(sub.firstBlock)*muppiWBlock : int(sub.firstBlock+sub.blockCount)*muppiWBlock])
 	copy(plan.newFlash[int(sub.firstBlock)*muppiWBlock:], sub.data)
 	copy(plan.newFlash[dirOff:], sub.dirRecord)
 	plan.newMap = append([]byte(nil), mapData...)
@@ -451,9 +449,7 @@ const muppiKioskID = "MUPPI"
 func muppiStampMap(m []byte, now time.Time, kiosk string) {
 	ts := now.Format("02/01/200615:04:05")
 	copy(m[0x54:0x66], ts)
-	for i := 0x66; i < 0x6E; i++ {
-		m[i] = 0xFF
-	}
+	fillFF(m[0x66:0x6E])
 	if len(kiosk) > 8 {
 		kiosk = kiosk[:8]
 	}
@@ -675,22 +671,9 @@ func muppiKeepMenu(flash, mapData []byte, dir string, now time.Time) (string, er
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	base := ""
-	for i := 1; ; i++ {
-		name := "gbmem-menu-" + now.Format("20060102-150405")
-		if i > 1 {
-			name += fmt.Sprintf("-%d", i)
-		}
-		cand := filepath.Join(dir, name)
-		if _, err := os.Stat(cand + ".gb"); os.IsNotExist(err) {
-			if _, err := os.Stat(cand + ".map"); os.IsNotExist(err) {
-				base = cand
-				break
-			}
-		}
-		if i > 99 {
-			return "", errors.New("メニュー保管のファイル名を決められませんでした")
-		}
+	base, ok := muppiFreshBase(dir, "gbmem-menu-", []string{".gb", ".map"}, now)
+	if !ok {
+		return "", errors.New("メニュー保管のファイル名を決められませんでした")
 	}
 	if err := muppiWriteBackupFile(base+".gb", flash[:muppiWBlock]); err != nil {
 		return "", err

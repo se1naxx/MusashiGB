@@ -6,20 +6,12 @@
  * produced with the (v<<3)|(v>>2) expansion (see README.md), which is
  * exactly what the core emits when colorCorrection == 0. */
 #include "../core/gb.c"
+#include "probe_load.h"
 #include <stdio.h>
 #include <stdlib.h>
 
 static uint8_t *readFile(const char *p, size_t *n) {
-    FILE *f = fopen(p, "rb");
-    if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    long s = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    uint8_t *b = malloc(s);
-    if (fread(b, 1, s, f) != (size_t)s) { fclose(f); free(b); return NULL; }
-    fclose(f);
-    *n = (size_t)s;
-    return b;
+    return probe_read_file_malloc(p, n, 0);
 }
 
 int main(int argc, char **argv) {

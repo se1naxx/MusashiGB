@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "../core/gb.c"
+#include "probe_load.h"
 
 static void dump_tilemap_text(void) {
     int mapBase = (g.lcdc & 8) ? 0x1C00 : 0x1800;
@@ -32,10 +33,8 @@ static void dump_tilemap_text(void) {
 
 int main(int argc, char **argv) {
     static uint8_t buf[0x800000];
-    FILE *f = fopen(argv[1], "rb");
-    if (!f) { printf("NOFILE\n"); return 1; }
-    size_t n = fread(buf, 1, sizeof buf, f);
-    fclose(f);
+    size_t n;
+    if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { printf("NOFILE\n"); return 1; }
     int cgb = (argc > 2 && !strcmp(argv[2], "CGB"));
     if (cgb) buf[0x143] = 0x80;
     else buf[0x143] = 0x00;

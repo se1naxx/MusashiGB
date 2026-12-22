@@ -788,29 +788,6 @@ const (
 	idPadFuncBase = 210 // first function button id (210..217, one per row)
 )
 
-func registerPadClass() {
-	if padWinClassRegistered {
-		return
-	}
-	hinst, _, _ := pGetModuleHandleW.Call(0)
-	icon, _, _ := pLoadIconW.Call(0, 32512)
-	cursor, _, _ := pLoadCursorW.Call(0, 32512)
-	brush, _, _ := pGetStockObject.Call(16) // COLOR_BTNFACE+1: standard dialog background
-	wc := WNDCLASSEXW{
-		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
-		Style:         3,
-		LpfnWndProc:   syscall.NewCallback(padWndProc),
-		HInstance:     hinst,
-		HIcon:         icon,
-		HCursor:       cursor,
-		HbrBackground: brush,
-		LpszClassName: u16("MusashiGBPadWindow"),
-		HIconSm:       icon,
-	}
-	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-	padWinClassRegistered = true
-}
-
 // openPadSettingsWindow opens the unified input settings dialog for a
 // player (1 or 2). If it is already open it switches to that player,
 // refreshes, and is brought to the front.
@@ -840,69 +817,35 @@ func openPadSettingsWindow(player int) {
 		pSetForegroundWindow.Call(app.padWin)
 		return
 	}
-	registerPadClass()
-	hinst, _, _ := pGetModuleHandleW.Call(0)
-	r := RECT{0, 0, 460, 416}
-	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&r)), WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 0, 0)
-	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
-	var mr RECT
-	pGetWindowRect.Call(app.hwnd, uintptr(unsafe.Pointer(&mr)))
-	x := int(mr.Left) + (int(mr.Right-mr.Left)-w)/2
-	y := int(mr.Top) + (int(mr.Bottom-mr.Top)-h)/2
-	if x < 0 {
-		x = 0
-	}
-	if y < 0 {
-		y = 0
-	}
+	ensureDialogClass(&padWinClassRegistered, "MusashiGBPadWindow", padWndProc)
 	app.padDlgPlayer = player
-	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("MusashiGBPadWindow"))),
-		uintptr(unsafe.Pointer(u16(""))),
-		WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_VISIBLE, uintptr(x), uintptr(y), uintptr(w), uintptr(h),
-		app.hwnd, 0, hinst, 0)
+	hwnd := createDialog(app.hwnd, "MusashiGBPadWindow", "", WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX, 460, 416)
 	if hwnd == 0 {
 		return
 	}
 	app.padWin = hwnd
-	app.padP1Label, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(""))), WS_CHILD|WS_VISIBLE, 12, 10, 436, 16, hwnd, 0, hinst, 0)
-	app.padP2Label, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(""))), WS_CHILD|WS_VISIBLE, 12, 30, 436, 16, hwnd, 0, hinst, 0)
-	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(L("使用機器:")))), WS_CHILD|WS_VISIBLE, 12, 56, 60, 16, hwnd, 0, hinst, 0)
-	app.padDevCombo, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("COMBOBOX"))),
-		0, WS_CHILD|WS_VISIBLE|WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL,
-		76, 52, 300, 150, hwnd, uintptr(idPadDevCombo), hinst, 0)
-	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("更新")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-		384, 52, 64, 24, hwnd, uintptr(idPadRefresh), hinst, 0)
-	app.padHint, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(L("機器を選ぶとこのプレイヤーに割り当てられます")))), WS_CHILD|WS_VISIBLE, 12, 82, 436, 16, hwnd, 0, hinst, 0)
-	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(L("ボタンの割り当て")))), WS_CHILD|WS_VISIBLE, 12, 106, 436, 16, hwnd, 0, hinst, 0)
+	app.padP1Label = makeCtl(hwnd, "STATIC", u16(""), WS_CHILD|WS_VISIBLE, 12, 10, 436, 16, 0)
+	app.padP2Label = makeCtl(hwnd, "STATIC", u16(""), WS_CHILD|WS_VISIBLE, 12, 30, 436, 16, 0)
+	makeCtl(hwnd, "STATIC", u16(L("使用機器:")), WS_CHILD|WS_VISIBLE, 12, 56, 60, 16, 0)
+	app.padDevCombo = makeCtl(hwnd, "COMBOBOX", nil, WS_CHILD|WS_VISIBLE|WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL, 76, 52, 300, 150, idPadDevCombo)
+	makeCtl(hwnd, "BUTTON", u16(L("更新")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 384, 52, 64, 24, idPadRefresh)
+	app.padHint = makeCtl(hwnd, "STATIC", u16(L("機器を選ぶとこのプレイヤーに割り当てられます")), WS_CHILD|WS_VISIBLE, 12, 82, 436, 16, 0)
+	makeCtl(hwnd, "STATIC", u16(L("ボタンの割り当て")), WS_CHILD|WS_VISIBLE, 12, 106, 436, 16, 0)
 	for r := 0; r < 8; r++ {
 		bit := bindOrder[r]
 		y := 126 + r*28
-		_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-			uintptr(unsafe.Pointer(u16(L(bindNames[bit])))), WS_CHILD|WS_VISIBLE, 12, uintptr(y+2), 60, 16, hwnd, 0, hinst, 0)
+		makeCtl(hwnd, "STATIC", u16(L(bindNames[bit])), WS_CHILD|WS_VISIBLE, 12, y+2, 60, 16, 0)
 		// A button (not a select box): its text is the assigned
 		// source, and clicking it starts waiting for a pad button
 		// press. A select box would show a dropdown arrow and
 		// technical names ("ボタン 2") that say nothing about which
 		// physical button that is.
-		btn, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-			0, WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-			76, uintptr(y), 300, 24, hwnd, uintptr(idPadFuncBase+r), hinst, 0)
+		btn := makeCtl(hwnd, "BUTTON", nil, WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 76, y, 300, 24, idPadFuncBase+r)
 		app.padFuncButtons[r] = btn
 	}
-	app.padStatusLabel, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("STATIC"))),
-		uintptr(unsafe.Pointer(u16(""))), WS_CHILD|WS_VISIBLE, 12, 352, 436, 16, hwnd, 0, hinst, 0)
-	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("キーボード設定...")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-		12, 380, 140, 24, hwnd, uintptr(idPadKeyBind), hinst, 0)
-	_, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))),
-		uintptr(unsafe.Pointer(u16(L("閉じる")))), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-		384, 380, 64, 24, hwnd, uintptr(IDCANCEL), hinst, 0)
+	app.padStatusLabel = makeCtl(hwnd, "STATIC", u16(""), WS_CHILD|WS_VISIBLE, 12, 352, 436, 16, 0)
+	makeCtl(hwnd, "BUTTON", u16(L("キーボード設定...")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 12, 380, 140, 24, idPadKeyBind)
+	makeCtl(hwnd, "BUTTON", u16(L("閉じる")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 384, 380, 64, 24, IDCANCEL)
 	padRefreshDialogNoScan()
 }
 
@@ -992,7 +935,7 @@ func padRefreshDialogMode(enumerate bool) {
 	}
 	sendMsg(app.padDevCombo, CB_RESETCONTENT, 0, 0)
 	app.padComboDevs = nil
-	sendMsg(app.padDevCombo, CB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(L("キーボードのみ")))))
+	addString(app.padDevCombo, CB_ADDSTRING, L("キーボードのみ"))
 	app.padComboDevs = append(app.padComboDevs, padDevice{})
 	curID := app.cfg.Pad1
 	if app.padDlgPlayer == 2 {
@@ -1000,7 +943,7 @@ func padRefreshDialogMode(enumerate bool) {
 	}
 	sel := 0
 	for _, d := range padCache {
-		sendMsg(app.padDevCombo, CB_ADDSTRING, 0, uintptr(unsafe.Pointer(u16(padDeviceComboLabel(d)))))
+		addString(app.padDevCombo, CB_ADDSTRING, padDeviceComboLabel(d))
 		app.padComboDevs = append(app.padComboDevs, d)
 		if d.id != "" && d.id == curID {
 			sel = len(app.padComboDevs) - 1

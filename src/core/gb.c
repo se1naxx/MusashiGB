@@ -571,6 +571,36 @@ static void sgbPktClear(void) {
 static uint16_t sgbPal[4][4];
 static uint8_t sgbAttr[20 * 18];
 
+/* Little-endian 16-bit read (SGB packet / transfer / palette data). */
+static uint16_t le16(const uint8_t *p) {
+    return (uint16_t)(p[0] | (p[1] << 8));
+}
+
+/* Copy n little-endian 16-bit values from a transfer buffer into a
+   flat uint16_t array (SGB PCT_TRN map/palettes, PAL_TRN system
+   palettes; the 2-D palette arrays are contiguous, so &pal[0][0]
+   with the total count is the same writes in the same order). */
+static void le16Copy(uint16_t *dst, const uint8_t *src, int n) {
+    for (int i = 0; i < n; i++) dst[i] = le16(src + i * 2);
+}
+
+/* True clamp to [lo, hi] (lo <= hi at every call site). One-sided
+   caps elsewhere keep their own form. */
+static int clampInt(int v, int lo, int hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+/* Fill all four SGB palettes with the same four colors (reset,
+   boot logo, FF50 handover, menu palette). Full overwrite, unlike
+   sgbSetPalColor's shared color 0 (dedup trial 2026-12-21). */
+static void sgbFillPalettes(const uint16_t cols[4]) {
+    for (int p = 0; p < 4; p++)
+        for (int i = 0; i < 4; i++) sgbPal[p][i] = cols[i];
+}
+static const uint16_t sgbDefaultPal[4] = {0x7FFF, 0x5294, 0x294A, 0x0000};
+
 static void sgbSetPalColor(int pal, int idx, uint16_t c) {
     if (idx == 0) {
         for (int p = 0; p < 4; p++) sgbPal[p][0] = c;
@@ -581,7 +611,7 @@ static void sgbSetPalColor(int pal, int idx, uint16_t c) {
 
 /* Read a little-endian RGB555 color from the packet at byte i. */
 static uint16_t sgbPktColor(int i) {
-    return (uint16_t)(sgbPkt[i] | (sgbPkt[i + 1] << 8));
+    return le16(sgbPkt + i);
 }
 
 /* PAL01/23/03/12: 7 colors in bytes 1..14: palA[0..3] then palB[1..3]
@@ -659,17 +689,12 @@ static void sgbAttrDiv(void) {
     int pAbove = (spec >> 2) & 3; /* above / left */
     int pLine = (spec >> 4) & 3;  /* dividing line */
     int hv = (spec >> 6) & 1;
-    if (hv) { /* horizontal division: rows */
-        if (coord > 17) coord = 17;
-        for (int y = 0; y < 18; y++)
-            for (int x = 0; x < 20; x++)
-                sgbAttr[y * 20 + x] = (uint8_t)(y < coord ? pAbove : y == coord ? pLine : pBelow);
-    } else { /* vertical division: columns */
-        if (coord > 19) coord = 19;
-        for (int y = 0; y < 18; y++)
-            for (int x = 0; x < 20; x++)
-                sgbAttr[y * 20 + x] = (uint8_t)(x < coord ? pAbove : x == coord ? pLine : pBelow);
-    }
+    if (coord > (hv ? 17 : 19)) coord = hv ? 17 : 19;
+    for (int y = 0; y < 18; y++)
+        for (int x = 0; x < 20; x++) {
+            int v = hv ? y : x; /* horizontal: rows, vertical: columns */
+            sgbAttr[y * 20 + x] = (uint8_t)(v < coord ? pAbove : v == coord ? pLine : pBelow);
+        }
 }
 
 /* ATTR_CHR ($07): byte 1 = start X, byte 2 = start Y, bytes 3-4 =
@@ -678,7 +703,7 @@ static void sgbAttrDiv(void) {
    tile, 4 tiles per byte, MSB first). Wraps at the screen edge. */
 static void sgbAttrChr(void) {
     int x = sgbPkt[1], y = sgbPkt[2];
-    int count = sgbPkt[3] | (sgbPkt[4] << 8);
+    int count = le16(sgbPkt + 3);
     int dir = sgbPkt[5];
     int avail = (sgbPktLen - 6) * 4; /* 4 tiles per data byte */
     if (count > avail) count = avail;
@@ -829,23 +854,23 @@ static int sgbBorderMode = 0;
    display, reconstruct the 4KiB from the displayed tiles; otherwise
    (test ROMs write the data straight to $8000-$8FFF with no transfer
    display) fall back to the direct VRAM snapshot. */
+/* Tile numbers at mapBase+from..to-1 each one more than the last? */
+static int sgbSeq(int mapBase, int from, int to) {
+    for (int i = from; i < to; i++)
+        if (g.vram[mapBase + i + 1] != (uint8_t)(g.vram[mapBase + i] + 1)) return 0;
+    return 1;
+}
+
 static void sgbVramTransfer(uint8_t *dst) {
     int mapBase = (g.lcdc & 8) ? 0x1C00 : 0x1800;
     int rowWidth = 0;
     if ((g.lcdc & 0x80) && g.bgp == 0xE4) {
-        int seq20 = 1;
-        for (int i = 0; i < 19; i++)
-            if (g.vram[mapBase + i + 1] != (uint8_t)(g.vram[mapBase + i] + 1)) { seq20 = 0; break; }
-        if (seq20) {
-            int seq32 = 1;
-            for (int i = 19; i < 31; i++)
-                if (g.vram[mapBase + i + 1] != (uint8_t)(g.vram[mapBase + i] + 1)) { seq32 = 0; break; }
-            if (seq32) {
-                int cont = 1;
-                for (int i = 31; i < 63; i++)
-                    if (g.vram[mapBase + i + 1] != (uint8_t)(g.vram[mapBase + i] + 1)) { cont = 0; break; }
-                rowWidth = cont ? 32 : 20;
-            } else rowWidth = 20;
+        /* consecutive tile numbers? seq20 -> seq32 -> cont, in
+           that short-circuit order (dedup trial 2026-12-21) */
+        if (sgbSeq(mapBase, 0, 19)) {
+            if (sgbSeq(mapBase, 19, 31))
+                rowWidth = sgbSeq(mapBase, 31, 63) ? 32 : 20;
+            else rowWidth = 20;
         }
     }
     if (!rowWidth) {
@@ -876,12 +901,8 @@ static void sgbChrTrn(void) {
 static void sgbPctTrn(void) {
     uint8_t buf[0x1000];
     sgbVramTransfer(buf);
-    for (int i = 0; i < 32 * 28; i++)
-        sgbBorderMap[i] = (uint16_t)(buf[i * 2] | (buf[i * 2 + 1] << 8));
-    for (int p = 0; p < 3; p++)
-        for (int c = 0; c < 16; c++)
-            sgbBorderPal[p][c] = (uint16_t)(buf[0x800 + p * 32 + c * 2] |
-                                           (buf[0x800 + p * 32 + c * 2 + 1] << 8));
+    le16Copy(sgbBorderMap, buf, 32 * 28);
+    le16Copy(&sgbBorderPal[0][0], buf + 0x800, 3 * 16);
 }
 
 /* SGB system palettes and attribute files (Stage 4). PAL_TRN fills
@@ -896,10 +917,7 @@ static uint8_t sgbAtf[45][90];
 static void sgbPalTrn(void) {
     uint8_t buf[0x1000];
     sgbVramTransfer(buf);
-    for (int p = 0; p < 512; p++)
-        for (int c = 0; c < 4; c++)
-            sgbSysPal[p][c] = (uint16_t)(buf[p * 8 + c * 2] |
-                                         (buf[p * 8 + c * 2 + 1] << 8));
+    le16Copy(&sgbSysPal[0][0], buf, 512 * 4);
 }
 
 /* ATTR_TRN ($15): snapshot the first 4050 bytes of the VRAM transfer
@@ -931,9 +949,9 @@ static void sgbApplyAtf(int n) {
    PAL_SET with differing color 0s (e.g. Tamagotchi sysPal[24] white
    vs sysPal[27] black) shows palette 0's color 0 as the backdrop. */
 static void sgbPalSet(void) {
-    int id0 = sgbPkt[1] | (sgbPkt[2] << 8);
+    int id0 = le16(sgbPkt + 1);
     for (int i = 0; i < 4; i++) {
-        int id = sgbPkt[1 + i * 2] | (sgbPkt[2 + i * 2] << 8);
+        int id = le16(sgbPkt + 1 + i * 2);
         if (id >= 512) continue;
         sgbPal[i][1] = sgbSysPal[id][1];
         sgbPal[i][2] = sgbSysPal[id][2];
@@ -1096,9 +1114,7 @@ static void sgbReset(void) {
        the DMG four shades (white / light grey / dark grey / black), so
        the game looks like a DMG game until its first palette packet
        arrives. Attribute map defaults to palette 0 everywhere. */
-    static const uint16_t def[4] = {0x7FFF, 0x5294, 0x294A, 0x0000};
-    for (int p = 0; p < 4; p++)
-        for (int i = 0; i < 4; i++) sgbPal[p][i] = def[i];
+    sgbFillPalettes(sgbDefaultPal);
     memset(sgbAttr, 0, sizeof sgbAttr);
     /* Stage 3: border back to default (all black), mask off. */
     memset(sgbBorderChr, 0, sizeof sgbBorderChr);
@@ -1664,6 +1680,12 @@ static void cartWrite(uint16_t a, uint8_t v) {
     cartUpdate();
 }
 
+/* Cart RAM index for the $A000-$BFFF window. Call only after the
+   ramSize==0 guard, as every site did (dedup trial 2026-12-21). */
+static uint32_t cartRamIdx(uint16_t a) {
+    return (g.ramOff + (a & 0x1FFFu)) % (uint32_t)g.ramSize;
+}
+
 static uint8_t cartRamRead(uint16_t a) {
     if (g.mbc == MBC_EXT && cartExt) { EmuCartCtx c = extCtx(); return cartExt->ramRead(&c, a); }
     /* TAMA5: any address in $A000-$BFFF returns the same reply.
@@ -1686,7 +1708,7 @@ static uint8_t cartRamRead(uint16_t a) {
         switch (g.ram[H3_MODE]) {
         case 0x00: case 0x0A:
             if (!g.ramSize) return 0xFF;
-            return g.ram[(g.ramOff + (a & 0x1FFFu)) % (uint32_t)g.ramSize];
+            return g.ram[cartRamIdx(a)];
         case 0x0C:
             return (uint8_t)(0x80 | (g.ram[H3_MAIL] & 0x70) | (g.ram[H3_RESP] & 15));
         case 0x0D: return 0x81;
@@ -1705,7 +1727,7 @@ static uint8_t cartRamRead(uint16_t a) {
     } else if (g.mbc == 3 && g.ramBank >= 8) return 0xFF;
     if (g.mbc == 2) return g.ram[a & 0x1FF] | 0xF0;
     if (!g.ramSize) return 0xFF;
-    return g.ram[(g.ramOff + (a & 0x1FFFu)) % (uint32_t)g.ramSize];
+    return g.ram[cartRamIdx(a)];
 }
 
 static void cartRamWrite(uint16_t a, uint8_t v) {
@@ -1847,7 +1869,7 @@ static void cartRamWrite(uint16_t a, uint8_t v) {
         switch (g.ram[H3_MODE]) {
         case 0x0A:
             if (!g.ramSize) return;
-            g.ram[(g.ramOff + (a & 0x1FFFu)) % (uint32_t)g.ramSize] = v;
+            g.ram[cartRamIdx(a)] = v;
             sramDirty = 1;
             return;
         case 0x0B:
@@ -1875,7 +1897,7 @@ static void cartRamWrite(uint16_t a, uint8_t v) {
     }
     if (g.mbc == 2) { g.ram[a & 0x1FF] = v & 0x0F; sramDirty = 1; return; }
     if (!g.ramSize) return;
-    g.ram[(g.ramOff + (a & 0x1FFFu)) % (uint32_t)g.ramSize] = v;
+    g.ram[cartRamIdx(a)] = v;
     sramDirty = 1;
 }
 
@@ -1907,7 +1929,7 @@ static uint8_t cartMMM01Type(void) {
 
 static void cartInit(void) {
     uint8_t t = rom[0x147];
-    if (cartMMM01Type()) t = cartMMM01Type();
+    { uint8_t mt = cartMMM01Type(); if (mt) t = mt; } /* pure check: scan once */
     int ram = 0;
     switch (rom[0x149]) {
     case 1: ram = 0x800; break;
@@ -2023,18 +2045,15 @@ static void ppuSetMode(int m) {
        fix is the LY register updating 4 dots early (see ioRead
        0xFF44). The STAT register's mode bits (regMode) lag by 1 dot
        on every transition (lcdon_timing-GS). */
-    if (m == 0 && g.mode == 3) {
-        /* (was: delay the mode-0 IRQ by 4 dots for hblank; that broke
-           intr_2_0_timing, and delay 2/3 fixed neither test. The
-           hblank fix is the LY register updating 4 dots early instead,
-           see ioRead 0xFF44. Do NOT reintroduce a statMode delay here
-           without also re-checking intr_2_0_timing.) */
-        g.statMode = m;
-        g.statModeDelay = 0;
-    } else {
-        g.statMode = m;
-        g.statModeDelay = 0;
-    }
+    /* (was: delay the mode-0 IRQ by 4 dots for hblank; that broke
+       intr_2_0_timing, and delay 2/3 fixed neither test. The
+       hblank fix is the LY register updating 4 dots early instead,
+       see ioRead 0xFF44. Do NOT reintroduce a statMode delay here
+       without also re-checking intr_2_0_timing. The m==0&&mode==3
+       branch and the else branch assigned the same values, so they
+       were merged in the dedup trial 2026-12-21.) */
+    g.statMode = m;
+    g.statModeDelay = 0;
     g.regMode = g.mode;
     g.regModeDelay = 1;
     g.mode = m;
@@ -2082,7 +2101,7 @@ static uint32_t wramIdx(uint16_t a) {
 }
 
 static uint16_t palColor(const uint8_t *pal, int idx) {
-    return (uint16_t)((pal[idx * 2] | (pal[idx * 2 + 1] << 8)) & 0x7FFF);
+    return (uint16_t)(le16(pal + idx * 2) & 0x7FFF);
 }
 
 static void hdmaBlock(void) {
@@ -2355,6 +2374,10 @@ static void outputPixel(void) {
     g.lx++;
 }
 
+/* position of the next pixel to shift out: -16..-9 fine-scroll
+   drops, -8..-1 dummy drops, then 0..159 */
+static int curPos(void) { return g.scrollPhase ? -16 + g.dcount : g.drop8 ? -g.drop8 : g.lx; }
+
 static void mode3Dot(void) {
     int glitch = g.palGlitch;
     g.palGlitch = 0;
@@ -2363,7 +2386,7 @@ static void mode3Dot(void) {
     /* sprite fetch in progress: BG fetcher and pixel output are stalled */
     if (g.sprWait) {
         g.sprWait--;
-        fetchStep(g.scrollPhase ? -16 + g.dcount : g.drop8 ? -g.drop8 : g.lx);
+        fetchStep(curPos());
         return;
     }
     if (g.sprFetch) {
@@ -2377,8 +2400,7 @@ static void mode3Dot(void) {
         return;
     }
     /* window start */
-    /* position of the next pixel to shift out: -16..-9 fine-scroll drops, -8..-1 dummy drops, then 0..159 */
-    int pos = g.scrollPhase ? -16 + g.dcount : g.drop8 ? -g.drop8 : g.lx;
+    int pos = curPos();
     /* the window can only start once the line's first tile fetch is about to complete */
     int winReady = !(g.firstFetch && g.fstep * 2 + g.ftimer < 5);
     if (!g.winMode && (g.lcdc & 0x20) && g.wyTrig && winReady) {
@@ -2447,7 +2469,6 @@ static void mode3Dot(void) {
 }
 
 static void ioWrite(uint16_t a, uint8_t v);
-static int curPos(void) { return g.scrollPhase ? -16 + g.dcount : g.drop8 ? -g.drop8 : g.lx; }
 static int objFetching(void) { return g.mode == 3 && (g.sprWait > 0 || g.sprFetch >= 4); }
 /* True while a scanned sprite has not been fetched yet and will trigger
    before the fetcher finishes the line (trigger pos x-8 in [pos, 159],
@@ -2616,10 +2637,8 @@ static void ppuTickN(int n) {
     if (!(g.lcdc & 0x80)) return;
     for (int i = 0; i < n; i++) ppuDot();
 }
-static void ppuTick(void) { ppuTickN(rt); }
 
 /* ------------------------------------------------------------------ APU */
-static void chOff(int i) { g.ch[i].on = 0; }
 
 static int sweepCalc(void) {
     Chan *c = &g.ch[0];
@@ -2629,6 +2648,10 @@ static int sweepCalc(void) {
     if (nf > 2047) c->on = 0;
     return nf;
 }
+
+/* Envelope channels (CH1/CH2/CH4); CH3 has no envelope. Shared by
+   frameSeq and divChange (dedup trial 2026-12-21). */
+static const int envCh[3] = {0, 1, 3};
 
 static void envSetClock(Chan *c, int value) {
     /* SameBoy set_envelope_clock: no-op if unchanged. Setting true arms
@@ -2702,7 +2725,6 @@ static void frameSeq(void) {
            keeps running between arming and the tick (otherwise the last
            cell is one tick short). The countdown cycles even with
            period 0, and is reloaded on the rising DIV-APU edge. */
-        static const int envCh[3] = {0, 1, 3};
         for (int k = 0; k < 3; k++) {
             Chan *c = &g.ch[envCh[k]];
             c->envTimer = (c->envTimer - 1) & 7;
@@ -2716,7 +2738,6 @@ static void frameSeq(void) {
            DIV-APU edge (SameBoy secondary event). Clearing the clock
            applies the lock recorded at arming time; a locked envelope
            never ticks again until retrigger. */
-        static const int envCh[3] = {0, 1, 3};
         for (int k = 0; k < 3; k++) {
             Chan *c = &g.ch[envCh[k]];
             if (c->envClock) {
@@ -3054,6 +3075,8 @@ static uint8_t apuRead(uint16_t a) {
     return g.aregs[r] | AMASK[r];
 }
 
+static int chanDigital(int i); /* defined with the PCM registers below */
+
 static void apuTick(void) {
     float l = 0, rr = 0;
     if (g.power) {
@@ -3140,12 +3163,10 @@ static void apuTick(void) {
         float out[4];
         for (int i = 0; i < 4; i++) {
             Chan *c = &g.ch[i];
-            int d = 0;
-            if (c->on && !(i < 2 && (g.chSupp & (1 << i)))) { /* Phase 5: trigger-suppressed */
-                if (i < 2) d = ((DUTY[c->duty] >> c->dutyPos) & 1) ? c->vol : 0;
-                else if (i == 2) d = c->volCode ? (c->sample >> (c->volCode - 1)) : 0;
-                else d = (~c->lfsr & 1) ? c->vol : 0;
-            }
+            /* chanDigital is the same digital-output formula the PCM
+               registers read; g.power is known on here, so its power
+               check is always false (dedup trial 2026-12-21). */
+            int d = chanDigital(i);
             if (popReduction) out[i] = d / 7.5f;          /* same waveform, no DC step on DAC/pan toggles */
             else out[i] = c->dac ? (d / 7.5f - 1.0f) : 0.0f; /* hardware-exact DAC model */
         }
@@ -3165,11 +3186,8 @@ static void apuTick(void) {
         g.accL = g.accR = 0; g.accN = 0;
         float oL = L - g.capL; g.capL = L - oL * 0.996f;
         float oR = R - g.capR; g.capR = R - oR * 0.996f;
-        int sl = (int)(oL * 24000.0f), sr = (int)(oR * 24000.0f);
-        if (sl > 32767) sl = 32767;
-        if (sl < -32768) sl = -32768;
-        if (sr > 32767) sr = 32767;
-        if (sr < -32768) sr = -32768;
+        int sl = clampInt((int)(oL * 24000.0f), -32768, 32767);
+        int sr = clampInt((int)(oR * 24000.0f), -32768, 32767);
         if (apos < 16384) { abuf[apos * 2] = (int16_t)sl; abuf[apos * 2 + 1] = (int16_t)sr; apos++; }
     }
 }
@@ -3194,8 +3212,7 @@ static void divChange(uint16_t old, uint16_t neu) {
            (period 0 leaves the clock clear). The volume ticks on the next
            falling edge (frameSeq step 7). */
         if (!(old & fsb) && (neu & fsb) && g.power) {
-            static const int envCh[3] = {0, 1, 3};
-            for (int k = 0; k < 3; k++) {
+                for (int k = 0; k < 3; k++) {
                 Chan *c = &g.ch[envCh[k]];
                 if (c->on && c->envTimer == 0) {
                     c->envTimer = c->envPer;
@@ -3204,6 +3221,15 @@ static void divChange(uint16_t old, uint16_t neu) {
             }
         }
     }
+}
+
+/* DIV reset (ioWrite $FF04 and the exec STOP paths): zero the
+   divider and report the falling edges. Same position, same order
+   at every site (dedup trial 2026-12-21). */
+static void divReset(void) {
+    uint16_t old = g.divc;
+    g.divc = 0;
+    divChange(old, 0);
 }
 
 /* ------------------------------------------------------------------ bus */
@@ -3253,6 +3279,13 @@ static int irLight(void) {
     return (g.cycles % 110) < 33;
 }
 
+/* CGB palette data write (FF69 BG / FF6B OBJ): store at the index
+   register's low 6 bits, then auto-increment when bit 7 is set. */
+static void palDataWrite(uint8_t *pal, uint8_t *pi, uint8_t v) {
+    pal[*pi & 0x3F] = v;
+    if (*pi & 0x80) *pi = (uint8_t)(0x80 | ((*pi + 1) & 0x3F));
+}
+
 static uint8_t ioRead(uint16_t a) {
     switch (a) {
     case 0xFF00: return joypRead();
@@ -3291,10 +3324,27 @@ static uint8_t ioRead(uint16_t a) {
     case 0xFF4A: return g.wy;
     case 0xFF4B: return g.wx;
     }
+    /* Registers readable in both CGB mode and DMG-compatibility mode
+       on CGB hardware (dedup trial 2026-12-21: this common set was
+       written out twice, once per branch, with identical bodies).
+       KEY1, SVBK, HDMA, RP and BCPD/OCPD stay CGB-mode only below;
+       in compat mode they read $FF (SameBoy memory.c; Mooneye
+       misc/boot_hwio-C). */
+    if (g.cgb || cgbHwSel()) {
+        switch (a) {
+        case 0xFF4F: return (uint8_t)(0xFE | g.vbk);
+        case 0xFF68: return (uint8_t)(0x40 | g.bgpi);
+        case 0xFF6A: return (uint8_t)(0x40 | g.obpi);
+        case 0xFF72: return g.cgb72; /* Phase 5: CGB undocumented R/W (unused_hwio-C) */
+        case 0xFF73: return g.cgb73;
+        case 0xFF75: return (uint8_t)((g.cgb75 & 0x70) | 0x8F);
+        case 0xFF76: return (uint8_t)((chanDigital(1) << 4) | chanDigital(0));
+        case 0xFF77: return (uint8_t)((chanDigital(3) << 4) | chanDigital(2));
+        }
+    }
     if (g.cgb) {
         switch (a) {
         case 0xFF4D: return (uint8_t)(0x7E | (g.dbl ? 0x80 : 0) | g.key1prep);
-        case 0xFF4F: return (uint8_t)(0xFE | g.vbk);
         case 0xFF55: return (uint8_t)((g.hdmaActive ? 0 : 0x80) | ((g.hdmaRemain - 1) & 0x7F));
         case 0xFF56: {
             /* CGB IR port (RP). Bits 0,6,7 echo the last written value;
@@ -3307,34 +3357,10 @@ static uint8_t ioRead(uint16_t a) {
             if (((g.ir_rp & 0xC0) == 0xC0) && irLight()) r &= (uint8_t)~0x02;
             return r;
         }
-        case 0xFF68: return (uint8_t)(0x40 | g.bgpi);
         case 0xFF69: return g.bgpal[g.bgpi & 0x3F];
-        case 0xFF6A: return (uint8_t)(0x40 | g.obpi);
         case 0xFF6B: return g.obpal[g.obpi & 0x3F];
         case 0xFF70: return (uint8_t)(0xF8 | g.svbk);
-        case 0xFF72: return g.cgb72; /* Phase 5: CGB undocumented R/W (unused_hwio-C) */
-        case 0xFF73: return g.cgb73;
         case 0xFF74: return g.cgb74; /* CGB mode only; compat reads $FF (see field) */
-        case 0xFF75: return (uint8_t)((g.cgb75 & 0x70) | 0x8F);
-        case 0xFF76: return (uint8_t)((chanDigital(1) << 4) | chanDigital(0));
-        case 0xFF77: return (uint8_t)((chanDigital(3) << 4) | chanDigital(2));
-        }
-    }
-    /* DMG cartridge on CGB hardware (DMG-compatibility mode): the CGB
-       boot ROM's colorization leaves BCPS/OCPS/VBK and the undocumented
-       $FF72/$FF73/$FF75 + PCM readable, while KEY1, SVBK, HDMA, RP and
-       BCPD/OCPD read $FF (SameBoy memory.c; Mooneye misc/boot_hwio-C).
-       Only reached when g.cgb==0. */
-    if (cgbHwSel()) {
-        switch (a) {
-        case 0xFF4F: return (uint8_t)(0xFE | g.vbk);
-        case 0xFF68: return (uint8_t)(0x40 | g.bgpi);
-        case 0xFF6A: return (uint8_t)(0x40 | g.obpi);
-        case 0xFF72: return g.cgb72;
-        case 0xFF73: return g.cgb73;
-        case 0xFF75: return (uint8_t)((g.cgb75 & 0x70) | 0x8F);
-        case 0xFF76: return (uint8_t)((chanDigital(1) << 4) | chanDigital(0));
-        case 0xFF77: return (uint8_t)((chanDigital(3) << 4) | chanDigital(2));
         }
     }
     if (a >= 0xFF10 && a < 0xFF40) return apuRead(a);
@@ -3384,7 +3410,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
             if (serialLen < (int)sizeof serialLog - 1) { serialLog[serialLen++] = (char)g.sb; serialLog[serialLen] = 0; }
         }
         return;
-    case 0xFF04: { uint16_t old = g.divc; g.divc = 0; divChange(old, 0);
+    case 0xFF04: { divReset();
 #ifdef PPU_PROBE
         if (ppuProbeDivOn()) ppuProbeDivWrite();
 #endif
@@ -3484,14 +3510,12 @@ static void ioWrite(uint16_t a, uint8_t v) {
                 memset(g.vram + 0x10 + 25 * 16, 0, (144 - 25) * 16);
                 /* built-in sequence done: registers as the real boot ROM leaves them */
                 if (g.cgb) {
-                    for (int i = 0; i < 64; i++) g.bgpal[i] = 0xFF;
+                    memset(g.bgpal, 0xFF, sizeof g.bgpal);
                 } else if (sgbActive()) {
                     /* SGB/SGB2 icon logo (fix26): restore the default
                        SGB palettes (same as sgbReset), so the game
                        starts with the standard DMG shades. */
-                    static const uint16_t def[4] = {0x7FFF, 0x5294, 0x294A, 0x0000};
-                    for (int p = 0; p < 4; p++)
-                        for (int i = 0; i < 4; i++) sgbPal[p][i] = def[i];
+                    sgbFillPalettes(sgbDefaultPal);
                 }
                 hwPostBootRegs();
                 g.sp = 0xFFFE; g.pc = 0x0100;
@@ -3500,14 +3524,22 @@ static void ioWrite(uint16_t a, uint8_t v) {
         }
         return;
     }
+    /* Undocumented $FF72/$FF73/$FF75 are writable in both CGB mode
+       and DMG-compatibility mode on CGB hardware (Mooneye
+       misc/unused_hwio-C: write $FF to $FF72 must read back $FF).
+       Written once here (dedup trial 2026-12-21); $FF74 stays
+       CGB-mode only below, compat drops its writes. */
+    if (g.cgb || cgbHwSel()) {
+        switch (a) {
+        case 0xFF72: g.cgb72 = v; return; /* Phase 5: CGB undocumented R/W (unused_hwio-C) */
+        case 0xFF73: g.cgb73 = v; return;
+        case 0xFF75: g.cgb75 = v; return;
+        }
+    }
     if (g.cgb) {
         switch (a) {
         case 0xFF4D: g.key1prep = v & 1; return;
         case 0xFF4F: g.vbk = v & 1; return;
-        case 0xFF72: g.cgb72 = v; return; /* Phase 5: CGB undocumented R/W (unused_hwio-C) */
-        case 0xFF73: g.cgb73 = v; return;
-        case 0xFF74: g.cgb74 = v; return; /* CGB mode only; compat drops writes */
-        case 0xFF75: g.cgb75 = v; return;
         case 0xFF51: g.hdmaSrc = (uint16_t)((g.hdmaSrc & 0x00F0) | (v << 8)); return;
         case 0xFF52: g.hdmaSrc = (uint16_t)((g.hdmaSrc & 0xFF00) | (v & 0xF0)); return;
         case 0xFF53: g.hdmaDst = (uint16_t)((g.hdmaDst & 0x00F0) | ((v & 0x1F) << 8)); return;
@@ -3529,29 +3561,11 @@ static void ioWrite(uint16_t a, uint8_t v) {
             return;
         case 0xFF56: g.ir_rp = v; return; /* CGB IR port (RP): store for the readback echo */
         case 0xFF68: g.bgpi = v & 0xBF; return;
-        case 0xFF69:
-            g.bgpal[g.bgpi & 0x3F] = v;
-            if (g.bgpi & 0x80) g.bgpi = (uint8_t)(0x80 | ((g.bgpi + 1) & 0x3F));
-            return;
+        case 0xFF69: palDataWrite(g.bgpal, &g.bgpi, v); return;
         case 0xFF6A: g.obpi = v & 0xBF; return;
-        case 0xFF6B:
-            g.obpal[g.obpi & 0x3F] = v;
-            if (g.obpi & 0x80) g.obpi = (uint8_t)(0x80 | ((g.obpi + 1) & 0x3F));
-            return;
+        case 0xFF6B: palDataWrite(g.obpal, &g.obpi, v); return;
         case 0xFF70: g.svbk = v & 7; return;
-        }
-    }
-    /* DMG cartridge on CGB hardware (DMG-compatibility mode): the
-       undocumented $FF72/$FF73/$FF75 are writable, mirroring the
-       ioRead compat path (Mooneye misc/unused_hwio-C: write $FF to
-       $FF72 must read back $FF). Before this, the read side had the
-       compat path but the write side dropped the value, so the test
-       failed at $FF72. Only reached when g.cgb==0. */
-    if (cgbHwSel()) {
-        switch (a) {
-        case 0xFF72: g.cgb72 = v; return;
-        case 0xFF73: g.cgb73 = v; return;
-        case 0xFF75: g.cgb75 = v; return;
+        case 0xFF74: g.cgb74 = v; return; /* CGB mode only; compat drops writes */
         }
     }
     if (a >= 0xFF10 && a < 0xFF40) apuWrite(a, v);
@@ -3568,12 +3582,18 @@ static uint8_t bootStubByte(uint16_t a) {
     return bootStub[a];
 }
 
-/* rawRead: backing-array read for the debugger (see emu_debug_read_raw).
-   Mirrors busRead's address map exactly, minus the bus restrictions:
-   no mode-3 VRAM block, no mode-2/3 OAM block, no OAM-DMA bus conflict.
-   I/O registers (0xFF00-0xFF7F) have no backing array, so they are read
-   through ioRead (pure: no side effects). */
-static uint8_t rawRead(uint16_t a) {
+/* memRead: the one address map behind rawRead and busRead (dedup
+   trial 2026-12-21: the two functions were identical except for the
+   $A000-$BFFF cartridge-extension branch). peek=1 is the debugger's
+   backing-array read: no bus restrictions (no mode-3 VRAM block, no
+   mode-2/3 OAM block, no OAM-DMA bus conflict — those live in the
+   CPU access path, not here), and a cartridge extension is read
+   through ramPeek (no side effects) so looking at memory does not
+   advance the extension's state (e.g. the EEPROM wait). No ramPeek
+   means the debugger sees $FF (header). peek=0 is the CPU path:
+   cartRamRead, with side effects. I/O registers (0xFF00-0xFF7F)
+   have no backing array, so they are read through ioRead. */
+static uint8_t memRead(uint16_t a, int peek) {
     if (g.bootMode) {
         if (a < 0x100) {
             if (g.bootMode == 2) return a < sizeof bootStub ? bootStubByte(a) : 0xFF;
@@ -3585,12 +3605,7 @@ static uint8_t rawRead(uint16_t a) {
     if (a < 0x8000) return rom[g.hi + (a - 0x4000)];
     if (a < 0xA000) return g.vram[(g.vbk << 13) | (a & 0x1FFF)];
     if (a < 0xC000) {
-        /* Cartridge extension (cart API v1): the debugger reads through
-           ramPeek (no side effects) so looking at memory does not
-           advance the extension's state (e.g. the EEPROM wait). No
-           ramPeek means the debugger sees $FF (header). The CPU path
-           (busRead) still uses cartRamRead, with side effects. */
-        if (g.mbc == MBC_EXT && cartExt) {
+        if (peek && g.mbc == MBC_EXT && cartExt) {
             if (cartExtHas & CART_HAS_RAMPEEK) { EmuCartCtx c = extCtx(); return cartExt->ramPeek(&c, a); }
             return 0xFF;
         }
@@ -3603,26 +3618,8 @@ static uint8_t rawRead(uint16_t a) {
     if (a < 0xFFFF) return g.hram[a - 0xFF80];
     return g.IE;
 }
-
-static uint8_t busRead(uint16_t a) {
-    if (g.bootMode) {
-        if (a < 0x100) {
-            if (g.bootMode == 2) return a < sizeof bootStub ? bootStubByte(a) : 0xFF;
-            return g.cgb ? cgbBoot[a] : dmgBoot[a];
-        }
-        if (g.bootMode == 1 && g.cgb && a >= 0x200 && a < 0x900) return cgbBoot[a];
-    }
-    if (a < 0x4000) { int o = extRomRead(a); return o >= 0 ? (uint8_t)o : rom[g.lo + a]; }
-    if (a < 0x8000) return rom[g.hi + (a - 0x4000)];
-    if (a < 0xA000) return g.vram[(g.vbk << 13) | (a & 0x1FFF)];
-    if (a < 0xC000) return cartRamRead(a);
-    if (a < 0xFE00) return g.wram[wramIdx(a)];
-    if (a < 0xFEA0) return g.oam[a - 0xFE00];
-    if (a < 0xFF00) return 0;
-    if (a < 0xFF80) return ioRead(a);
-    if (a < 0xFFFF) return g.hram[a - 0xFF80];
-    return g.IE;
-}
+static uint8_t rawRead(uint16_t a) { return memRead(a, 1); }
+static uint8_t busRead(uint16_t a) { return memRead(a, 0); }
 
 static void busWrite(uint16_t a, uint8_t v) {
     if (a < 0x8000) { cartWrite(a, v); return; }
@@ -3736,6 +3733,15 @@ static void tickPost(void) { tickCorePost(); ppuTickN(rt / 2); }
    rejected: the previous "first 8 dots of mode 2 are unblocked"
    grace -- it was a misreading; the lcdon read passes expect dots
    0/4 of mode 2 blocked.) */
+/* Mode-3 VRAM/OAM block, shared by both regions below: regMode
+   covers writes from dot 81; reads block from the mode-3 start,
+   except the first line after LCD-on (dot 82). */
+static int mode3Blocked(int isWrite) {
+    if (g.regMode == 3) return 1;
+    if (!isWrite && g.mode == 3 && (!g.lcdOnLine || g.dot >= 82)) return 1;
+    return 0;
+}
+
 static int blocked(uint16_t a, int isWrite) {
     if (a >= 0xFE00 && a < 0xFEA0) {
         if (g.dmaActive && (g.dmaIdx != 0 || g.dmaRestart)) return 1;
@@ -3743,21 +3749,12 @@ static int blocked(uint16_t a, int isWrite) {
         /* OAM scan (mode 2): reads are blocked from dot 0, writes
            only from dot 4. The scan ends with mode 2 at dot 80. */
         if (g.mode == 2) return isWrite ? (g.dot >= 4) : 1;
-        if (g.regMode == 3) return 1;
-        /* Mode 3, reads only: blocked from the mode-3 start, except
-           the first line after LCD-on, whose block starts 2 dots
-           late (dot 82; dot 80 reads succeed there). Writes at dot 80
-           are open on every line and are already covered by regMode
-           from dot 81, so they need no clause here. */
-        if (!isWrite && g.mode == 3 && (!g.lcdOnLine || g.dot >= 82)) return 1;
-        return 0;
+        return mode3Blocked(isWrite);
     }
 #ifndef GB_SCANLINE
     if (a >= 0x8000 && a < 0xA000) {
         if (!(g.lcdc & 0x80)) return 0;
-        if (g.regMode == 3) return 1;
-        if (!isWrite && g.mode == 3 && (!g.lcdOnLine || g.dot >= 82)) return 1;
-        return 0;
+        return mode3Blocked(isWrite);
     }
 #endif
     return 0;
@@ -4192,9 +4189,7 @@ static void stopLcdUpdate(void) {
             int d0 = (v >> 2) & 3;
             int64_t d = ((int64_t)deq << 16) +
                         (((int64_t)(d0 - deq) << 16) * (int64_t)f >> 16);
-            int shade = (int)((d + 32768) >> 16); /* round to nearest */
-            if (shade < 0) shade = 0;
-            if (shade > 3) shade = 3;
+            int shade = clampInt((int)((d + 32768) >> 16), 0, 3); /* round to nearest */
             g.disp[y * 160 + x] = (uint16_t)((d0 << 2) | shade);
         }
     }
@@ -4280,7 +4275,7 @@ static void exec(uint8_t op) {
             if (irqPend && g.ime) {
                 /* 1-byte: switch at once, no pause, DIV reset */
                 g.dbl ^= 1; g.key1prep = 0; rt = g.dbl ? 2 : 4;
-                { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
+                divReset();
                 return;
             }
             /* 2-byte: switch + timed HALT pause (no interrupt pending,
@@ -4288,19 +4283,19 @@ static void exec(uint8_t op) {
                best-effort = pause; not covered by the Shootout rows). */
             fetch();
             g.dbl ^= 1; g.key1prep = 0; rt = g.dbl ? 2 : 4;
-            { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
+            divReset();
             stopPause();
             return;
         }
         /* Plain STOP: STOP mode, DIV reset. 1-byte when an interrupt is
            pending (the $00 runs as NOP after waking), else 2-byte. */
         if (irqPend) {
-            { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
+            divReset();
             enterStopMode();
             return;
         }
         fetch();
-        { uint16_t old = g.divc; g.divc = 0; divChange(old, 0); }
+        divReset();
         enterStopMode();
         return;
     }
@@ -4497,16 +4492,20 @@ EXPORT int emu_height(void) { return (sgbActive() && !g.cgb) ? 224 : 144; }
    would otherwise sit in a sea of black margins. Any transferred
    border data (CHR, map or palettes) makes this 0, so a real border
    is never cropped. */
+static int allZero(const void *ptr, size_t size) {
+    const uint8_t *b = (const uint8_t *)ptr;
+    for (size_t i = 0; i < size; i++) if (b[i]) return 0;
+    return 1;
+}
+
 EXPORT int emu_sgb_border_empty(void) {
-    size_t i;
     /* fix25 (0.8.7.2): the original border is always present, so the
        host must show the full 256x224 frame in original-border mode
        even when the game sent no border. */
     if (sgbBorderMode == 1) return 0;
-    for (i = 0; i < sizeof sgbBorderChr; i++) if (sgbBorderChr[i]) return 0;
-    for (i = 0; i < sizeof sgbBorderMap; i++) if (((const uint8_t *)sgbBorderMap)[i]) return 0;
-    for (i = 0; i < sizeof sgbBorderPal; i++) if (((const uint8_t *)sgbBorderPal)[i]) return 0;
-    return 1;
+    return allZero(sgbBorderChr, sizeof sgbBorderChr) &&
+           allZero(sgbBorderMap, sizeof sgbBorderMap) &&
+           allZero(sgbBorderPal, sizeof sgbBorderPal);
 }
 /* SGB border mode (fix25, 0.8.7.2): 0 = the game's border (default,
    real hardware), 1 = the original MusashiGB border. The host calls
@@ -4972,10 +4971,7 @@ static uint16_t sgbDivc0(void) {
         pop += popcount8((uint8_t)(sum & 0xFF));
         for (int i = 0; i < 14; i++) pop += popcount8(data[i]);
     }
-    int v = 56692 - 4 * pop;
-    if (v < 0) v = 0;
-    if (v > 0xFFFF) v = 0xFFFF;
-    return (uint16_t)v;
+    return (uint16_t)clampInt(56692 - 4 * pop, 0, 0xFFFF);
 }
 
 /* Core Phase 7: per-hardware DIV power-on value. DMG0 boots with DIV=$19
@@ -5109,13 +5105,12 @@ EXPORT void emu_reset(void) {
        the same header the boot ROM would read after the chip reset.
        Every other cartridge keeps reading rom[0x143] as before. */
     { uint8_t cgbFlag = (g.mbc == MBC_EXT) ? rom[g.lo + 0x143] : rom[0x143];
-      if (cgbHwSel()) g.cgb = (cgbFlag & 0x80) != 0 && !(forceDmg && cgbFlag != 0xC0);
-      else if (hwSelect != HW_AUTO) g.cgb = 0;
-      else g.cgb = (cgbFlag & 0x80) != 0 && !(forceDmg && cgbFlag != 0xC0); }
+      g.cgb = (cgbHwSel() || hwSelect == HW_AUTO)
+                  ? ((cgbFlag & 0x80) != 0 && !(forceDmg && cgbFlag != 0xC0)) : 0; }
     g.svbk = 1; rt = 4;
     if (g.cgb) {
         /* post-boot-ROM CGB state */
-        for (int i = 0; i < 64; i++) g.bgpal[i] = 0xFF;
+        memset(g.bgpal, 0xFF, sizeof g.bgpal);
         g.hdmaRemain = 0;
     } else {
         bootLogoVram();
@@ -5205,8 +5200,7 @@ EXPORT void emu_reset(void) {
                    attribute map is all palette 0. The FF50 handover
                    restores the default SGB palettes. */
                 bootLogoVramMusashiCgb(musashiIconTiles);
-                for (int p = 0; p < 4; p++)
-                    for (int i = 0; i < 4; i++) sgbPal[p][i] = musashiIconPal[i];
+                sgbFillPalettes(musashiIconPal);
             } else {
                 bootLogoVramMusashi();
             }
@@ -5347,9 +5341,19 @@ static uint16_t rgb555(uint32_t rgb) {
    palette. The border palettes are untouched. */
 EXPORT void emu_set_sgb_palette(const uint32_t *p) {
     if (!p || !sgbActive() || g.cgb) return;
-    for (int pl = 0; pl < 4; pl++)
-        for (int i = 0; i < 4; i++)
-            sgbPal[pl][i] = rgb555(p[i] & 0xFFFFFF);
+    uint16_t cols[4];
+    for (int i = 0; i < 4; i++) cols[i] = rgb555(p[i] & 0xFFFFFF);
+    sgbFillPalettes(cols);
+}
+
+/* 4bpp border tile color number at (px, py), flips already applied
+   by the caller (dedup trial 2026-12-21). */
+static int borderCol(const uint8_t *t, int px, int py) {
+    int bit = 7 - px;
+    return ((t[py * 2] >> bit) & 1) |
+           (((t[py * 2 + 1] >> bit) & 1) << 1) |
+           (((t[16 + py * 2] >> bit) & 1) << 2) |
+           (((t[16 + py * 2 + 1] >> bit) & 1) << 3);
 }
 
 EXPORT const uint32_t *emu_framebuffer(void) {
@@ -5382,28 +5386,18 @@ EXPORT const uint32_t *emu_framebuffer(void) {
                     tileNum = entry & 0x3FF;
                     if (tileNum >= MUSASHI_BORDER_TILES) tileNum = 0;
                     t = &musashiBorderChr[tileNum * 32];
-                    int px = x & 7, py = y & 7;
-                    int bit = 7 - px;
-                    int col = ((t[py * 2] >> bit) & 1) |
-                              (((t[py * 2 + 1] >> bit) & 1) << 1) |
-                              (((t[16 + py * 2] >> bit) & 1) << 2) |
-                              (((t[16 + py * 2 + 1] >> bit) & 1) << 3);
+                    int col = borderCol(t, x & 7, y & 7);
                     outfb[y * 256 + x] = sgbRgb32(musashiBorderPal[0][col]);
                     continue;
                 }
                 entry = sgbBorderMap[(y / 8) * 32 + (x / 8)];
                 tileNum = entry & 0x3FF;
-                bp = ((entry >> 10) & 7) - 4; /* border palettes are 4-6 */
-                if (bp < 0) bp = 0; if (bp > 2) bp = 2;
+                bp = clampInt(((entry >> 10) & 7) - 4, 0, 2); /* border palettes are 4-6 */
                 int px = x & 7, py = y & 7;
                 if (entry & 0x4000) px = 7 - px; /* H-flip */
                 if (entry & 0x8000) py = 7 - py; /* V-flip */
                 t = &sgbBorderChr[tileNum * 32];
-                int bit = 7 - px;
-                int col = ((t[py * 2] >> bit) & 1) |
-                          (((t[py * 2 + 1] >> bit) & 1) << 1) |
-                          (((t[16 + py * 2] >> bit) & 1) << 2) |
-                          (((t[16 + py * 2 + 1] >> bit) & 1) << 3);
+                int col = borderCol(t, px, py);
                 outfb[y * 256 + x] = sgbRgb32(sgbBorderPal[bp][col]);
             }
         }
@@ -5764,7 +5758,21 @@ EXPORT uint8_t emu_debug_read_raw(uint16_t a) { return rawRead(a); }
    The latch is cleared at the start of each emu_run_slice /
    emu_run_frame / emu_debug_step call, so it only reports stops from
    the most recent run. */
-EXPORT int emu_debug_stop(void) { return dbgStop ? (dbgStop | (dbgStopAddr << 8)) : 0; }
+static int dbgStopPack(void) { return dbgStop ? (dbgStop | (dbgStopAddr << 8)) : 0; }
+/* Remove addr from a BP/WP list (left shift, count--); kinds is the
+   WP kind array shifted in step, or NULL for breakpoints. */
+static int dbgRemove(uint16_t *addrs, int *count, uint16_t addr, uint8_t *kinds) {
+    for (int i = 0; i < *count; i++) if (addrs[i] == addr) {
+        for (int j = i; j < *count - 1; j++) {
+            addrs[j] = addrs[j + 1];
+            if (kinds) kinds[j] = kinds[j + 1];
+        }
+        (*count)--;
+        return 1;
+    }
+    return 0;
+}
+EXPORT int emu_debug_stop(void) { return dbgStopPack(); }
 EXPORT int emu_debug_bp_set(uint16_t addr) {
     for (int i = 0; i < dbgBpCount; i++) if (dbgBp[i] == addr) return 1;
     if (dbgBpCount >= 16) return 0;
@@ -5772,12 +5780,7 @@ EXPORT int emu_debug_bp_set(uint16_t addr) {
     return 1;
 }
 EXPORT int emu_debug_bp_clear(uint16_t addr) {
-    for (int i = 0; i < dbgBpCount; i++) if (dbgBp[i] == addr) {
-        for (int j = i; j < dbgBpCount - 1; j++) dbgBp[j] = dbgBp[j + 1];
-        dbgBpCount--;
-        return 1;
-    }
-    return 0;
+    return dbgRemove(dbgBp, &dbgBpCount, addr, NULL);
 }
 EXPORT int emu_debug_wp_set(uint16_t addr, int kind) {
     kind &= 3;
@@ -5790,12 +5793,7 @@ EXPORT int emu_debug_wp_set(uint16_t addr, int kind) {
     return 1;
 }
 EXPORT int emu_debug_wp_clear(uint16_t addr) {
-    for (int i = 0; i < dbgWpCount; i++) if (dbgWpAddr[i] == addr) {
-        for (int j = i; j < dbgWpCount - 1; j++) { dbgWpAddr[j] = dbgWpAddr[j + 1]; dbgWpKind[j] = dbgWpKind[j + 1]; }
-        dbgWpCount--;
-        return 1;
-    }
-    return 0;
+    return dbgRemove(dbgWpAddr, &dbgWpCount, addr, dbgWpKind);
 }
 /* Execute exactly one instruction, bypassing the breakpoint check at
    the entry PC (gb-from-scratch dbg_step1 / dbg_continue semantics):
@@ -5811,7 +5809,7 @@ EXPORT int emu_debug_step(void) {
     dbgStepPast = 1;
     step();
     if (!dbgStop && dbgBpCount && dbgBpAt(g.pc)) { dbgStop = 1; dbgStopAddr = g.pc; }
-    return dbgStop ? (dbgStop | (dbgStopAddr << 8)) : 0;
+    return dbgStopPack();
 }
 
 /* PPU trace exports (0.8.7, fix8). emu_ppu_trace_enable(1/0) starts /

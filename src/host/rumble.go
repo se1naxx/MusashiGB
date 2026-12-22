@@ -204,12 +204,6 @@ func ds4SendRumbleUSB(path string, level int) (bool, string) {
 	if err != nil {
 		return false, "path encoding failed: " + err.Error()
 	}
-	const genericRead = 0x80000000
-	const genericWrite = 0x40000000
-	const fileShareRead = 0x00000001
-	const fileShareWrite = 0x00000002
-	const openExisting = 3
-	const fileFlagOverlapped = 0x40000000
 	var report [32]byte
 	report[0] = 0x05 // report ID: USB output report
 	report[1] = 0x01 // motors only, do not touch LEDs
@@ -220,7 +214,7 @@ func ds4SendRumbleUSB(path string, level int) (bool, string) {
 	// the interrupt OUT endpoint.
 	handle, _, errno := pCreateFileW.Call(
 		uintptr(unsafe.Pointer(pathPtr)),
-		genericRead|genericWrite, fileShareRead|fileShareWrite, 0, openExisting, fileFlagOverlapped, 0)
+		GENERIC_READ|GENERIC_WRITE, FILE_SHARE_READ|FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, 0)
 	if handle == ^uintptr(0) {
 		return false, fmt.Sprintf("CreateFileW failed (err=%d)", errno)
 	}
@@ -233,7 +227,7 @@ func ds4SendRumbleUSB(path string, level int) (bool, string) {
 		// FILE_FLAG_OVERLAPPED, then HidD_SetOutputReport.
 		handle2, _, errno := pCreateFileW.Call(
 			uintptr(unsafe.Pointer(pathPtr)),
-			genericRead|genericWrite, fileShareRead|fileShareWrite, 0, openExisting, 0, 0)
+			GENERIC_READ|GENERIC_WRITE, FILE_SHARE_READ|FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0)
 		if handle2 == ^uintptr(0) {
 			return false, fmt.Sprintf("%s; fallback CreateFileW failed (err=%d)", wfDetail, errno)
 		}

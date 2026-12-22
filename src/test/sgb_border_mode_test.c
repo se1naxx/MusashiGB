@@ -20,6 +20,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "../core/gb.c"
+#include "probe_rom.h"
 
 static int fails;
 
@@ -30,19 +31,7 @@ static int fails;
 
 /* Minimal 32 KiB ROM: entry NOP + JP $0150, header, then JR $ loop. */
 static void make_rom(uint8_t *rom, int sgb_flag, int cgb_flag) {
-    memset(rom, 0, 0x8000);
-    rom[0x100] = 0x00;               /* NOP */
-    rom[0x101] = 0xC3; rom[0x102] = 0x50; rom[0x103] = 0x01; /* JP $0150 */
-    memcpy(&rom[0x134], "SGBBORDTEST", 10);
-    rom[0x143] = (uint8_t)cgb_flag;  /* CGB flag */
-    rom[0x146] = (uint8_t)sgb_flag;  /* SGB flag */
-    rom[0x147] = 0x00;               /* ROM only */
-    rom[0x148] = 0x00;               /* 32 KiB */
-    /* header checksum */
-    int sum = 0;
-    for (int i = 0x134; i <= 0x14C; i++) sum += rom[i];
-    rom[0x14D] = (uint8_t)(0 - sum - 25);
-    rom[0x150] = 0x18; rom[0x151] = 0xFE; /* JR $ (infinite loop) */
+    probe_make_min_rom(rom, "SGBBORDTEST", cgb_flag, sgb_flag);
 }
 
 /* Expected RGB32 values of the original border palette (RGB555 -> RGB32). */
