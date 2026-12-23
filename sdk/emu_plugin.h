@@ -77,6 +77,10 @@ EMU_API int      emu_load_bootrom(const uint8_t *data, uint32_t size); /* 256 = 
 EMU_API void     emu_set_ir(int on);            /* CGB console IR remote held (1) / released (0) */
 EMU_API void     emu_ir_in(int light);          /* partner light seen by HuC1/HuC3 reads (1 = seen) */
 EMU_API int      emu_ir_out(void);              /* 1 while the game holds the cartridge LED on, else 0 */
+EMU_API uint32_t emu_ir_reads(void);            /* total cartridge IR register reads since reset/state
+                                                   load; compare successive values (unsigned difference)
+                                                   to notice a game polling infrared. Reading does not
+                                                   clear it. $FF56 and debugger reads are not counted. */
 EMU_API int      emu_ir_run(int max_tcycles, int light_in, int *light_out);
                                                 /* run with light_in showing until the LED changes or
                                                    max_tcycles elapse; returns T-cycles actually run

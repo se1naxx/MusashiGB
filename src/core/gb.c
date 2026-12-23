@@ -400,6 +400,13 @@ static GB g;
    receiver that sees its own light supplies that itself. This is
    separate from the CGB console port ($FF56, emu_set_ir). */
 static int cartIrIn;
+/* How many times the game has read the cartridge IR register
+   (emu_ir_reads): a host watches the per-frame difference to notice
+   a game waiting on infrared, without looking at the screen. Outside
+   g like cartIrIn: not machine state, zero on reset/state load.
+   Debugger reads do not count. */
+static uint32_t cartIrReads;
+static int cartIrReadSuppress;
 static uint8_t rom[0x800000];
 static uint32_t romSize;
 static int romLoaded;
@@ -1714,7 +1721,10 @@ static uint8_t cartRamRead(uint16_t a) {
     }
     /* HuC1 IR mode: the IR register reads 0xC1 (received) or 0xC0 (not
        received), from the host-supplied partner light. */
-    if (g.mbc == MBC_HUC1 && g.huc1_ir) return (uint8_t)(0xC0 | cartIrIn);
+    if (g.mbc == MBC_HUC1 && g.huc1_ir) {
+        if (!cartIrReadSuppress) cartIrReads++;
+        return (uint8_t)(0xC0 | cartIrIn);
+    }
     /* HuC3: the $A000-$BFFF window is the RAM bank or an RTC/IR register,
        selected by the mode register (Pan Docs). Modes 0/A are the RAM
        (read-only / read-write); C reads the RTC response (command echoed
@@ -1730,7 +1740,9 @@ static uint8_t cartRamRead(uint16_t a) {
         case 0x0C:
             return (uint8_t)(0x80 | (g.ram[H3_MAIL] & 0x70) | (g.ram[H3_RESP] & 15));
         case 0x0D: return 0x81;
-        case 0x0E: return (uint8_t)(0x80 | cartIrIn);
+        case 0x0E:
+            if (!cartIrReadSuppress) cartIrReads++;
+            return (uint8_t)(0x80 | cartIrIn);
         default: return 0xFF;
         }
     }
@@ -2016,6 +2028,7 @@ static void cartInit(void) {
     }
     g.huc1_ir = 0; g.huc1_ir_tx = 0; g.huc3_ir_tx = 0;
     cartIrIn = 0; /* no partner light until the host supplies it */
+    cartIrReads = 0;
     g.tama5_reg = 0;
     for (int i = 0; i < 16; i++) g.tama5_regs[i] = 0;
     g.tama5_rom_bank = 1;
@@ -5321,6 +5334,13 @@ EXPORT void emu_ir_in(int light) { cartIrIn = light ? 1 : 0; }
 /* 1 while the game holds the cartridge LED on (HuC1/HuC3), else 0. */
 EXPORT int emu_ir_out(void) { return cartIrOut(); }
 
+/* Total reads of the cartridge IR register (HuC1 IR mode, HuC3 mode
+   $E) since reset/state load. The host compares successive values
+   (unsigned difference) to notice a game polling infrared; reading
+   this does not clear it. The CGB console port ($FF56) is not
+   counted, and neither are debugger reads. Wraps as uint32_t. */
+EXPORT uint32_t emu_ir_reads(void) { return cartIrReads; }
+
 /* Run with light_in showing, until the cartridge LED changes or
    max_tcycles have elapsed; *light_out (when given) receives the LED
    state at return. Returns the T-cycles actually run, counted at the
@@ -5723,6 +5743,7 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
     }
     rt = g.dbl ? 2 : 4;
     cartIrIn = 0; /* incoming light is the outside world, not state */
+    cartIrReads = 0; /* the read count is a host signal, not state */
     /* State load lets a clock catch up with the host clock, like an
        .sav load does, except where the clock is a life being raised:
        TAMA5 (Tamagotchi) and Pocket Family GB / GB2 (game codes
@@ -5766,7 +5787,12 @@ EXPORT const char *emu_serial_log(void) { return serialLog; }
    emu_debug_write export. The debugger is a viewer for investigation,
    not a memory editor: MusashiGB does not support rewriting memory
    values (cheat functionality) by design. */
-EXPORT uint8_t emu_debug_read(uint16_t a) { return busRead(a); }
+EXPORT uint8_t emu_debug_read(uint16_t a) {
+    cartIrReadSuppress++;
+    uint8_t v = busRead(a);
+    cartIrReadSuppress--;
+    return v;
+}
 EXPORT uint16_t emu_debug_pc(void) { return g.pc; }
 /* Register snapshot for the GUI debugger's register view (UI Phase 4).
    Additive read-only helpers; never called from the CPU path and must

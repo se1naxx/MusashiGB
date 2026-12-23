@@ -58,6 +58,16 @@ int main(void) {
     busWrite(0x0000, 0x00);
     CHECK(busRead(0xA000) == 0x12, "HuC1 IR write leaked into RAM: %02X", busRead(0xA000));
 
+    /* emu_ir_reads counts game IR reads, not debugger reads or RAM */
+    busWrite(0x0000, 0x0E);
+    uint32_t reads0 = emu_ir_reads();
+    (void)busRead(0xA000); (void)busRead(0xA001);
+    CHECK(emu_ir_reads() == reads0 + 2, "HuC1 IR reads %u (want %u)", emu_ir_reads(), reads0 + 2);
+    (void)emu_debug_read(0xA000);
+    CHECK(emu_ir_reads() == reads0 + 2, "debugger read counted: %u", emu_ir_reads());
+    busWrite(0x0000, 0x00); (void)busRead(0xA000);
+    CHECK(emu_ir_reads() == reads0 + 2, "RAM read counted: %u", emu_ir_reads());
+
     /* reset returns incoming light and LED to off */
     busWrite(0x0000, 0x0E); busWrite(0xA000, 0x01); emu_ir_in(1);
     emu_reset();
@@ -87,6 +97,7 @@ int main(void) {
     CHECK(emu_state_load(state, n), "state load");
     CHECK(busRead(0xA000) == 0x80, "HuC3 read after state load %02X (want 80, light cleared)", busRead(0xA000));
     CHECK(emu_ir_out() == 1, "HuC3 LED survives state load");
+    CHECK(emu_ir_reads() == 1, "IR reads after state load %u (want 1, the read above)", emu_ir_reads());
     emu_reset();
     busWrite(0x0000, 0x0E);
     CHECK(busRead(0xA000) == 0x80 && emu_ir_out() == 0,
@@ -133,6 +144,7 @@ int main(void) {
     CHECK((busRead(0xFF56) & 0x02) == 0, "$FF56 missed console light");
     emu_ir_in(0);
     CHECK((busRead(0xFF56) & 0x02) == 0, "$FF56 changed with cartridge light");
+    CHECK(emu_ir_reads() == 0, "$FF56 reads counted: %u", emu_ir_reads());
 
     printf("IR core: %d/%d checks passed\n", checks - fails, checks);
     return fails != 0;
