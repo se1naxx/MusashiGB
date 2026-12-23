@@ -545,6 +545,9 @@ func TestIsExtensionDLLName(t *testing.T) {
 		{"cartoon.dll", false},
 		{"dumper.dll", false},
 		{"filter.dll", false},
+		{"tool_hotaru.dll", true},
+		{"TOOL_Hotaru.DLL", true},
+		{"hotaru.dll", false},
 	}
 	for _, c := range cases {
 		if got := isExtensionDLLName(c.name); got != c.want {
