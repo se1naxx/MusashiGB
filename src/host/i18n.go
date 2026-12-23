@@ -234,6 +234,8 @@ var trEN = map[string]string{
 	"吸い出し中… %d バイト":             "Dumping… %d bytes",
 	"完了：%s を保存しました":             "Done: saved %s",
 	"吸い出しを中止しました":               "Dump cancelled",
+	"吸い出し機の COM ポートを選んでください。":   "Choose the COM port of your dumper.",
+	"（前回）": " (last used)",
 	"COM ポートが見つかりません。吸い出し機を接続して「更新」を押してください。": "No COM ports found. Connect the dumper and press Refresh.",
 	"ROM吸い出し": "Dump ROM",
 	"ROM を吸い出しました（%s）。今すぐ開きますか？\n開くと、今のゲームを閉じます（通信プレイ中なら通信も終了します）。": "Dumped the ROM (%s). Open it now?\nOpening it closes the current game (and ends link play if active).",
