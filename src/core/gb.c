@@ -308,8 +308,9 @@ typedef struct {
        $4000-5FFF is the RAM bank (2-8 bits, direct), $6000-7FFF is
        ignored. $A000-BFFF is the RAM bank in RAM mode, or the IR
        register in IR mode (write: transmitter on/off; read: 0xC1
-       received / 0xC0 not received — MusashiGB has no IR hardware,
-       so reads always return 0xC0). RAM is always accessible. */
+       received / 0xC0 not received, from the host-supplied light in
+       cartIrIn; it starts at 0, so an unused port reads 0xC0 as
+       before). RAM is always accessible. */
     uint8_t huc1_ir;    /* HuC1: IR mode (1) vs RAM mode (0) */
     uint8_t huc1_ir_tx; /* HuC1: IR transmitter state (1 = on, 0 = off) */
     /* CGB IR port ($FF56 / RP; Chee Chai Alien, Stage 1). State is 2
@@ -375,7 +376,13 @@ typedef struct {
        reserved[] keep their offsets. */
     uint8_t stopLcdRow;
     uint64_t stopLcdCyc;
-    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 15];
+    /* HuC3 cartridge IR transmitter (2026-12-23): mode $E writes bit 0
+       here and emu_ir_out reports it to the host. Carved from
+       reserved[] (1 byte) so sizeof(GB) is unchanged; old states hold
+       0 here, i.e. LED off. The incoming light is not state: it lives
+       in cartIrIn outside g and returns to 0 on reset/state load. */
+    uint8_t huc3_ir_tx;
+    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 16];
 } GB;
 
 /* The host reads g.mbc out of save states at a fixed offset (cart.go
@@ -385,6 +392,14 @@ typedef struct {
 _Static_assert(offsetof(GB, mbc) == 141920, "offsetof(GB, mbc) must stay 141920 (host stateMBCOffset)");
 
 static GB g;
+/* Cartridge IR incoming light (HuC1/HuC3, emu_ir_in): the partner's
+   light as supplied by the host, 1 = seen. Outside g on purpose: it
+   is the outside world, not machine state, so a save state does not
+   carry it and reset/state load return it to 0 (no light). The core
+   does not OR the cartridge's own LED into it; a host modelling a
+   receiver that sees its own light supplies that itself. This is
+   separate from the CGB console port ($FF56, emu_set_ir). */
+static int cartIrIn;
 static uint8_t rom[0x800000];
 static uint32_t romSize;
 static int romLoaded;
@@ -1413,7 +1428,10 @@ static void tama5_rtc_catchup(void) {
    emu_sram_size is ramSize + 264 for HuC3. The clock advances by emulated
    T-cycles while the game runs (rtcRun, one minute per 4194304*60 cycles)
    and by host time while it was off (catch-up on .sav load, whole minutes).
-   IR (mode $E) reads 0x80 (no light); GB KISS communication is out of scope.
+   IR (mode $E) reads 0x80 | cartIrIn and writes bit 0 to the
+   transmitter state (g.huc3_ir_tx, reported by emu_ir_out). The
+   conversation itself (GB KISS etc.) is the host's job, through
+   emu_ir_in / emu_ir_out / emu_ir_run.
    The tone generator (cmd 6 arg $E, locations $26/$27) is not implemented.
    The mode register takes only the lower 4 bits (Pan Docs); the RTC
    registers ignore the address offset (A12-A0 not connected) and D7. */
@@ -1695,13 +1713,13 @@ static uint8_t cartRamRead(uint16_t a) {
         return (uint8_t)(0xF0 | (g.tama5_resp & 0x0F));
     }
     /* HuC1 IR mode: the IR register reads 0xC1 (received) or 0xC0 (not
-       received). MusashiGB has no IR hardware, so always 0xC0. */
-    if (g.mbc == MBC_HUC1 && g.huc1_ir) return 0xC0;
+       received), from the host-supplied partner light. */
+    if (g.mbc == MBC_HUC1 && g.huc1_ir) return (uint8_t)(0xC0 | cartIrIn);
     /* HuC3: the $A000-$BFFF window is the RAM bank or an RTC/IR register,
        selected by the mode register (Pan Docs). Modes 0/A are the RAM
        (read-only / read-write); C reads the RTC response (command echoed
        in bits 6-4, result in bits 3-0, bit 7 open bus); D is the RTC
-       semaphore (0x81 = ready); E is IR (0x80, LSB 0 = no light).
+       semaphore (0x81 = ready); E is IR (0x80 | cartIrIn).
        Other modes (including B, write-only) read open bus ($FF). The
        register offset is ignored (A12-A0 are not connected to the chip). */
     if (g.mbc == MBC_HUC3) {
@@ -1712,7 +1730,7 @@ static uint8_t cartRamRead(uint16_t a) {
         case 0x0C:
             return (uint8_t)(0x80 | (g.ram[H3_MAIL] & 0x70) | (g.ram[H3_RESP] & 15));
         case 0x0D: return 0x81;
-        case 0x0E: return 0x80;
+        case 0x0E: return (uint8_t)(0x80 | cartIrIn);
         default: return 0xFF;
         }
     }
@@ -1858,13 +1876,13 @@ static void cartRamWrite(uint16_t a, uint8_t v) {
         }
         return;
     }
-    /* HuC1 IR mode: writes control the IR transmitter (0x01 = on,
-       0x00 = off). State only — there is no IR hardware to drive. */
+    /* HuC1 IR mode: writes control the IR transmitter (bit 0). The
+       host reads it back with emu_ir_out and drives real light. */
     if (g.mbc == MBC_HUC1 && g.huc1_ir) { g.huc1_ir_tx = (uint8_t)(v & 1); return; }
     /* HuC3: mode 0 is read-only, A writes the RAM bank, B writes the RTC
        mailbox (command in bits 6-4, argument in bits 3-0; D7 ignored),
-       D with bit 0 clear executes the mailbox command, E is IR (writes
-       ignored). Other modes ignore writes. */
+       D with bit 0 clear executes the mailbox command, E is IR (write
+       bit 0 controls the transmitter). Other modes ignore writes. */
     if (g.mbc == MBC_HUC3) {
         switch (g.ram[H3_MODE]) {
         case 0x0A:
@@ -1877,6 +1895,9 @@ static void cartRamWrite(uint16_t a, uint8_t v) {
             return;
         case 0x0D:
             if (!(v & 1)) h3exec();
+            return;
+        case 0x0E:
+            g.huc3_ir_tx = (uint8_t)(v & 1);
             return;
         default:
             return;
@@ -1993,7 +2014,8 @@ static void cartInit(void) {
         g.mbc = MBC_HUC3; g.ramEn = 1;
         g.ram[H3_MODE] = 0; g.ram[H3_MAIL] = 0; g.ram[H3_RESP] = 0; g.ram[H3_ADDR] = 0;
     }
-    g.huc1_ir = 0; g.huc1_ir_tx = 0;
+    g.huc1_ir = 0; g.huc1_ir_tx = 0; g.huc3_ir_tx = 0;
+    cartIrIn = 0; /* no partner light until the host supplies it */
     g.tama5_reg = 0;
     for (int i = 0; i < 16; i++) g.tama5_regs[i] = 0;
     g.tama5_rom_bank = 1;
@@ -5275,8 +5297,54 @@ EXPORT void emu_set_input(uint32_t buttons) {
 EXPORT void emu_set_ir(int on) {
     /* CGB IR (Chee Chai Alien, Stage 1): the host holds the remote key
        (R) while the player presses it. The core blinks the light at
-       38kHz (see irLight); the host only passes on/off. */
+       38kHz (see irLight); the host only passes on/off. This is the
+       console port ($FF56), not the cartridge port below. */
     g.ir_on = on ? 1 : 0;
+}
+
+/* ---- cartridge IR API (HuC1/HuC3, 2026-12-23) ---------------------------
+ * The host supplies the partner's light and reads the cartridge LED;
+ * the conversation protocol stays in the host. All three exports are
+ * optional: a host checks for them and hides its "pass to the game"
+ * action when they are absent. With no light supplied (the default)
+ * reads are exactly as before this API existed.
+ */
+static int cartIrOut(void) {
+    if (g.mbc == MBC_HUC1) return g.huc1_ir_tx ? 1 : 0;
+    if (g.mbc == MBC_HUC3) return g.huc3_ir_tx ? 1 : 0;
+    return 0;
+}
+
+/* Show the partner's light (1 = seen) to HuC1/HuC3 IR reads. */
+EXPORT void emu_ir_in(int light) { cartIrIn = light ? 1 : 0; }
+
+/* 1 while the game holds the cartridge LED on (HuC1/HuC3), else 0. */
+EXPORT int emu_ir_out(void) { return cartIrOut(); }
+
+/* Run with light_in showing, until the cartridge LED changes or
+   max_tcycles have elapsed; *light_out (when given) receives the LED
+   state at return. Returns the T-cycles actually run, counted at the
+   4.194304 MHz base rate (70224 per frame in normal and double speed
+   alike). An instruction cannot stop half way, so the return can
+   exceed max_tcycles by a few cycles; the caller accounts for the
+   actual value, as with emu_run_slice. A debugger stop also ends the
+   run early (emu_debug_stop says why; at a breakpoint the return can
+   be 0, so a caller must not spin on it). max_tcycles <= 0 runs
+   nothing but still applies light_in and reports the LED. */
+EXPORT int emu_ir_run(int max_tcycles, int light_in, int *light_out) {
+    emu_ir_in(light_in);
+    int before = cartIrOut();
+    if (light_out) *light_out = before;
+    if (!romLoaded || max_tcycles <= 0) return 0;
+    uint64_t start = g.cycles;
+    dbgStop = 0; /* a stop latched by a previous call must not end this one */
+    while (g.cycles - start < (uint64_t)max_tcycles && !dbgStop) {
+        step();
+        if (cartIrOut() != before) break;
+    }
+    if (light_out) *light_out = cartIrOut();
+    uint64_t elapsed = g.cycles - start;
+    return elapsed > 0x7FFFFFFFu ? 0x7FFFFFFF : (int)elapsed;
 }
 
 EXPORT void emu_set_time(int64_t unixSeconds) {
@@ -5633,6 +5701,7 @@ static int convertOldState(const uint8_t *buf, uint32_t size, GB *out) {
     out->cgb74 = 0; /* carved after both old layouts; initial value */
     out->stopLcdRow = 0; /* carved after both old layouts; inactive */
     out->stopLcdCyc = 0;
+    out->huc3_ir_tx = 0; /* carved after both old layouts; LED off */
     return 1;
 }
 
@@ -5653,6 +5722,7 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
         memcpy(&g, &converted, sizeof(GB));
     }
     rt = g.dbl ? 2 : 4;
+    cartIrIn = 0; /* incoming light is the outside world, not state */
     /* State load lets a clock catch up with the host clock, like an
        .sav load does, except where the clock is a life being raised:
        TAMA5 (Tamagotchi) and Pocket Family GB / GB2 (game codes
