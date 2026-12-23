@@ -5295,7 +5295,11 @@ EXPORT void emu_link_enable(int on) { linkEnabled = on != 0; linkStarted = linkD
 /* run about tcycles T-cycles; returns bit0 = transfer started (byte in bits 8-15), bit1 = transfer done */
 EXPORT int emu_run_slice(int tcycles) {
     if (!romLoaded || tcycles <= 0) return 0;
-    if (sliceTarget < g.cycles) sliceTarget = g.cycles;
+    /* An instruction cannot stop half way, so a slice ends a few cycles late. Keep that
+       overshoot and take it off the next slice; otherwise link play runs too fast.
+       Start again from the current time after a reset, a state load or a debugger stop
+       (the clock is behind the target) and after normal frames (more than a frame ahead). */
+    if (g.cycles < sliceTarget || g.cycles - sliceTarget > 70224) sliceTarget = g.cycles;
     sliceTarget += (uint64_t)tcycles;
     dbgStop = 0; /* a stop latched by a previous call must not end this one */
     while (g.cycles < sliceTarget && !dbgStop) step();
