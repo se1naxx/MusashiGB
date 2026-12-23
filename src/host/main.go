@@ -2318,7 +2318,7 @@ func run() {
 		// every iteration, even with no ROM loaded or while paused.
 		dumpTick()
 		// A letter from a tool's window (Hotaru), between two frames.
-		letters.tick(letterDeliver)
+		letters.tick(letterCarry)
 		// Tilt calibration readout: live even with no ROM loaded or
 		// while paused (tiltTick also calls it once per emulated frame).
 		tiltCalibFrameTick()

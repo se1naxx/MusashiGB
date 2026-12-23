@@ -33,13 +33,14 @@ type toolInfoC struct {
 
 // toolHostC is the C ToolHost layout (sdk/tool_plugin.h):
 // structSize(4) + language(4) + window(8) + dumperPort(8) +
-// send_kiss_mail_letter(8) = 32 bytes.
+// send_kiss_mail_letter(8) + take_kiss_mail_letter(8) = 40 bytes.
 type toolHostC struct {
 	structSize uint32
 	language   uint32
 	window     uintptr
 	dumperPort uintptr
 	sendLetter uintptr
+	takeLetter uintptr
 }
 
 // toolCode is an int32 answer in a C return register.
@@ -54,6 +55,21 @@ var toolSendLetter = sync.OnceValue(func() uintptr {
 		}
 		data := unsafe.Slice((*byte)(unsafe.Pointer(letter)), irLetterSize)
 		return toolCode(letters.send(data, letterWait))
+	})
+})
+
+// toolTakeLetter is ToolHost.take_kiss_mail_letter. The tool's buffer is
+// written only when the answer is letterOK.
+var toolTakeLetter = sync.OnceValue(func() uintptr {
+	return syscall.NewCallback(func(letter, size uintptr) uintptr {
+		if letter == 0 || uint32(size) != irLetterSize {
+			return toolCode(letterFormat)
+		}
+		data, code := letters.take(letterWait)
+		if code == letterOK {
+			copy(unsafe.Slice((*byte)(unsafe.Pointer(letter)), irLetterSize), data)
+		}
+		return toolCode(code)
 	})
 })
 
@@ -113,6 +129,7 @@ func toolOpenWindow(t *toolPlugin) {
 		window:     app.hwnd,
 		dumperPort: uintptr(unsafe.Pointer(&t.port[0])),
 		sendLetter: toolSendLetter(),
+		takeLetter: toolTakeLetter(),
 	}
 	t.host.structSize = uint32(unsafe.Sizeof(*t.host))
 	if app.cfg.Lang == 1 {

@@ -164,3 +164,63 @@ func TestIRSendLetterStopped(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// irSender sends like KISS MAIL does ("そうしんする").
+func irSender(name string, letter []byte, stopAt int) func(w *irWire) {
+	return func(w *irWire) {
+		if !w.call() {
+			return
+		}
+		w.order(irOrders[0])
+		if !w.answer() || w.readSum(irNameSize) == nil {
+			return
+		}
+		if w.give(irOrders[1], []byte(name)) != nil {
+			return
+		}
+		if stopAt > 0 {
+			if w.call() {
+				w.order(irOrders[2])
+				for _, c := range letter[:stopAt] {
+					w.sendByte(c)
+				}
+			}
+			return
+		}
+		if w.give(irOrders[2], letter) == nil && w.call() {
+			w.order(irOrders[3])
+		}
+	}
+}
+
+func TestIRTakeLetter(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		game func(w *irWire)
+		want error
+	}{
+		{"a letter", irSender("\x01KISS-MAIL", irTestLetter(), 0), nil},
+		{"nobody sends", func(w *irWire) {}, errIRNotWaiting},
+		{"another program", irSender("\x01KISS-GAME", irTestLetter(), 0), errIRNotMail},
+		{"gives up in the middle", irSender("\x01KISS-MAIL", irTestLetter(), 70), errIRBroken},
+		{"another start mark", func(w *irWire) {
+			if w.call() {
+				w.sendByte('I')
+				w.sendByte('R')
+			}
+		}, errIRNotMail},
+	} {
+		p := newIRPeer(c.game)
+		got, err := irTakeLetter(p.run)
+		close(p.quit)
+		if err != c.want {
+			t.Errorf("%s: %v, want %v", c.what, err, c.want)
+		}
+		if (err == nil) != bytes.Equal(got, irTestLetter()) || (err != nil && got != nil) {
+			t.Errorf("%s: wrong letter", c.what)
+		}
+	}
+	if _, err := irTakeLetter(func(int, int) (int, int) { return 0, 0 }); err != errIRStopped {
+		t.Error(err)
+	}
+}

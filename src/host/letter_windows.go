@@ -13,10 +13,19 @@ import (
 // variable: its address stays valid during the call.
 var letterLight int32
 
-// letterDeliver hands one letter to the running game. Main thread,
-// between two frames.
-func letterDeliver(data []byte) int32 {
-	code := letterDeliverTo(app.core, data)
+// letterCarry answers one request of a tool. Main thread, between two
+// frames.
+func letterCarry(r *letterReq) int32 {
+	if r.take {
+		letter, code := letterTakeFrom(app.core)
+		logf("letter: taken from the game: %d", code)
+		if code == letterOK {
+			r.data = letter
+			showOSD(L("赤外線の手紙をゲームから受け取りました"))
+		}
+		return code
+	}
+	code := letterDeliverTo(app.core, r.data)
 	logf("letter: handed to the game: %d", code)
 	if code == letterOK {
 		showOSD(L("赤外線の手紙をゲームに渡しました"))
@@ -24,7 +33,8 @@ func letterDeliver(data []byte) int32 {
 	return code
 }
 
-func letterDeliverTo(p *Plugin, data []byte) int32 {
+// letterReady tells whether the running game can use the IR port now.
+func letterReady(p *Plugin) int32 {
 	if p == nil {
 		return letterNoGame
 	}
@@ -38,29 +48,27 @@ func letterDeliverTo(p *Plugin, data []byte) int32 {
 	if t := byte(p.Call("emu_debug_read", 0x147)); t != 0xFE && t != 0xFF {
 		return letterNoIR
 	}
+	return letterOK
+}
+
+// letterTalk runs one conversation. When it fails, the whole game (the
+// save state: CPU, memory, cartridge RAM) is put back as it was before.
+func letterTalk(p *Plugin, talk func(run func(maxT, light int) (int, int)) error) int32 {
 	before, bad := coreStateBytes(p)
 	if bad != "" {
 		return letterBusy
 	}
-	bak, err := letterBackup(p, savePath(), time.Now())
-	if err != nil {
-		logf("letter: backup failed: %v", err)
-		return letterNoBackup
-	}
 	p.Call("emu_set_input", 0)
-	err = irSendLetter(func(maxT, light int) (int, int) {
+	err := talk(func(maxT, light int) (int, int) {
 		el := p.Call("emu_ir_run", uintptr(maxT), uintptr(light), uintptr(unsafe.Pointer(&letterLight)))
 		return int(int32(el)), int(letterLight)
-	}, data)
+	})
 	if p.Has("emu_ir_in") {
 		p.Call("emu_ir_in", 0)
 	}
 	if err != nil {
 		logf("letter: %v", err)
 		p.Call("emu_state_load", uintptr(unsafe.Pointer(&before[0])), uintptr(len(before)))
-		if bak != "" {
-			os.Remove(bak) // nothing changed
-		}
 	}
 	letterDropAudio(p)
 	switch err {
@@ -70,6 +78,39 @@ func letterDeliverTo(p *Plugin, data []byte) int32 {
 		return letterNotWaiting
 	}
 	return letterBroken
+}
+
+func letterDeliverTo(p *Plugin, data []byte) int32 {
+	if code := letterReady(p); code != letterOK {
+		return code
+	}
+	bak, err := letterBackup(p, savePath(), time.Now())
+	if err != nil {
+		logf("letter: backup failed: %v", err)
+		return letterNoBackup
+	}
+	code := letterTalk(p, func(run func(maxT, light int) (int, int)) error {
+		return irSendLetter(run, data)
+	})
+	if code != letterOK && bak != "" {
+		os.Remove(bak) // nothing changed
+	}
+	return code
+}
+
+// letterTakeFrom receives the letter the game is sending. No backup:
+// sending a letter does not change the save data of the cartridge
+// (checked with the real core and Robopon, 120 letters).
+func letterTakeFrom(p *Plugin) ([]byte, int32) {
+	if code := letterReady(p); code != letterOK {
+		return nil, code
+	}
+	var letter []byte
+	code := letterTalk(p, func(run func(maxT, light int) (int, int)) (err error) {
+		letter, err = irTakeLetter(run)
+		return err
+	})
+	return letter, code
 }
 
 // letterDropAudio throws away the sound of the conversation (about

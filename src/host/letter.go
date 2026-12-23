@@ -9,14 +9,14 @@ import (
 	"time"
 )
 
-// The way from a tool's window to the running game (ToolHost
-// send_kiss_mail_letter, 2026-12-23). The tool calls from its own
-// thread; the core belongs to the main thread. So the call leaves one
-// request here and the main loop picks it up between two frames
-// (letterTick), hands the letter over in one go (ir_letter.go) and
-// answers.
+// The way between a tool's window and the running game (ToolHost
+// send_kiss_mail_letter and take_kiss_mail_letter, 2026-12-23). The
+// tool calls from its own thread; the core belongs to the main thread.
+// So the call leaves one request here and the main loop picks it up
+// between two frames (letters.tick), has the whole conversation in one
+// go (ir_letter.go) and answers.
 
-// Answers of send_kiss_mail_letter (sdk/tool_plugin.h).
+// Answers of both calls (sdk/tool_plugin.h).
 const (
 	letterOK         = 0
 	letterFormat     = -1 // not a letter: the game was not touched
@@ -41,7 +41,8 @@ const (
 )
 
 type letterReq struct {
-	data  []byte
+	take  bool   // the game sends, the tool receives
+	data  []byte // send: the letter. take: filled when the answer is letterOK
 	state int32
 	done  chan int32
 }
@@ -61,6 +62,24 @@ func (d *letterDesk) send(data []byte, wait time.Duration) int32 {
 	if len(data) != irLetterSize {
 		return letterFormat
 	}
+	return d.ask(&letterReq{data: append([]byte(nil), data...)}, wait)
+}
+
+// take is called on the tool's thread. The letter is nil unless the
+// answer is letterOK.
+func (d *letterDesk) take(wait time.Duration) ([]byte, int32) {
+	r := &letterReq{take: true}
+	code := d.ask(r, wait)
+	if code == letterOK && len(r.data) != irLetterSize {
+		code = letterBroken
+	}
+	if code != letterOK {
+		return nil, code
+	}
+	return r.data, code
+}
+
+func (d *letterDesk) ask(r *letterReq, wait time.Duration) int32 {
 	if !atomic.CompareAndSwapInt32(&d.busy, 0, 1) {
 		return letterBusy
 	}
@@ -68,7 +87,7 @@ func (d *letterDesk) send(data []byte, wait time.Duration) int32 {
 	if atomic.LoadInt32(&d.closed) != 0 {
 		return letterBusy
 	}
-	r := &letterReq{data: append([]byte(nil), data...), done: make(chan int32, 1)}
+	r.done = make(chan int32, 1)
 	d.pending.Store(r)
 	late := time.NewTimer(wait)
 	defer late.Stop()
@@ -87,16 +106,16 @@ func (d *letterDesk) send(data []byte, wait time.Duration) int32 {
 	return <-r.done // already taken: wait for the real answer
 }
 
-// tick runs on the main thread. A cancelled request is never handed
-// over later.
-func (d *letterDesk) tick(deliver func([]byte) int32) {
+// tick runs on the main thread. A cancelled request is never carried
+// out later.
+func (d *letterDesk) tick(carry func(*letterReq) int32) {
 	r := d.pending.Swap(nil)
 	if r == nil || !atomic.CompareAndSwapInt32(&r.state, letterWaiting, letterTaken) {
 		return
 	}
 	code := int32(letterBroken)
 	defer func() { r.done <- code }()
-	code = deliver(r.data)
+	code = carry(r)
 }
 
 // close cancels a waiting call and refuses new ones (host exit).
