@@ -66,6 +66,25 @@ EMU_API void     emu_link_receive(int byte);   /* partner finished sending: deli
 EMU_API int      emu_rumble_active(void);       /* 1 = MBC5 rumble motor on (rumble cart only), 0 = off; read-only */
 EMU_API int      emu_load_bootrom(const uint8_t *data, uint32_t size); /* 256 = DMG, 2304 = CGB */
 
+/* ---- optional: infrared light ----
+ * Two separate ports. emu_set_ir is the CGB console port ($FF56): the
+ * host passes on/off and the core blinks at 38 kHz. The emu_ir_* trio
+ * is the cartridge port (HuC1/HuC3): the host supplies the partner's
+ * light as-is and reads the cartridge LED; any conversation protocol
+ * is the host's. A host checks for the trio and hides its IR action
+ * when absent. Incoming cartridge light starts unseen and returns to
+ * unseen on reset and state load; it is not part of a save state. */
+EMU_API void     emu_set_ir(int on);            /* CGB console IR remote held (1) / released (0) */
+EMU_API void     emu_ir_in(int light);          /* partner light seen by HuC1/HuC3 reads (1 = seen) */
+EMU_API int      emu_ir_out(void);              /* 1 while the game holds the cartridge LED on, else 0 */
+EMU_API int      emu_ir_run(int max_tcycles, int light_in, int *light_out);
+                                                /* run with light_in showing until the LED changes or
+                                                   max_tcycles elapse; returns T-cycles actually run
+                                                   (4.194304 MHz base rate; can exceed max_tcycles by
+                                                   a few, an instruction cannot stop half way) and
+                                                   stores the LED state in *light_out when given.
+                                                   A debugger stop ends it early, possibly at 0. */
+
 /* ---- optional: debugger (read-only; the host-side live debugger) ---- */
 EMU_API uint16_t emu_debug_pc(void);            /* current program counter */
 EMU_API uint8_t  emu_debug_read(uint16_t a);    /* bus-mapped read */
