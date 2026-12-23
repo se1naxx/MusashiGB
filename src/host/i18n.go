@@ -41,6 +41,9 @@ func setLanguage(l int) {
 }
 
 var trEN = map[string]string{
+	// letters from tools (Hotaru)
+	"赤外線の手紙をゲームに渡しました": "Handed the infrared letter to the game",
+
 	"ムッピー（GB メモリの書き込み）...": "Muppi (GB Memory writer)...",
 	"ムッピー": "Muppi",
 	"道具":   "Tools",

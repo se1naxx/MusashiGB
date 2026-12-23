@@ -5,6 +5,7 @@ package main
 import (
 	"path/filepath"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -31,13 +32,30 @@ type toolInfoC struct {
 }
 
 // toolHostC is the C ToolHost layout (sdk/tool_plugin.h):
-// structSize(4) + language(4) + window(8) + dumperPort(8) = 24 bytes.
+// structSize(4) + language(4) + window(8) + dumperPort(8) +
+// send_kiss_mail_letter(8) = 32 bytes.
 type toolHostC struct {
 	structSize uint32
 	language   uint32
 	window     uintptr
 	dumperPort uintptr
+	sendLetter uintptr
 }
+
+// toolCode is an int32 answer in a C return register.
+func toolCode(c int32) uintptr { return uintptr(uint32(c)) }
+
+// toolSendLetter is ToolHost.send_kiss_mail_letter. It runs on the
+// tool's thread; one callback serves all tools.
+var toolSendLetter = sync.OnceValue(func() uintptr {
+	return syscall.NewCallback(func(letter, size uintptr) uintptr {
+		if letter == 0 || uint32(size) != irLetterSize {
+			return toolCode(letterFormat)
+		}
+		data := unsafe.Slice((*byte)(unsafe.Pointer(letter)), irLetterSize)
+		return toolCode(letters.send(data, letterWait))
+	})
+})
 
 func loadToolPlugins(dir string) ([]*toolPlugin, []string) {
 	return loadPluginDLLs(dir, "tool_", loadToolPluginDLL)
@@ -94,6 +112,7 @@ func toolOpenWindow(t *toolPlugin) {
 	t.host = &toolHostC{
 		window:     app.hwnd,
 		dumperPort: uintptr(unsafe.Pointer(&t.port[0])),
+		sendLetter: toolSendLetter(),
 	}
 	t.host.structSize = uint32(unsafe.Sizeof(*t.host))
 	if app.cfg.Lang == 1 {
