@@ -24,6 +24,29 @@ func TestToolNames(t *testing.T) {
 	}
 }
 
+func TestToolText(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		max  int
+		want string
+	}{
+		{"ホタル（赤外線の手紙）...", toolMenuMax, "ホタル（赤外線の手紙）..."},
+		{"a\tCtrl+O\r\nb\x00c", 40, "aCtrl+Obc"},
+		{"ab\xffcd", 40, "abcd"},
+		{"x\u202eevil\u200b", 40, "xevil"},
+		{"あいうえお", 5, "あいうえお"},
+		{"あいうえおか", 5, "あいうえ…"},
+		{"  \t ", 5, ""},
+	} {
+		if got := toolText(c.in, c.max); got != c.want {
+			t.Errorf("toolText(%q, %d) = %q, want %q", c.in, c.max, got, c.want)
+		}
+	}
+	if got := (&toolPlugin{menuJa: "R&D"}).menuText(false); got != "R&&D" {
+		t.Errorf("menu text %q", got)
+	}
+}
+
 func TestToolInfoText(t *testing.T) {
 	if toolInfoText("T", "R", nil, nil) != "" {
 		t.Error("nothing to show must be empty")
