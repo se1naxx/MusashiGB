@@ -531,15 +531,15 @@ func gbaConfirmNeeded(system string) bool {
 // ------------------------------------------------------------------ extension DLL names
 
 // isExtensionDLLName reports whether a DLL file name is a cartridge,
-// dumper or filter extension (cart_*.dll / dumper_*.dll /
-// filter_*.dll), not an emulation core. The match is case-insensitive:
+// dumper, filter or tool extension (cart_*.dll / dumper_*.dll /
+// filter_*.dll / tool_*.dll), not an emulation core. The match is case-insensitive:
 // Windows file names are case-insensitive, so Dumper_Fake.DLL is a
 // dumper plugin too (Claude's note, 2026-12-05). loadPlugins uses
 // this to skip extensions instead of logging a "not a plugin" error
 // for each one.
 func isExtensionDLLName(name string) bool {
 	lower := strings.ToLower(name)
-	return strings.HasPrefix(lower, "cart_") || strings.HasPrefix(lower, "dumper_") || strings.HasPrefix(lower, "filter_")
+	return strings.HasPrefix(lower, "cart_") || strings.HasPrefix(lower, "dumper_") || strings.HasPrefix(lower, "filter_") || strings.HasPrefix(lower, "tool_")
 }
 
 // dllFilesInDir returns the full paths of .dll files in dir whose

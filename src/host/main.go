@@ -69,6 +69,7 @@ const (
 	idPluginInfo       = 591 // プラグイン情報... (all four sections, 0.8.3)
 	idMuppi            = 592 // ムッピー（GB メモリの書き込み）... (2026-12-18)
 	idMuppiRestore     = 593 // GB メモリを控えから戻す... (2026-12-19)
+	idToolBase         = 570 // +0..N (tool plugins, plugins/tool_*.dll; cap toolMenuCap)
 	idKeys             = 600
 	idAbout            = 601
 	idRecentBase       = 700
@@ -195,9 +196,11 @@ type App struct {
 	// dumper plugins (dumper API v1, 0.8.3): loaded plugins/dumper_*.dll
 	// and the plugin the dump window is showing (nil = built-in).
 	dumperPlugins []*dumperPlugin
-	muppi         *muppiTool // plugins/muppi.dll (a tool), nil when absent
-	muppiErr      string     // why muppi.dll was not loaded ("" = not there or loaded)
-	dumperErrs    []string   // loadDumperPlugins errs (DLLs not loaded as dumpers)
+	muppi         *muppiTool    // plugins/muppi.dll (a tool), nil when absent
+	muppiErr      string        // why muppi.dll was not loaded ("" = not there or loaded)
+	tools         []*toolPlugin // loaded plugins/tool_*.dll (tool API v1)
+	toolErrs      []string      // loadToolPlugins errs
+	dumperErrs    []string      // loadDumperPlugins errs (DLLs not loaded as dumpers)
 	dumpPlugin    *dumperPlugin
 	// filter plugins (filter API v1, 0.8.6): loaded
 	// plugins/filter_*.dll, their variants in menu order, and the
@@ -362,6 +365,19 @@ func main() {
 	}
 	for _, e := range errs {
 		logf("filter plugin error: %s", e)
+	}
+	// Tool plugins (tool API v1): plugins/tool_*.dll, windows opened
+	// from the Plugins menu. Same rules: a refused DLL is logged and
+	// the host keeps running.
+	app.tools, app.toolErrs = loadToolPlugins(filepath.Join(app.exeDir, "plugins"))
+	if len(app.tools) > toolMenuCap {
+		app.tools = app.tools[:toolMenuCap]
+	}
+	for _, t := range app.tools {
+		logf("tool plugin: %s %s", t.name, t.version)
+	}
+	for _, e := range app.toolErrs {
+		logf("tool plugin error: %s", e)
 	}
 	// A configured plugin filter whose DLL is missing falls back to
 	// the built-in filter for this run (filterResolveChoice); the
@@ -656,6 +672,9 @@ func buildMenu() uintptr {
 	addSub(bar, op, L("操作(&O)"))
 
 	pl := popup()
+	// プラグイン情報 comes first (リコ 2026-12-23).
+	addItem(pl, idPluginInfo, L("プラグイン情報..."))
+	addSep(pl)
 	if len(app.plugins) == 0 {
 		addGrayedItem(pl, L("（プラグインなし）"))
 	}
@@ -667,7 +686,9 @@ func buildMenu() uintptr {
 		addItem(pl, idMuppi, L("ムッピー（GB メモリの書き込み）..."))
 		addItem(pl, idMuppiRestore, L("GB メモリを控えから戻す..."))
 	}
-	addItem(pl, idPluginInfo, L("プラグイン情報..."))
+	for i, t := range app.tools {
+		addItem(pl, idToolBase+i, t.menuText(app.cfg.Lang == 1))
+	}
 	addItem(pl, idPluginDir, L("plugins フォルダを開く"))
 	addSub(bar, pl, L("プラグイン(&L)"))
 
@@ -1912,17 +1933,25 @@ func command(id int) {
 	case id >= idPluginBase && id < idPluginBase+len(app.plugins):
 		p := app.plugins[id-idPluginBase]
 		msgBox(app.hwnd, fmt.Sprintf(L("%s\n\nファイル: %s\n対応拡張子: %s"), p.Name, p.Path, strings.Join(p.Exts, ", ")), L("プラグイン情報"), MB_ICONINFORMATION)
+	case id >= idToolBase && id < idToolBase+len(app.tools):
+		toolOpenWindow(app.tools[id-idToolBase])
 	case id == idMuppi:
 		muppiOpenWindow(app.muppi)
 	case id == idMuppiRestore:
 		muppiRestoreStart()
 	case id == idPluginInfo:
 		info := pluginInfoFrom(app.plugins, app.cartExts, app.cartExt, app.dumperPlugins, app.filterPlugins, app.pluginErrs, app.cartExtErrs, app.dumperErrs, app.filterErrs)
+		var tools, refused []string
 		if app.muppi != nil {
-			info += "\n\n" + L("道具") + "\n  muppi.dll  " + L("ムッピー") + " " + app.muppi.version
+			tools = append(tools, "muppi.dll  "+L("ムッピー")+" "+app.muppi.version)
 		} else if app.muppiErr != "" {
-			info += "\n\n" + L("道具（読み込まなかったもの）") + "\n  " + app.muppiErr
+			refused = append(refused, app.muppiErr)
 		}
+		for _, t := range app.tools {
+			tools = append(tools, strings.TrimSpace(t.name+"  "+t.dispName(app.cfg.Lang == 1)+" "+t.version))
+		}
+		refused = append(refused, app.toolErrs...)
+		info += toolInfoText(L("道具"), L("道具（読み込まなかったもの）"), tools, refused)
 		msgBox(app.hwnd, info, L("プラグイン情報"), MB_ICONINFORMATION)
 	case id == idKeys:
 		msgBox(app.hwnd, keysHelp(), L("操作方法"), MB_ICONINFORMATION)
