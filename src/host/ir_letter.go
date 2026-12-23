@@ -53,6 +53,9 @@ const (
 	// Calls without that before giving up. The game answers within a
 	// few calls when it waits; this is about one second of game time.
 	irCalls = 120
+	// Unanswered calls after the end that prove the game has finished
+	// (it answers at least every other one while it waits).
+	irEndCalls = 8
 )
 
 // irWire is one end of the infrared light: led is ours, seen is the
@@ -64,6 +67,8 @@ type irWire struct {
 	now  int64 // T-cycles
 	idle int
 	dead bool // the core no longer moves (debugger stop)
+	nod  bool // the game's light was on since this was cleared
+	lost bool // a byte went out without the game's nod
 }
 
 func irT(us int) int64 { return int64(us) * 4194304 / 1000000 }
@@ -72,6 +77,9 @@ func (w *irWire) step(max int64) {
 	el, out := w.run(int(max), w.led)
 	w.now += int64(el)
 	w.seen = out
+	if out != 0 {
+		w.nod = true
+	}
 	if el > 0 {
 		w.idle = 0
 	} else if w.idle++; w.idle > 8 {
@@ -191,8 +199,16 @@ func (w *irWire) answer() bool {
 // ---- contents: every byte is acknowledged with a light ----
 
 func (w *irWire) sendByte(v byte) {
+	if w.lost {
+		return
+	}
+	w.nod = false
 	w.light(irNod)
 	w.wait(irReady)
+	if !w.nod {
+		w.lost = true // the game has given up; it says so on its screen
+		return
+	}
 	w.bits(v)
 	w.pulse(0)
 	w.wait(irNext)
@@ -316,6 +332,18 @@ func (w *irWire) sendLetter(letter []byte) error {
 		return errIRBroken
 	}
 	w.order(irOrders[3])
-	w.wait(5000)
+	if w.lost {
+		return errIRBroken
+	}
+	// The game has checked the letter already (the answer in give).
+	// Now see that it has really ended: a game that missed the last
+	// order goes back to waiting and still answers a call.
+	w.wait(irAgain)
+	for i := 0; i < irEndCalls && !w.dead; i++ {
+		w.sendHello(0xAA)
+		if w.readHello(irReply) == 0x55 {
+			return errIRBroken
+		}
+	}
 	return nil
 }

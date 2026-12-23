@@ -30,6 +30,7 @@ var pluginFuncs = []string{
 	"emu_debug_stop", "emu_debug_bp_set", "emu_debug_bp_clear",
 	"emu_debug_wp_set", "emu_debug_wp_clear", "emu_debug_step",
 	"emu_set_ir",
+	"emu_ir_in", "emu_ir_out", "emu_ir_run", // cartridge IR port (HuC1/HuC3), optional
 	// PPU register write trace (0.8.7, fix8): the core records
 	// LCDC/STAT/SCY/SCX/WY/WX writes in a ring buffer. Optional
 	// like the cart API: a core without them has no trace support
