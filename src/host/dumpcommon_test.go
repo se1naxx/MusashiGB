@@ -714,3 +714,27 @@ func TestGBMemoryMenuDump(t *testing.T) {
 		t.Fatalf("menu-only 128 KiB dump: size = %d,%v want 128 KiB (header)", got, ok)
 	}
 }
+
+// TestDumpPickPort checks which COM port the dump window pre-selects.
+func TestDumpPickPort(t *testing.T) {
+	cases := []struct {
+		what  string
+		names []string
+		ch340 []bool
+		saved string
+		want  int
+	}{
+		{"no ports", nil, nil, "COM6", -1},
+		{"Arduino first, dumper remembered", []string{"COM3", "COM6"}, []bool{true, true}, "COM6", 1},
+		{"remembered port is not a CH340", []string{"COM3", "COM6"}, []bool{true, false}, "COM6", 1},
+		{"dumper unplugged, only the Arduino left", []string{"COM3"}, []bool{true}, "COM6", -1},
+		{"first time, one CH340", []string{"COM1", "COM6"}, []bool{false, true}, "", 1},
+		{"first time, two CH340", []string{"COM3", "COM6"}, []bool{true, true}, "", -1},
+		{"first time, no CH340", []string{"COM1", "COM2"}, []bool{false, false}, "", -1},
+	}
+	for _, c := range cases {
+		if got := dumpPickPort(c.names, c.ch340, c.saved); got != c.want {
+			t.Errorf("%s: got %d, want %d", c.what, got, c.want)
+		}
+	}
+}

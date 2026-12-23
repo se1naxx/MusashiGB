@@ -55,6 +55,7 @@ func TestDumpResolvePort(t *testing.T) {
 		{"fake:ok", "fake:ok"}, // fake plugin mode: passes through
 		{"COM9", "COM9"},       // unknown port: passes through
 		{"", ""},               // empty: passes through
+		{"COM3 — USB-SERIAL CH340（前回）", "COM3"},                // marked as used last time
 		{"USB-SERIAL CH340 (COM3)", "USB-SERIAL CH340 (COM3)"}, // old display form no longer matches
 	}
 	for _, c := range cases {

@@ -66,6 +66,16 @@ func (p dumpPortInfo) dumpDisplay() string {
 	return p.Name
 }
 
+// dumpLabel is dumpDisplay with a mark on the port that was used last
+// time (saved). Two devices with the same chip have the same product
+// name, so the mark is what tells them apart.
+func (p dumpPortInfo) dumpLabel(saved string) string {
+	if p.Name == saved {
+		return p.dumpDisplay() + L("（前回）")
+	}
+	return p.dumpDisplay()
+}
+
 // dumpListPorts enumerates serial ports (go.bug.st/serial) and marks
 // the ones whose USB hardware ID is the CH340 (VID 1A86 / PID 7523).
 // Best effort: if the SetupDi scan fails, the list still works — the

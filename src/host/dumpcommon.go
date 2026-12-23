@@ -197,6 +197,32 @@ func dumpCOMFromFriendly(name string) string {
 	return com
 }
 
+// dumpPickPort returns the index of the port to pre-select in the dump
+// window, or -1 to let the user choose. The port used last time wins.
+// Without a remembered port, a single CH340 port is taken. When the
+// remembered port is not connected, nothing is selected: the CH340 that
+// is left may be something else (an Arduino has the same chip).
+func dumpPickPort(names []string, ch340 []bool, saved string) int {
+	if saved != "" {
+		for i, n := range names {
+			if n == saved {
+				return i
+			}
+		}
+		return -1
+	}
+	sel := -1
+	for i := range names {
+		if ch340[i] {
+			if sel >= 0 {
+				return -1
+			}
+			sel = i
+		}
+	}
+	return sel
+}
+
 // gbIsCGB reports whether the header marks a CGB cartridge
 // ($0143 = 0x80 or 0xC0).
 func gbIsCGB(data []byte) bool {

@@ -155,7 +155,7 @@ func dumpMeasureTexts(font uintptr, ports []dumpPortInfo) (labelW int, btnW [5]i
 		}
 		refreshW = dumpTextWidth(hdc, L("更新"))
 		for _, p := range ports {
-			if w := dumpTextWidth(hdc, p.dumpDisplay()); w > comboW {
+			if w := dumpTextWidth(hdc, p.dumpLabel(p.Name)); w > comboW {
 				comboW = w
 			}
 		}
@@ -313,44 +313,30 @@ func dumpPortText() string {
 // unchanged.
 func dumpResolvePort(text string) string {
 	for _, p := range app.dumpPorts {
-		if text == p.dumpDisplay() || text == p.Name {
+		if text == p.dumpDisplay() || text == p.dumpLabel(p.Name) || text == p.Name {
 			return p.Name
 		}
 	}
 	return text
 }
 
-// dumpRefreshPorts repopulates the COM-port combo box. Pre-selects
-// the CH340 port when found, else the remembered config port, else
-// the first port.
+// dumpRefreshPorts repopulates the COM-port combo box and pre-selects
+// a port only when it is safe to guess (dumpPickPort). Otherwise the
+// combo stays empty and the user chooses: an Arduino uses the same
+// CH340 chip as the dumper, so the chip alone does not tell them apart.
 func dumpRefreshPorts() {
 	if app.dumpCombo == 0 {
 		return
 	}
 	app.dumpPorts = dumpListPorts()
 	sendMsg(app.dumpCombo, CB_RESETCONTENT, 0, 0)
-	for _, p := range app.dumpPorts {
-		addString(app.dumpCombo, CB_ADDSTRING, p.dumpDisplay())
-	}
-	sel := -1
+	names := make([]string, len(app.dumpPorts))
+	ch340 := make([]bool, len(app.dumpPorts))
 	for i, p := range app.dumpPorts {
-		if p.CH340 {
-			sel = i
-			break
-		}
+		addString(app.dumpCombo, CB_ADDSTRING, p.dumpLabel(app.cfg.DumpPort))
+		names[i], ch340[i] = p.Name, p.CH340
 	}
-	if sel < 0 {
-		for i, p := range app.dumpPorts {
-			if p.Name == app.cfg.DumpPort {
-				sel = i
-				break
-			}
-		}
-	}
-	if sel < 0 && len(app.dumpPorts) > 0 {
-		sel = 0
-	}
-	if sel >= 0 {
+	if sel := dumpPickPort(names, ch340, app.cfg.DumpPort); sel >= 0 {
 		sendMsg(app.dumpCombo, CB_SETCURSEL, uintptr(sel), 0)
 	}
 }
@@ -508,7 +494,11 @@ func dumpPluginPort(hwnd uintptr, p *dumperPlugin, title string) (string, bool) 
 	}
 	port := dumpSelectedPort()
 	if port == "" {
-		msgBox(hwnd, L("COM ポートが見つかりません。吸い出し機を接続して「更新」を押してください。"), title, MB_ICONERROR)
+		text := L("COM ポートが見つかりません。吸い出し機を接続して「更新」を押してください。")
+		if len(app.dumpPorts) > 0 {
+			text = L("吸い出し機の COM ポートを選んでください。")
+		}
+		msgBox(hwnd, text, title, MB_ICONERROR)
 		return "", false
 	}
 	app.cfg.DumpPort = port
