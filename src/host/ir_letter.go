@@ -56,6 +56,8 @@ const (
 	// Unanswered calls after the end that prove the game has finished
 	// (it answers at least every other one while it waits).
 	irEndCalls = 8
+	// A KISS MAIL sender gives four orders.
+	irMaxOrders = 6
 )
 
 // irWire is one end of the infrared light: led is ours, seen is the
@@ -346,4 +348,78 @@ func (w *irWire) sendLetter(letter []byte) error {
 		}
 	}
 	return nil
+}
+
+// irTakeLetter is the other direction: the game in this window sends
+// (KISS MAIL, "そうしんする") and we play the Game Boy that receives.
+// Nothing is changed in the game: it ends its own sending normally.
+func irTakeLetter(run func(maxT, light int) (elapsed, out int)) ([]byte, error) {
+	w := &irWire{run: run}
+	letter, err := w.takeLetter()
+	if w.dead {
+		return nil, errIRStopped
+	}
+	return letter, err
+}
+
+func (w *irWire) takeLetter() ([]byte, error) {
+	var letter []byte
+	named := false
+	broken := errIRNotWaiting // until the first answer
+	for step := 0; step < irMaxOrders; step++ {
+		if !w.answer() {
+			return nil, broken
+		}
+		broken = errIRBroken
+		if w.readByte() != 'H' || w.readByte() != 'u' {
+			return nil, errIRNotMail // another start mark (GB Link says IR)
+		}
+		o := w.readSum(8)
+		if o == nil {
+			return nil, errIRBroken
+		}
+		n := int(o[6])
+		switch {
+		case o[1] == 0x00: // end
+			if letter == nil {
+				return nil, errIRNotMail
+			}
+			w.wait(5000)
+			return letter, nil
+		case o[1] == 0x08 && n == irNameSize: // "what are you running?"
+			if !w.call() {
+				return nil, errIRBroken
+			}
+			w.sendSum([]byte("\x00KISS-MAIL"))
+			if w.lost {
+				return nil, errIRBroken
+			}
+		case o[1] == 0x0B && (n == irNameSize || n == irLetterSize):
+			b := w.readSum(n)
+			if b == nil {
+				return nil, errIRBroken
+			}
+			if n == irNameSize {
+				if string(b[1:]) != "KISS-MAIL" {
+					return nil, errIRNotMail
+				}
+				named = true
+			} else if !named {
+				return nil, errIRNotMail
+			} else {
+				letter = b
+			}
+			var s byte
+			for _, c := range b {
+				s += c
+			}
+			w.sendByte(-s) // "it adds up"
+			if w.lost {
+				return nil, errIRBroken
+			}
+		default:
+			return nil, errIRNotMail // a file from the KISS menu, for example
+		}
+	}
+	return nil, errIRBroken
 }
