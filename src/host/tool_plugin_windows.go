@@ -7,13 +7,15 @@ import (
 	"runtime"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
 type toolSys struct {
-	openProc *syscall.Proc
-	host     *toolHostC // heap memory the DLL sees while its window is open
-	port     []byte     // NUL-terminated dumperPort behind host
+	openProc  *syscall.Proc
+	closeProc *syscall.Proc // optional tool_request_close; nil when the DLL has none
+	host      *toolHostC    // heap memory the DLL sees while its window is open
+	port      []byte        // NUL-terminated dumperPort behind host
 }
 
 // toolInfoC is the C ToolInfo layout (sdk/tool_plugin.h):
@@ -63,16 +65,20 @@ func loadToolPluginDLL(path string) (*toolPlugin, error) {
 	if uintptr(info.structSize) < unsafe.Sizeof(toolInfoC{}) {
 		return fail("ToolInfo too short (%d bytes)", info.structSize)
 	}
-	return &toolPlugin{
+	t := &toolPlugin{
 		name:    filepath.Base(path),
 		path:    path,
-		nameJa:  cstr(info.nameJa),
-		nameEn:  cstr(info.nameEn),
-		version: cstr(info.version),
-		menuJa:  cstr(info.menuJa),
-		menuEn:  cstr(info.menuEn),
+		nameJa:  toolText(cstr(info.nameJa), toolNameMax),
+		nameEn:  toolText(cstr(info.nameEn), toolNameMax),
+		version: toolText(cstr(info.version), toolVersionMax),
+		menuJa:  toolText(cstr(info.menuJa), toolMenuMax),
+		menuEn:  toolText(cstr(info.menuEn), toolMenuMax),
 		toolSys: toolSys{openProc: procs[2]},
-	}, nil
+	}
+	if p, err := dll.FindProc("tool_request_close"); err == nil {
+		t.closeProc = p
+	}
+	return t, nil
 }
 
 // toolOpenWindow opens the tool on its own OS thread (one window at a
@@ -102,4 +108,27 @@ func toolOpenWindow(t *toolPlugin) {
 		r, _, _ := t.openProc.Call(uintptr(unsafe.Pointer(t.host)))
 		logf("tool: %s closed (%d)", t.name, int32(r))
 	}()
+}
+
+// toolCloseWait is how long the host waits at exit for tools to clean
+// up. A tool that is still busy after it ends with the process, and
+// Windows releases its port.
+const toolCloseWait = time.Second
+
+// toolCloseAll asks every open tool to close its window (optional
+// tool_request_close) and waits until they are done or the time is up.
+func toolCloseAll() {
+	var open []*toolPlugin
+	for _, t := range app.tools {
+		if t.closeProc != nil && atomic.LoadInt32(&t.open) == 1 {
+			t.closeProc.Call()
+			open = append(open, t)
+		}
+	}
+	end := time.Now().Add(toolCloseWait)
+	for _, t := range open {
+		for atomic.LoadInt32(&t.open) == 1 && time.Now().Before(end) {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 }

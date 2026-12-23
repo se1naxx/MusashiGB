@@ -434,6 +434,7 @@ func main() {
 	// 0.8.7 fix33: the sidebar replaces it.
 	run()
 
+	toolCloseAll()
 	closeROM()
 	app.audio.Close()
 	saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)

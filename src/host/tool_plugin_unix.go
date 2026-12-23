@@ -8,3 +8,5 @@ type toolSys struct{}
 func loadToolPlugins(dir string) ([]*toolPlugin, []string) {
 	return nil, nil
 }
+
+func toolCloseAll() {}

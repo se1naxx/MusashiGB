@@ -1,6 +1,10 @@
 package main
 
-import "path/filepath"
+import (
+	"path/filepath"
+	"strings"
+	"unicode"
+)
 
 // Tool plugins (tool API v1, 2026-12-23, Rico: one common rule for
 // tools, first used by Hotaru). A tool is not an emulation core: it
@@ -27,6 +31,31 @@ type toolPlugin struct {
 	toolSys       // DLL handle and open function (Windows)
 }
 
+// toolText makes a string from a DLL safe to show on one line: no
+// control or invisible formatting characters (a tab would start the
+// shortcut column of a menu), no broken UTF-8, and at most max
+// characters.
+func toolText(s string, max int) string {
+	var out []rune
+	for _, r := range strings.ToValidUTF8(s, "") {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		out = append(out, r)
+	}
+	if len(out) > max {
+		out = append(out[:max-1], '…')
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// Lengths that fit the Plugins menu and the plugin info screen.
+const (
+	toolNameMax    = 24
+	toolVersionMax = 16
+	toolMenuMax    = 40
+)
+
 // dispName is the tool's name in the given language (cfg.Lang == 1 is
 // English). A missing name falls back to the other language, then to
 // the file name, so a menu line is never empty.
@@ -34,9 +63,10 @@ func (t *toolPlugin) dispName(en bool) string {
 	return firstText(en, t.nameJa, t.nameEn, filepath.Base(t.name))
 }
 
-// menuText is the tool's line in the Plugins menu.
+// menuText is the tool's line in the Plugins menu. "&" is doubled:
+// a single one would underline the next letter instead of showing.
 func (t *toolPlugin) menuText(en bool) string {
-	return firstText(en, t.menuJa, t.menuEn, t.dispName(en))
+	return strings.ReplaceAll(firstText(en, t.menuJa, t.menuEn, t.dispName(en)), "&", "&&")
 }
 
 func firstText(en bool, ja, english, fallback string) string {
