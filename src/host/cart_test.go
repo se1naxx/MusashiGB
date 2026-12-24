@@ -695,11 +695,11 @@ func TestPS4AccelParse(t *testing.T) {
 func TestCartTypeOfMMM01(t *testing.T) {
 	const size = 1024 * 1024
 	rom := make([]byte, size)
-	copy(rom[0x104:], gbNintendoLogo[:])
+	fillTestLogoArea(rom)
 	rom[0x147] = 0x01
 	rom[0x14D] = gbHeaderChecksum(rom)
 	menu := size - 32*1024
-	copy(rom[menu+0x104:], gbNintendoLogo[:])
+	fillTestLogoArea(rom[menu:])
 	copy(rom[menu+0x134:], []byte("MOMOCOL2"))
 	rom[menu+0x147] = 0x0D
 	rom[menu+0x148] = 0x05

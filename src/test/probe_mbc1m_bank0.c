@@ -1,6 +1,6 @@
 /* Probe: MBC1M banking (Bomberman Collection white-screen investigation).
- * Builds a synthetic 1 MB MBC1M ROM in memory (MBC1 header, Nintendo
- * logo at 0x104 and at 0x40104 so mbc1m=1, a distinct marker byte at
+ * Builds a synthetic 1 MB MBC1M ROM in memory (MBC1 header, the same
+ * logo-area pattern at 0x104 and at 0x40104 so mbc1m=1, a marker at
  * the start of each 16 KB bank), loads it, and checks the multicart
  * banking against real hardware behaviour (Mooneye multicart_rom_8Mb,
  * verified on a genuine MBC1B1 chip, and Pan Docs):
@@ -18,7 +18,7 @@
  *   bank1=0x0F,bank2=1 -> bank 0x1F
  * Also checks mode 1 (game select): the 0000-3FFF area maps to
  * bank2<<4 (0x00/0x10/0x20/0x30).
- * And a plain 512 KB MBC1 ROM (no logo at 0x40104, mbc1m=0):
+ * And a plain 512 KB MBC1 ROM (no second logo area, mbc1m=0):
  * writing bank1=0 must still map bank 1 (the classic 0 -> 1 fixup).
  * Usage: ./probe_mbc1m_bank0
  * Exit 0 = all checks PASS, 1 = any FAIL.
@@ -37,15 +37,16 @@ static int npass, nfail;
 } while (0)
 
 
-/* Build a synthetic MBC1 ROM of romBanks 16 KB banks. If mbc1m, put the
-   Nintendo logo at 0x40104 too (second game's header). Every bank gets
-   a distinct marker byte at its start (the bank number). */
+/* Build a synthetic MBC1 ROM of romBanks 16 KB banks. If mbc1m, put
+   the same logo-area pattern at 0x40104 too (second game's header).
+   Every bank gets a distinct marker byte at its start (the bank
+   number). */
 static uint8_t *makeRom(int romBanks, int mbc1m, uint32_t *outSize) {
     uint32_t size = (uint32_t)romBanks * 0x4000u;
     uint8_t *r = (uint8_t *)calloc(1, size);
     if (!r) return NULL;
-    memcpy(r + 0x104, probe_nintendo_logo, 48);
-    if (mbc1m) memcpy(r + 0x40104, probe_nintendo_logo, 48);
+    probe_fill_logo_area(r);
+    if (mbc1m) probe_fill_logo_area(r + 0x40000);
     r[0x147] = 0x03; /* MBC1+RAM+BATTERY */
     r[0x148] = romBanks == 64 ? 0x06 : 0x05; /* 1 MB / 512 KB */
     r[0x149] = 0x02; /* 8 KB RAM */
@@ -80,7 +81,7 @@ static int selectAndReadLo(int b1, int b2) {
 int main(void) {
     printf("MBC1M bank-0 probe\n");
 
-    /* --- MBC1M (1 MB, logo at 0x40104) --- */
+    /* --- MBC1M (1 MB, logo area at 0x40104) --- */
     uint32_t size;
     uint8_t *r = makeRom(64, 1, &size);
     if (!r) { printf("FAIL: out of memory\n"); return 1; }
@@ -111,7 +112,7 @@ int main(void) {
     busWrite(0x6000, 0x00); /* back to mode 0 */
     free(r);
 
-    /* --- plain MBC1 (512 KB, no logo at 0x40104) --- */
+    /* --- plain MBC1 (512 KB, no logo area at 0x40104) --- */
     r = makeRom(32, 0, &size);
     if (!r) { printf("FAIL: out of memory\n"); return 1; }
     CHECK(emu_load_rom(r, size) == 1, "plain MBC1 ROM loads");
@@ -123,14 +124,23 @@ int main(void) {
     free(r);
 
     /* --- detection edge cases --- */
-    /* 1 MB but the logo at 0x40104 differs: not a multicart. */
+    /* 1 MB but the logo area at 0x40104 differs: not a multicart. */
     r = makeRom(64, 1, &size);
     if (!r) { printf("FAIL: out of memory\n"); return 1; }
-    r[0x40104] ^= 0xFF; /* corrupt one logo byte in the second game */
-    CHECK(emu_load_rom(r, size) == 1, "1 MB ROM with mismatched logo loads");
-    CHECK(g.mbc1m == 0, "mismatched logo at 0x40104 -> mbc1m == 0 (plain MBC1)");
+    r[0x40104] ^= 0xFF; /* corrupt one logo-area byte in the second game */
+    CHECK(emu_load_rom(r, size) == 1, "1 MB ROM with mismatched logo area loads");
+    CHECK(g.mbc1m == 0, "mismatched logo area at 0x40104 -> mbc1m == 0 (plain MBC1)");
     free(r);
-    /* 2 MB ROM with a logo at 0x40104: not 1 MB, so not a multicart. */
+    /* 1 MB with both logo areas blank: they match but are not a
+       multicart marker. */
+    r = makeRom(64, 1, &size);
+    if (!r) { printf("FAIL: out of memory\n"); return 1; }
+    memset(r + 0x104, 0, 48);
+    memset(r + 0x40104, 0, 48);
+    CHECK(emu_load_rom(r, size) == 1, "1 MB ROM with blank logo areas loads");
+    CHECK(g.mbc1m == 0, "blank logo areas -> mbc1m == 0 (plain MBC1)");
+    free(r);
+    /* 2 MB ROM with a logo area at 0x40104: not 1 MB, so not a multicart. */
     r = makeRom(128, 1, &size);
     if (!r) { printf("FAIL: out of memory\n"); return 1; }
     CHECK(emu_load_rom(r, size) == 1, "2 MB ROM loads");

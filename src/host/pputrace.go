@@ -17,9 +17,8 @@ import (
 // glitch in DQM Terry happens in one instant a human cannot catch by
 // hand, so the trace runs in the background while the game plays
 // normally: the user turns it on, plays to the warp, and sends the
-// log. The ordinary VBlank SCY writes are all identical
-// ($80 at PC $160A, LY 147), so a warp write at a visible line
-// stands out in the log.
+// log. The ordinary VBlank SCY writes are all identical, so a warp
+// write at a visible line stands out in the log.
 //
 // The trace lives in the core (gb.c: a ring buffer filled in
 // ioWrite, drained here once per frame). The file is separate from

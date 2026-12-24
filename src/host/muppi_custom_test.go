@@ -11,11 +11,11 @@ import (
 // Synthetic images for the custom-menu write: a no-menu cart (one
 // big game over all 8 blocks) and the image Muppi builds for it
 // (MUPPI MENU in block 0, logo copied from the cart, two games).
-// No real cart data; the logo is the host's own constant, as in the
-// other header tests.
+// No real cart data; the logo area is a generated pattern, the same
+// in every header, as in the other header tests.
 func testCustomImages() (flash, sav, mapData []byte, sub *muppiWritePlan) {
 	header := func(img []byte, title string, typ, romCode, ramCode byte) {
-		copy(img[0x104:], gbNintendoLogo[:])
+		fillTestLogoArea(img)
 		for i := 0x134; i < 0x143; i++ {
 			img[i] = 0
 		}

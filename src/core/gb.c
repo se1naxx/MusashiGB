@@ -465,9 +465,9 @@ static int hwSelect = 0; /* HW_AUTO by default; set via emu_set_option("hardware
    $0143 header flag (as before). A CGB cartridge in HW_AUTO runs as pure
    CGB with the receiver off: real CGB hardware has no SGB receiver, and
    a CGB game that probes for SGB (MLT_REQ + JOYP player ID) would
-   otherwise detect SGB and take its SGB path (DQM Terry, 2026-12-09:
-   MLT_REQ made sgbMltCount=2, JOYP read $FE instead of $FF, WRAM
-   [$C81C]=1 for the whole session, orange SGB palette after the cave).
+   otherwise detect SGB and take its SGB path (observed 2026-12-09
+   with a CGB+SGB-flagged cartridge: MLT_REQ made sgbMltCount=2, JOYP
+   read $FE instead of $FF, and the game stayed on its SGB path).
    Explicit HW_SGB/HW_SGB2 still forces SGB mode even for a CGB
    cartridge (play it as SGB with its frame when wanted).
    The packet receiver and the last-command records live in static
@@ -1937,27 +1937,37 @@ static void cartRamWrite(uint16_t a, uint8_t v) {
 /* MMM01 (multi-game carts): the header at the start of the ROM is the first
    game's (it looks like MBC1); the cartridge's own header is the menu's, in
    the last 32 KB at (size - 32 KB) + $100 (Pan Docs). Return the menu's type
-   ($0B-$0D) when that header is an MMM01 header with the header logo and a
-   correct header checksum (the same test as the host's cartTypeOf), else 0. Used so a whole-cart dump (menu at the end) runs as
-   MMM01 (through the cart_mmm01 extension) instead of as its first game. */
-/* The header logo ($0104-$0133), the same bytes the host checks
-   (gbNintendoLogo in src/host/dumpcommon.go): the core and the host must
-   agree on which ROMs are MMM01, or the host would not attach cart_mmm01
-   while the core no longer runs the ROM as its first game. */
-static const uint8_t cartHeaderLogo[48] = {
-    0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B, 0x03, 0x73, 0x00, 0x83, 0x00, 0x0C, 0x00, 0x0D,
-    0x00, 0x08, 0x11, 0x1F, 0x88, 0x89, 0x00, 0x0E, 0xDC, 0xCC, 0x6E, 0xE6, 0xDD, 0xDD, 0xD9, 0x99,
-    0xBB, 0xBB, 0x67, 0x63, 0x6E, 0x0E, 0xEC, 0xCC, 0xDD, 0xDC, 0x99, 0x9F, 0xBB, 0xB9, 0x33, 0x3E,
-};
+   ($0B-$0D) when that header can be trusted, else 0. Used so a whole-cart
+   dump (menu at the end) runs as MMM01 (through the cart_mmm01 extension)
+   instead of as its first game.
+   No copy of the header logo ($0104-$0133) is kept here: the menu
+   header's logo area is compared against the start header's logo area
+   in the same ROM (the first game carries the same logo), and both
+   headers must pass their header checksum. A uniform logo area (all
+   one byte: a blank or unread area) is not trusted, since two blank
+   areas would otherwise "match". The host makes the identical test
+   (mmm01MenuOffset in src/host/dumpcommon.go): the core and the host
+   must agree on which ROMs are MMM01, or the host would not attach
+   cart_mmm01 while the core no longer runs the ROM as its first game. */
+static int cartHeaderChecksumOk(const uint8_t *h) {
+    uint8_t x = 0;
+    for (int i = 0x134; i < 0x14D; i++) x = (uint8_t)(x - h[i] - 1);
+    return x == h[0x14D];
+}
 
 static uint8_t cartMMM01Type(void) {
     if (romSize < 0x8000 + 0x150) return 0;
     const uint8_t *h = &rom[romSize - 0x8000];
-    uint8_t t = h[0x147], x = 0;
+    uint8_t t = h[0x147];
     if (t < 0x0B || t > 0x0D) return 0;
-    for (int i = 0; i < 48; i++) if (h[0x104 + i] != cartHeaderLogo[i]) return 0;
-    for (int i = 0x134; i < 0x14D; i++) x = (uint8_t)(x - h[i] - 1);
-    return x == h[0x14D] ? t : 0;
+    int uniform = 1;
+    for (int i = 0; i < 48; i++) {
+        if (h[0x104 + i] != rom[0x104 + i]) return 0;
+        if (rom[0x104 + i] != rom[0x104]) uniform = 0;
+    }
+    if (uniform) return 0;
+    if (!cartHeaderChecksumOk(rom) || !cartHeaderChecksumOk(h)) return 0;
+    return t;
 }
 
 static void cartInit(void) {
@@ -1987,12 +1997,18 @@ static void cartInit(void) {
     g.battery = (t == 3 || t == 6 || t == 9 || t == 0x0D || t == 0x0F || t == 0x10 || t == 0x13 || t == 0x1B || t == 0x1E || t == 0xFD || t == 0xFE || t == 0xFF);
     g.hasRtc = (t == 0x0F || t == 0x10 || t == 0xFD); /* MBC3 RTC, TAMA5 TC8521 */
     g.hasRumble = (t == 0x1C || t == 0x1D || t == 0x1E); /* MBC5+RUMBLE (0x1C/0x1D/0x1E) */
-    /* MBC1M: a 1 MB MBC1 cartridge whose second 256 KB game also starts with the Nintendo logo */
+    /* MBC1M: a 1 MB MBC1 cartridge whose second 256 KB game also starts
+       with the same header logo area as the first game (compared within
+       the ROM; no logo copy is kept). A uniform logo area does not
+       count: two blank areas would otherwise "match". */
     g.mbc1m = 0;
     if (g.mbc == 1 && romSize == 0x100000) {
-        int same = 1;
-        for (int i = 0; i < 48; i++) if (rom[0x40104 + i] != rom[0x104 + i]) { same = 0; break; }
-        g.mbc1m = same;
+        int same = 1, uniform = 1;
+        for (int i = 0; i < 48; i++) {
+            if (rom[0x40104 + i] != rom[0x104 + i]) same = 0;
+            if (rom[0x104 + i] != rom[0x104]) uniform = 0;
+        }
+        g.mbc1m = same && !uniform;
     }
     g.ramSize = ram;
     g.romBanks = (int)(romSize / 0x4000);
