@@ -179,6 +179,35 @@ func TestLightHoldEnds(t *testing.T) {
 	}
 }
 
+// A cancel that comes during the talk must not leave a hold behind the
+// tool's back: the answer says so. A finished exchange stays.
+func TestLightCancelDuringTalk(t *testing.T) {
+	for _, c := range []struct{ say, want int32 }{
+		{lightHold, lightCancelled},
+		{lightCommit, lightCommit},
+		{lightRead, lightRead},
+	} {
+		g := &fakeGame{on: 1000, dir: t.TempDir()}
+		d := lightDeskForTest()
+		r := lightTestReq(0)
+		r.talk = func(l *lightLine) int32 {
+			l.run(1000, 1)
+			d.cancel()
+			return c.say
+		}
+		if got := lightLoop(d, g, r); got != c.want || g.pausedNow || d.held.on {
+			t.Errorf("said %d: answer %d, paused %v", c.say, got, g.pausedNow)
+		}
+		if kept := g.mark != 0; kept != (c.want == lightCommit) {
+			t.Errorf("said %d: game changed = %v", c.say, kept)
+		}
+		// The next talk is not touched by the old cancel.
+		if got := lightLoop(d, g, lightTestReq(lightHold)); got != lightHold || !g.pausedNow {
+			t.Errorf("after %d: answer %d", c.say, got)
+		}
+	}
+}
+
 func TestLightRefused(t *testing.T) {
 	never := func(*lightLine) int32 { t.Error("must not talk"); return lightCommit }
 	g := &fakeGame{on: 1 << 40, dir: t.TempDir()}
