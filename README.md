@@ -360,6 +360,10 @@ Donating is completely optional, and every feature of MusashiGB is free. Donatio
 
 ---
 
+## 商標について
+
+ゲームボーイ（GAME BOY）は任天堂株式会社の登録商標です。本プロジェクトは個人が作ったもので、任天堂株式会社とは無関係であり、同社の公認・推薦を受けたものではありません。
+
 # MusashiGB (English)
 
 **Honest to the hardware's quirks.**
@@ -594,3 +598,7 @@ MusashiGB is a non-profit Game Boy emulator. We don't accept donations. If you'd
 - St. Jude Children's Research Hospital — https://www.stjude.org/give.html
 
 Donating is completely optional, and every feature of MusashiGB is free. Donations go directly to St. Jude through their official page; the MusashiGB developers never receive any money. MusashiGB is an independent project and is not affiliated with St. Jude.
+
+## Trademarks
+
+Game Boy is a registered trademark of Nintendo Co., Ltd. This is a personal project and is not affiliated with or endorsed by Nintendo Co., Ltd.
