@@ -18,7 +18,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -132,9 +134,10 @@ func acceptSaveSize(header []byte, expected, n int) bool {
 }
 
 // No copy of the 48-byte header logo ($0104-$0133) is kept in this
-// tree. Where a logo area has to be trusted, it is compared against
-// another header's logo area in the same ROM (mmm01MenuOffset), and
-// a single header is judged by its own fields (validateGBHeader).
+// tree; only its SHA-256 is held (gbLogoSHA256) so a single header
+// can be checked without carrying the logo bytes. Where a logo area
+// has to be trusted against another header in the same ROM, the two
+// areas are compared with each other (mmm01MenuOffset).
 // uniformBytes reports whether every byte in b is the same: a blank
 // or unread area (all $00, all $FF, ...) reads that way, while a real
 // logo area and a real entry point do not.
@@ -160,20 +163,25 @@ func gbHeaderChecksum(data []byte) byte {
 	return x
 }
 
+// gbLogoSHA256 is the SHA-256 of the 48-byte header logo area
+// ($0104-$0133). Only the hash is held, not a copy of the logo.
+const gbLogoSHA256 = "daf4cabdc852baa0291849203f0b41fd0b4ecd58e0d7aff4a509f5de4d7f9a2e"
+
 // validateGBHeader checks a dumped ROM from its own header fields:
-// minimum size, a non-blank entry point ($0100-$0103) and logo area
-// ($0104-$0133), the header checksum, and the ROM/RAM size codes.
-// No copy of the logo bytes is kept to compare against, so a dump
-// whose logo area alone was corrupted (checksum and size codes
-// intact, logo area still non-blank) is no longer caught here; that
-// is the accepted cost of not carrying the logo. The device does not
+// minimum size, a non-blank entry point ($0100-$0103), the logo area
+// ($0104-$0133) against its SHA-256, the header checksum, and the
+// ROM/RAM size codes. The device does not
 // stop on a bad cart (it only logs "HEADER CHECKSUM ERROR"), so the
 // host validates here: a bad dump must never be saved or loaded.
 func validateGBHeader(data []byte) error {
 	if len(data) < 0x150 {
 		return fmt.Errorf("ROM が小さすぎます（%d バイト）", len(data))
 	}
-	if uniformBytes(data[0x100:0x104]) || uniformBytes(data[0x104:0x134]) {
+	if uniformBytes(data[0x100:0x104]) {
+		return errors.New("カートリッジを読み取れませんでした。差し込み口を清掃して、もう一度試してください。")
+	}
+	logoSum := sha256.Sum256(data[0x104:0x134])
+	if hex.EncodeToString(logoSum[:]) != gbLogoSHA256 {
 		return errors.New("カートリッジを読み取れませんでした。差し込み口を清掃して、もう一度試してください。")
 	}
 	if gbHeaderChecksum(data) != data[0x14D] {

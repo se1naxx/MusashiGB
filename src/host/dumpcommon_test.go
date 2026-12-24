@@ -14,20 +14,23 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"os"
 	"testing"
 )
 
 // fillTestLogoArea fills the header logo area ($0104-$0133) of the
-// header at the start of h with a fixed generated pattern, and sets
-// a plain entry point ($0100: NOP; JP $0150). No copy of the real
-// logo bytes is kept in the tests either: the code under test only
-// compares logo areas within one ROM and rejects blank ones, so any
-// non-uniform pattern that is the same in every header works.
+// header at the start of h from the bundled self-made check ROM
+// (roms/musashigb_check.gb, kept because real hardware needs the
+// logo to boot), and sets a plain entry point ($0100: NOP; JP
+// $0150). No copy of the logo bytes is written in the test source;
+// validateGBHeader checks the area against its SHA-256 only.
 func fillTestLogoArea(h []byte) {
 	h[0x100], h[0x101], h[0x102], h[0x103] = 0x00, 0xC3, 0x50, 0x01
-	for i := 0; i < 48; i++ {
-		h[0x104+i] = byte(i*37 + 11)
+	check, err := os.ReadFile("../../roms/musashigb_check.gb")
+	if err != nil || len(check) < 0x134 {
+		panic("bundled check ROM header unavailable")
 	}
+	copy(h[0x104:0x134], check[0x104:0x134])
 }
 
 func makeTestROM(title string, cgb bool) []byte {
@@ -105,15 +108,20 @@ func TestValidateGBHeader(t *testing.T) {
 	if err := validateGBHeader(rom[:0x100]); err == nil {
 		t.Fatal("short ROM accepted")
 	}
-	// blank logo area (no logo copy is kept to compare against, so a
-	// single corrupted logo byte is not caught; a blank/uniform area
-	// still is)
+	// blank logo area (the SHA-256 check catches it, and a single
+	// corrupted logo byte too)
 	bad := makeTestROM("TESTGAME", false)
 	for i := 0x104; i < 0x134; i++ {
 		bad[i] = 0
 	}
 	if err := validateGBHeader(bad); err == nil {
 		t.Fatal("blank logo area accepted")
+	}
+	// single corrupted logo byte
+	bad = makeTestROM("TESTGAME", false)
+	bad[0x104] ^= 0x01
+	if err := validateGBHeader(bad); err == nil {
+		t.Fatal("single corrupted logo byte accepted")
 	}
 	// blank entry point
 	bad = makeTestROM("TESTGAME", false)
