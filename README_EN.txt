@@ -229,3 +229,8 @@ LICENSE
   See LICENSE-SameBoy.txt for details.
 
 Request: Please do not use this software for harmful purposes. If you create a plugin, please include the MusashiGBProject credit.
+
+TRADEMARKS
+  Game Boy is a registered trademark of Nintendo Co., Ltd.
+  This is a personal project and is not affiliated with or endorsed
+  by Nintendo Co., Ltd.
