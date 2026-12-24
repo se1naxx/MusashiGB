@@ -257,7 +257,7 @@ func (f *fakeDumperCaller) restoreSave(h *dumperHost, s dumperSession, cart dump
 
 // makeFakeROM builds the 32 KB ROM the fake plugin returns
 // (dumper_fake.c f_dump_rom): bytes i*7+3, a valid header with a
-// generated logo-area pattern (no logo copy is kept), title
+// logo area filled from the bundled check ROM, title
 // "FAKEDUMPER", cart type 0, ROM size 0, and computed checksums.
 // badLogo zeroes the logo area (fake:badrom).
 func makeFakeROM(badLogo bool) []byte {

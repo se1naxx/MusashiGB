@@ -159,8 +159,10 @@ static int f_dump_rom(DumperSession *s, const DumperHost *h, const DumperCart *c
     for (uint32_t i = 0; i < n; i++) buf[i] = (uint8_t)(i * 7 + 3);
     put(buf + 0x100, 4, 0); buf[0x101] = 0xC3; buf[0x102] = 0x50; buf[0x103] = 0x01;   /* nop; jp $0150 */
     /* Logo area: a generated pattern, no copy of the real logo bytes
-       (the host rejects a blank logo area; fake:badrom zeroes it).
-       Same pattern as fillTestLogoArea in dumpcommon_test.go. */
+       (fake:badrom zeroes it). The host checks the area against the
+       real logo's SHA-256 only, so the Windows tests swap the
+       expected hash to this pattern's hash while dumping
+       (useFakeDumperLogoHash in dumper_plugin_windows_test.go). */
     for (int i = 0; i < 48; i++) buf[0x104 + i] = g.mode == M_BADROM ? 0 : (uint8_t)(i * 37 + 11);
     const char title[16] = "FAKEDUMPER";
     for (int i = 0; i < 16; i++) buf[0x134 + i] = (uint8_t)title[i];

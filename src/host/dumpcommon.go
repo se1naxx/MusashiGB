@@ -165,7 +165,10 @@ func gbHeaderChecksum(data []byte) byte {
 
 // gbLogoSHA256 is the SHA-256 of the 48-byte header logo area
 // ($0104-$0133). Only the hash is held, not a copy of the logo.
-const gbLogoSHA256 = "daf4cabdc852baa0291849203f0b41fd0b4ecd58e0d7aff4a509f5de4d7f9a2e"
+// It is a var so tests whose fake dumper returns a generated
+// logo-area pattern can swap in that pattern's hash for the
+// duration of the test (and restore it afterwards).
+var gbLogoSHA256 = "daf4cabdc852baa0291849203f0b41fd0b4ecd58e0d7aff4a509f5de4d7f9a2e"
 
 // validateGBHeader checks a dumped ROM from its own header fields:
 // minimum size, a non-blank entry point ($0100-$0103), the logo area
