@@ -435,6 +435,7 @@ func main() {
 	run()
 
 	letters.close()
+	lights.close()
 	toolCloseAll()
 	closeROM()
 	app.audio.Close()
@@ -1641,7 +1642,9 @@ func onKey(vk int, down, repeat bool) bool {
 	case vk == 0x7A: // F11
 		toggleFullscreen()
 	case vk == 0x1B: // Esc
-		if app.fullscreen {
+		if lights.waiting() {
+			lights.cancel()
+		} else if app.fullscreen {
 			toggleFullscreen()
 		}
 	case vk == 'P':
@@ -2319,6 +2322,7 @@ func run() {
 		dumpTick()
 		// A letter from a tool's window (Hotaru), between two frames.
 		letters.tick(letterCarry)
+		lightTick()
 		// Tilt calibration readout: live even with no ROM loaded or
 		// while paused (tiltTick also calls it once per emulated frame).
 		tiltCalibFrameTick()
@@ -2359,7 +2363,7 @@ func run() {
 		if app.audio.ok && !fast {
 			// Audio is the master clock: keep ~4 buffers (~67 ms) queued, never drop or starve.
 			ran := 0
-			for app.audio.Queued() < app.cfg.AudioBuffers && ran < 4 {
+			for app.audio.Queued() < app.cfg.AudioBuffers && ran < 4 && !app.paused {
 				emulateFrame(false)
 				ran++
 			}
@@ -2406,8 +2410,10 @@ func emulateFrame(fast bool) {
 	p.Call("emu_set_input", uintptr(app.keys|app.padKeys))
 	p.Call("emu_set_time", uintptr(time.Now().Unix()))
 	for i := 0; i < frames; i++ {
-		tiltTick() // extension carts: one tilt input per emulated frame
-		p.Call("emu_run_frame")
+		tiltTick()                                // extension carts: one tilt input per emulated frame
+		if !lights.frame(lightGame, time.Now()) { // a tool waits for the game's light
+			p.Call("emu_run_frame")
+		}
 		app.totalFrame++ // "リアル電池" counter: one emulated frame
 		ppuTraceDrain()  // fix8: PPU register writes -> logs/ppu_trace.log (no stop)
 		n := int(p.Call("emu_audio_read", uintptr(unsafe.Pointer(&app.audioBuf[0])), 8192))
@@ -2445,6 +2451,9 @@ func emulateFrame(fast bool) {
 			dbgOnStop(stop)
 			setPaused(true)
 			dbgRefresh()
+			return
+		}
+		if app.paused { // held by a tool (lights)
 			return
 		}
 	}
@@ -2618,7 +2627,9 @@ func drawStatus(hdc uintptr, x, y int) {
 	if app.fastToggle || app.tabDown {
 		drawText(hdc, x+8, y+8, L("▶▶ 早送り"))
 	}
-	if app.paused {
+	if app.paused && lights.held.on {
+		drawText(hdc, x+8, y+8, L("❚❚ 実機を待っています（やめる: Esc）"))
+	} else if app.paused {
 		drawText(hdc, x+8, y+8, L("❚❚ 一時停止"))
 	}
 }

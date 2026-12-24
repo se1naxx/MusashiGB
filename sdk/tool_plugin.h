@@ -47,6 +47,38 @@
  *    取り消したあとから受け取ることはない。
  *  - 途中で切れたときは、ゲームの状態を丸ごと（CPU、メモリ、カートの RAM）、受け取る前に戻す。ゲームは送っている画面のままになる。
  *  - セーブの控えは取らない（手紙を送っても、カートのセーブは変わらない）。だから TOOL_LETTER_E_BACKUP は返らない。
+ *
+ * 中のゲームと光で会話する口（talk_light、2026-12-24 に後ろへ足した）
+ *  - structSize が 64 より小さい本体には、talk_light・cancel_light・list_games がない。使う前に structSize と NULL を見る。
+ *  - ゲームごとの会話の決まりは、道具が持つ。本体は、光を当てて、時間を進め、相手の光を見せるだけ。
+ *  - **信頼できる道具だけのもの。** 会話の関数の中の無限ループや落ち方は、本体では止められない。
+ *  - 使う人がボタンを押したときだけ呼ぶ。答えが出るまで戻らないので、**道具の窓とは別のスレッドから**呼ぶ
+ *    （待つあいだも窓を動かし、cancel_light を押せるようにする）。
+ *  - 会話の関数（ToolTalk.talk）は、本体のスレッドで、コマとコマの間に呼ばれる。
+ *    時計を読まない。ファイル・ポート・窓に触らない。待たない。ToolHost の関数も呼ばない。
+ *    時間は、ToolLight.run の答え（進んだ T サイクル。1 秒 = 4194304）だけで数える。
+ *  - 構える（armMs が 1 以上）: 本体はゲームを動かしながら、ゲームが光を出すのを待つ。
+ *    会話の関数は、**光がついた瞬間**に呼ばれる。使う人は、道具のボタンのあとに、ゲームで「そうしん」などを選ぶ。
+ *    armMs が 0 なら、すぐに会話を始める（ゲームが先に待っていて、道具から呼びかけるとき）。
+ *  - 会話の関数の答え
+ *      TOOL_TALK_COMMIT  確定。会話の結果をゲームに残す。始める前のセーブの控えを、別の名前で残す
+ *      TOOL_TALK_READ    読んだだけ。ゲームを、会話を始める前に丸ごと戻して、続きを動かす
+ *      TOOL_TALK_HOLD    読んだだけ。戻したあと、**一時停止のまま**、次の talk_light（resume = 1）を待つ
+ *      負の値            失敗。戻して、続きを動かす
+ *    「丸ごと」は、CPU、メモリ、カートの RAM。COMMIT のほかは、ゲームにもセーブにも何も残らない。
+ *  - 続き（resume = 1）は、HOLD で戻した所から始まる。同じ会話を、もう一度はじめからする。armMs は見ない。
+ *  - HOLD は、holdMs がすぎる、cancel_light、Esc、使う人が一時停止をやめる、ほかのゲームを開く、道具の窓が閉じる、で終わる。
+ *    そのあとの resume = 1 と、止めているあいだにゲームが変わった（リセット、ステートの読み込み）ときは、
+ *    TOOL_LIGHT_E_CHANGED。ゲームには触っていない。
+ *  - 手紙の 2 つの口と合わせて、同時に 1 件まで。
+ *  - 本体（ゲームボーイカラー）の窓は、カラーモードのときだけ使える。
+ *
+ * 一覧にあるゲームを聞く口（list_games、同じ日）
+ *  - 使う人の ROM の一覧にあるゲームと、いま動いているゲームの、見分けに使う 80 バイト（0100-014F）だけを渡す。
+ *    ファイルの名前・場所・ROM の中身は渡さない。
+ *  - 答えは書いた数。いま動いているゲームは、いつも先頭。待たずにすぐ戻る。
+ *  - *more が 1 のあいだは、まだ読んでいる途中。0.5 秒ほどあけて、もう一度聞く。more は NULL でもよい。
+ *  - 起動したばかりの時や、はじめて開いたゲームは、1 回目の答えに入っていないことがある（そのとき *more は 1）。
  */
 #ifndef MUSASHI_TOOL_PLUGIN_H
 #define MUSASHI_TOOL_PLUGIN_H
@@ -80,6 +112,57 @@ extern "C" {
 #define TOOL_LETTER_E_TIMEOUT   -7   /* 本体が受け取れなかったので取り消した（メニューや設定の窓を開いているなど） */
 #define TOOL_LETTER_E_BACKUP    -8   /* 渡す: セーブの控えを取れないので渡さなかった。受け取るときは返らない */
 
+/* talk_light の口 */
+#define TOOL_LIGHT_CART 1u   /* カートの赤外線（HuC-1 / HuC-3） */
+#define TOOL_LIGHT_CGB  2u   /* 本体の赤外線（$FF56） */
+
+#define TOOL_LIGHT_HZ 4194304 /* 1 秒の T サイクル */
+
+/* 会話の関数の答え。talk_light も、同じ数を返す */
+#define TOOL_TALK_READ   0
+#define TOOL_TALK_COMMIT 1
+#define TOOL_TALK_HOLD   2
+
+/* talk_light の答え（負の値）。どれも、ゲームは始める前のまま */
+#define TOOL_LIGHT_E_FORMAT     -1   /* ToolTalk の中身がおかしい */
+#define TOOL_LIGHT_E_NO_GAME    -2   /* ゲームが動いていない */
+#define TOOL_LIGHT_E_NO_IR      -3   /* このゲームでは、その赤外線を使えない。コアが対応していないときも */
+#define TOOL_LIGHT_E_WAITING    -4   /* 構えたが、armMs のあいだにゲームが光を出さなかった */
+#define TOOL_LIGHT_E_BROKEN     -5   /* 会話の関数が失敗と答えた、または talkMs をこえた */
+#define TOOL_LIGHT_E_BUSY       -6   /* いまはできない（一時停止、2P リンク、ほかの会話、終了中） */
+#define TOOL_LIGHT_E_TIMEOUT    -7   /* 本体が受け取れなかったので取り消した（メニューや設定の窓を開いているなど） */
+#define TOOL_LIGHT_E_BACKUP     -8   /* セーブの控えを取れないので、会話しなかった */
+#define TOOL_LIGHT_E_CANCELLED  -9   /* cancel_light か Esc でやめた */
+#define TOOL_LIGHT_E_CHANGED   -10   /* 続きの相手がいない（HOLD が終わった、ゲームが変わった） */
+
+/* 会話の関数に渡すもの。関数が戻るまで使える */
+typedef struct ToolLight {
+    uint32_t structSize;     /* = sizeof(ToolLight) */
+    uint32_t port;           /* TOOL_LIGHT_CART / TOOL_LIGHT_CGB */
+    uint8_t  header[0x50];   /* 動いているゲームの 0100-014F。会話の前に、何のゲームか確かめる */
+    void    *ctx;            /* run にそのまま渡す */
+    /* light（1 = 光る、0 = 消す）を当てて、ゲームの光が変わるか、max_t たつまで進める。
+       進んだ T サイクルを返す（max_t を少しこえることがある）。*out はゲームの光（1 = ついている）。out は NULL でもよい。
+       max_t が 0 なら進めず、いまの光を見るだけ。-1 = talkMs をこえたか、止められた。すぐに失敗で戻る */
+    int32_t (*run)(void *ctx, int32_t max_t, int32_t light, int32_t *out);
+} ToolLight;
+
+typedef struct ToolTalk {
+    uint32_t structSize;     /* = sizeof(ToolTalk) */
+    uint32_t port;           /* TOOL_LIGHT_* */
+    uint32_t armMs;          /* ゲームが光を出すまで構える時間。60000 まで。0 = すぐに始める */
+    uint32_t talkMs;         /* 1 回の会話の上限（ゲームの中の時間）。1 から 10000 */
+    uint32_t holdMs;         /* TOOL_TALK_HOLD で止めておく上限。180000 まで */
+    uint32_t resume;         /* 1 = HOLD の続き。0 = 新しい会話 */
+    int32_t (*talk)(void *user, const ToolLight *light);
+    void    *user;           /* talk にそのまま渡す */
+} ToolTalk;
+
+typedef struct ToolGame {
+    uint8_t header[0x50];    /* 0100-014F */
+    int32_t running;         /* 1 = いま動いている */
+} ToolGame;
+
 typedef struct ToolInfo {
     uint32_t    apiVersion;   /* = TOOL_API_VERSION */
     uint32_t    structSize;   /* = sizeof(ToolInfo) */
@@ -97,6 +180,9 @@ typedef struct ToolHost {
     const char *dumperPort;   /* 吸い出し機のポート（"COM6" など、UTF-8）。決まっていなければ "" */
     int32_t   (*send_kiss_mail_letter)(const uint8_t *letter, uint32_t size); /* 上の説明。TOOL_LETTER_* を返す */
     int32_t   (*take_kiss_mail_letter)(uint8_t *letter, uint32_t size);       /* 同じ */
+    int32_t   (*talk_light)(const ToolTalk *talk);   /* 上の説明。TOOL_TALK_* か TOOL_LIGHT_E_* を返す */
+    void      (*cancel_light)(void);                 /* 構えと HOLD をやめる。どのスレッドからでもよい */
+    int32_t   (*list_games)(ToolGame *out, int32_t max, int32_t *more); /* 上の説明 */
 } ToolHost;
 
 #ifdef __cplusplus

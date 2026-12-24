@@ -11,8 +11,8 @@ import (
 
 // The way a tool calls: through the C function pointer in ToolHost.
 func TestToolSendLetterCallback(t *testing.T) {
-	if n := unsafe.Sizeof(toolHostC{}); n != 40 {
-		t.Fatalf("toolHostC is %d bytes, sdk/tool_plugin.h has 40", n)
+	if n := unsafe.Sizeof(toolHostC{}); n != 64 {
+		t.Fatalf("toolHostC is %d bytes, sdk/tool_plugin.h has 64", n)
 	}
 	call := func(p unsafe.Pointer, size uintptr) int32 {
 		r, _, _ := syscall.SyscallN(toolSendLetter(), uintptr(p), size)

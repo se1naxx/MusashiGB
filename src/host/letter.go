@@ -128,10 +128,15 @@ func (d *letterDesk) close() {
 // letterWriteBackup writes data next to the .sav file sav, under a name
 // that does not exist yet.
 func letterWriteBackup(sav string, data []byte, now time.Time) (string, error) {
+	return writeSaveBackup(sav, "letter", data, now)
+}
+
+// writeSaveBackup: what names the reason (".before-<what>-").
+func writeSaveBackup(sav, what string, data []byte, now time.Time) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(sav), 0755); err != nil {
 		return "", err
 	}
-	base := strings.TrimSuffix(sav, ".sav") + ".before-letter-" + now.Format("20060102-150405")
+	base := strings.TrimSuffix(sav, ".sav") + ".before-" + what + "-" + now.Format("20060102-150405")
 	for i := 1; i < 100; i++ {
 		path := base + ".sav.bak"
 		if i > 1 {
