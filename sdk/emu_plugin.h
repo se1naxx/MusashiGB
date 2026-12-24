@@ -73,7 +73,13 @@ EMU_API int      emu_load_bootrom(const uint8_t *data, uint32_t size); /* 256 = 
  * light as-is and reads the cartridge LED; any conversation protocol
  * is the host's. A host checks for the trio and hides its IR action
  * when absent. Incoming cartridge light starts unseen and returns to
- * unseen on reset and state load; it is not part of a save state. */
+ * unseen on reset and state load; it is not part of a save state.
+ * The emu_cgb_ir_* trio is the same raw-light shape for the console
+ * port: while a raw value is set it wins over the emu_set_ir blink
+ * (never mixed), a negative light releases it back to the blink,
+ * and the game sees it only while $FF56 bits 7-6 are both 1 (never
+ * in DMG mode, where light_out is always 0). Raw console light is
+ * likewise outside the save state and released on reset/state load. */
 EMU_API void     emu_set_ir(int on);            /* CGB console IR remote held (1) / released (0) */
 EMU_API void     emu_ir_in(int light);          /* partner light seen by HuC1/HuC3 reads (1 = seen) */
 EMU_API int      emu_ir_out(void);              /* 1 while the game holds the cartridge LED on, else 0 */
@@ -81,6 +87,13 @@ EMU_API uint32_t emu_ir_reads(void);            /* total cartridge IR register r
                                                    load; compare successive values (unsigned difference)
                                                    to notice a game polling infrared. Reading does not
                                                    clear it. $FF56 and debugger reads are not counted. */
+EMU_API void     emu_cgb_ir_in(int light);      /* partner light seen by $FF56 bit 1, as-is (1 = seen,
+                                                   0 = dark, negative = release back to emu_set_ir) */
+EMU_API int      emu_cgb_ir_out(void);          /* $FF56 bit 0: the light the game is trying to send
+                                                   (always 0 in DMG mode) */
+EMU_API int      emu_cgb_ir_run(int max_tcycles, int light_in, int *light_out);
+                                                /* emu_ir_run's contract for $FF56: run with light_in
+                                                   showing until bit 0 changes or max_tcycles elapse */
 EMU_API int      emu_ir_run(int max_tcycles, int light_in, int *light_out);
                                                 /* run with light_in showing until the LED changes or
                                                    max_tcycles elapse; returns T-cycles actually run

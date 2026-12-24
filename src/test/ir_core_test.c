@@ -6,7 +6,8 @@
  *   cc -O2 -o ir_core_test ir_core_test.c -lm && ./ir_core_test
  *
  * The CGB console port ($FF56, emu_set_ir) is a different port and
- * must not be affected by emu_ir_in; that is checked too.
+ * must not be affected by emu_ir_in; that is checked too, as is its
+ * raw-light trio (emu_cgb_ir_in / _out / _run).
  */
 #include <stdio.h>
 #include <string.h>
@@ -145,6 +146,93 @@ int main(void) {
     emu_ir_in(0);
     CHECK((busRead(0xFF56) & 0x02) == 0, "$FF56 changed with cartridge light");
     CHECK(emu_ir_reads() == 0, "$FF56 reads counted: %u", emu_ir_reads());
+
+    /* ---- CGB console raw light (emu_cgb_ir_*) ---- */
+    /* raw wins over the blink: in the blink's off phase, raw 1 is seen */
+    emu_set_ir(1); g.cycles = 50; /* 50 % 110 = 50, past the 33 on-phase */
+    CHECK((busRead(0xFF56) & 0x02) != 0, "$FF56 blink off-phase read as light");
+    emu_cgb_ir_in(1);
+    CHECK((busRead(0xFF56) & 0x02) == 0, "$FF56 missed raw light in blink off-phase");
+    /* raw dark wins over the blink's on phase */
+    g.cycles = 0;
+    emu_cgb_ir_in(0);
+    CHECK((busRead(0xFF56) & 0x02) != 0, "$FF56 saw blink through raw dark");
+    /* releasing the raw light returns to the blink */
+    emu_cgb_ir_in(-1);
+    CHECK((busRead(0xFF56) & 0x02) == 0, "$FF56 blink did not return after release");
+    emu_set_ir(0);
+    /* the game sees raw light only while reads are enabled (bits 7-6 = 11) */
+    emu_cgb_ir_in(1);
+    const uint8_t gates[3] = {0x00, 0x40, 0x80};
+    for (int i = 0; i < 3; i++) {
+        busWrite(0xFF56, gates[i]);
+        CHECK((busRead(0xFF56) & 0x02) != 0,
+              "$FF56 raw light visible with bits 7-6 = %02X", gates[i]);
+    }
+    busWrite(0xFF56, 0xC0);
+    CHECK((busRead(0xFF56) & 0x02) == 0, "$FF56 raw light hidden with reads enabled");
+    /* light_out is bit 0 as written */
+    CHECK(emu_cgb_ir_out() == 0, "CGB LED out with bit 0 clear: %d", emu_cgb_ir_out());
+    busWrite(0xFF56, 0xC1);
+    CHECK(emu_cgb_ir_out() == 1, "CGB LED out with bit 0 set: %d", emu_cgb_ir_out());
+    /* state: size unchanged, bit 0 survives, raw light does not */
+    CHECK(emu_state_size() == 274904, "state size %u (want 274904)", emu_state_size());
+    n = emu_state_size();
+    CHECK(n <= sizeof state && emu_state_save(state, n), "CGB state save");
+    emu_cgb_ir_in(1);
+    CHECK(emu_state_load(state, n), "CGB state load");
+    CHECK(emu_cgb_ir_out() == 1, "CGB bit 0 lost on state load");
+    CHECK((busRead(0xFF56) & 0x02) != 0, "$FF56 raw light survived state load");
+    /* reset releases the raw light too */
+    emu_cgb_ir_in(1);
+    emu_reset();
+    busWrite(0xFF56, 0xC0);
+    CHECK((busRead(0xFF56) & 0x02) != 0, "$FF56 raw light survived reset");
+    CHECK(emu_cgb_ir_out() == 0, "CGB LED out after reset: %d", emu_cgb_ir_out());
+
+    /* emu_cgb_ir_run stops when bit 0 changes */
+    {
+        static const uint8_t prog[] = {
+            0x3E, 0xC0,             /* ld a,$C0 */
+            0xE0, 0x56,             /* ldh [$FF56],a ; reads on, LED off */
+            0x06, 0x20,             /* ld b,32 */
+            0x05,                   /* dec b */
+            0x20, 0xFD,             /* jr nz,-3 */
+            0x3E, 0xC1,             /* ld a,$C1 */
+            0xE0, 0x56,             /* ldh [$FF56],a ; LED on */
+            0x18, 0xFE              /* jr -2 */
+        };
+        memset(romimg, 0, sizeof romimg);
+        romimg[0x100] = 0x00; romimg[0x101] = 0xC3; romimg[0x102] = 0x50; romimg[0x103] = 0x01;
+        memcpy(romimg + 0x150, prog, sizeof prog);
+        romimg[0x143] = 0x80; romimg[0x147] = 0x00;
+        emu_set_option("boot_anim", 0);
+        CHECK(emu_load_rom(romimg, 0x8000), "load CGB run ROM");
+        int out = -1;
+        int ran = emu_cgb_ir_run(100000, 0, &out);
+        CHECK(out == 1 && emu_cgb_ir_out() == 1, "CGB run out %d (want 1)", out);
+        CHECK(ran > 100 && ran < 2000, "CGB run stopped at %d T (want the bit-0 edge, not the cap)", ran);
+        ran = emu_cgb_ir_run(1000, 1, &out);
+        CHECK(out == 1 && ran >= 1000 && ran < 1100, "CGB capped run %d T out %d", ran, out);
+        CHECK((busRead(0xFF56) & 0x02) == 0, "CGB run light_in not showing");
+        /* max <= 0 runs nothing but applies light_in; negative releases */
+        uint64_t before = g.cycles;
+        ran = emu_cgb_ir_run(0, -1, &out);
+        CHECK(ran == 0 && g.cycles == before && out == 1, "CGB zero run");
+        emu_set_ir(0);
+        CHECK((busRead(0xFF56) & 0x02) != 0, "CGB zero run did not release raw light");
+    }
+
+    /* DMG mode: no console port, light never arrives, out stays 0 */
+    memset(romimg, 0, sizeof romimg);
+    romimg[0x147] = 0x00;
+    emu_set_option("boot_anim", 0);
+    CHECK(emu_load_rom(romimg, 0x8000), "load DMG");
+    busWrite(0xFF56, 0xC1);
+    emu_cgb_ir_in(1);
+    CHECK(busRead(0xFF56) == 0xFF, "DMG $FF56 read %02X (want FF)", busRead(0xFF56));
+    CHECK(emu_cgb_ir_out() == 0, "DMG CGB LED out %d (want 0)", emu_cgb_ir_out());
+    emu_cgb_ir_in(-1);
 
     printf("IR core: %d/%d checks passed\n", checks - fails, checks);
     return fails != 0;
