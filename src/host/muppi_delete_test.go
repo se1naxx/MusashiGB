@@ -170,7 +170,7 @@ func TestMuppiPlanReplaceVirtual(t *testing.T) {
 		cs = cs - rom[i] - 1
 	}
 	rom[0x14D] = cs
-	copy(rom[0x104:], gbNintendoLogo[:])
+	fillTestLogoArea(rom)
 	dirOff := int(muppiDirBase + muppiDirSlotSz*2)
 	rec := append([]byte(nil), flash[dirOff:dirOff+muppiDirSlotSz]...)
 	entry := [3]byte{mapData[6], mapData[7], mapData[8]}
@@ -289,7 +289,7 @@ func testNewROM() []byte {
 		cs = cs - rom[i] - 1
 	}
 	rom[0x14D] = cs
-	copy(rom[0x104:], gbNintendoLogo[:])
+	fillTestLogoArea(rom)
 	return rom
 }
 

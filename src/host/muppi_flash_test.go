@@ -17,7 +17,7 @@ func gbmemFlash() *fakeFlashCaller {
 		f.flash[i] = byte(i * 7)
 	}
 	h := f.flash
-	copy(h[0x104:], gbNintendoLogo[:])
+	fillTestLogoArea(h)
 	copy(h[0x134:], []byte("NP M-MENU  MENU"))
 	h[0x147], h[0x148], h[0x149] = 0x19, 0x02, 0x00
 	h[0x14D] = gbHeaderChecksum(h)
@@ -32,7 +32,7 @@ func testROM(size int, title string) []byte {
 	for i := 0x100; i < 0x150; i++ {
 		rom[i] = 0
 	}
-	copy(rom[0x104:], gbNintendoLogo[:])
+	fillTestLogoArea(rom)
 	copy(rom[0x134:], []byte(title))
 	rom[0x148] = 0x00
 	rom[0x14D] = gbHeaderChecksum(rom)

@@ -256,9 +256,10 @@ func (f *fakeDumperCaller) restoreSave(h *dumperHost, s dumperSession, cart dump
 }
 
 // makeFakeROM builds the 32 KB ROM the fake plugin returns
-// (dumper_fake.c f_dump_rom): bytes i*7+3, a valid header with the
-// Nintendo logo, title "FAKEDUMPER", cart type 0, ROM size 0, and
-// computed checksums. badLogo zeroes the logo (fake:badrom).
+// (dumper_fake.c f_dump_rom): bytes i*7+3, a valid header with a
+// logo area filled from the bundled check ROM, title
+// "FAKEDUMPER", cart type 0, ROM size 0, and computed checksums.
+// badLogo zeroes the logo area (fake:badrom).
 func makeFakeROM(badLogo bool) []byte {
 	n := 32 * 1024
 	rom := make([]byte, n)
@@ -269,8 +270,12 @@ func makeFakeROM(badLogo bool) []byte {
 	rom[0x101] = 0xC3
 	rom[0x102] = 0x50
 	rom[0x103] = 0x01
-	if !badLogo {
-		copy(rom[0x104:], gbNintendoLogo[:])
+	if badLogo {
+		for i := 0x104; i < 0x134; i++ {
+			rom[i] = 0
+		}
+	} else {
+		fillTestLogoArea(rom)
 	}
 	// Zero the title / manufacturer area so the title is exactly
 	// "FAKEDUMPER" (the i*7+3 pattern would otherwise leak into

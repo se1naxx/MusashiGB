@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,7 +55,34 @@ func runWindowsPlugin(t *testing.T, p *dumperPlugin, port string, kind dumpKind,
 	return sink
 }
 
+// useFakeDumperLogoHash swaps the expected logo-area hash to the
+// generated pattern the fake DLLs return (dumper_fake.c f_dump_rom:
+// byte i*37+11), so dumpPluginRun's own validateGBHeader accepts
+// the fake ROM. No copy of the real logo is involved. The returned
+// func restores the real hash; call it (or defer it) before any
+// validateGBHeader on a ROM whose logo area has been filled from
+// the bundled check ROM.
+func useFakeDumperLogoHash(t *testing.T) func() {
+	t.Helper()
+	pattern := make([]byte, 48)
+	for i := range pattern {
+		pattern[i] = byte(i*37 + 11)
+	}
+	sum := sha256.Sum256(pattern)
+	old := gbLogoSHA256
+	gbLogoSHA256 = hex.EncodeToString(sum[:])
+	restored := false
+	return func() {
+		if !restored {
+			gbLogoSHA256 = old
+			restored = true
+		}
+	}
+}
+
 func TestDumpPluginWindowsCallerROM(t *testing.T) {
+	restoreLogoHash := useFakeDumperLogoHash(t)
+	defer restoreLogoHash()
 	p := loadTestDumperDLL(t, "dumper_fake.dll")
 	sink := runWindowsPlugin(t, p, "fake:ok", dumpKindROM, 0, "", "", nil, nil)
 	if sink.doneErr != nil {
@@ -63,6 +92,12 @@ func TestDumpPluginWindowsCallerROM(t *testing.T) {
 	if err != nil {
 		t.Fatalf("saved ROM not readable: %v", err)
 	}
+	// The fake DLL returns a generated logo-area pattern, which the
+	// real SHA-256 check rejects. Fill the area from the bundled
+	// check ROM (the header checksum does not cover the logo) and
+	// validate against the real hash.
+	restoreLogoHash()
+	fillTestLogoArea(rom)
 	if err := validateGBHeader(rom); err != nil {
 		t.Fatalf("saved ROM header invalid: %v", err)
 	}
@@ -175,6 +210,7 @@ func TestDumpPluginWindowsCallerSmall(t *testing.T) {
 }
 
 func TestDumpPluginWindowsCallerShort(t *testing.T) {
+	defer useFakeDumperLogoHash(t)()
 	// The short-table DLL loads and dumps ROM + save. It has no
 	// clock or restore function, so the dialog must not offer them
 	// and the driver must never call them.
@@ -252,6 +288,7 @@ func TestDumpPluginWindowsCallerRefused(t *testing.T) {
 }
 
 func TestDumpPluginWindowsCallerTwoDLLs(t *testing.T) {
+	defer useFakeDumperLogoHash(t)()
 	// Two valid plugins (fake + md) load side by side and the fake
 	// still dumps correctly — a refused or foreign plugin must not
 	// disturb the others.
