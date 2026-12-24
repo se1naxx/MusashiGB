@@ -82,9 +82,9 @@ func cartExtClaiming(exts []*cartExt, data []byte) *cartExt {
 // For an MMM01 multi-game cart the header at the start is the first
 // game's (MBC1-looking); the cartridge's own header is the menu's, in
 // the last 32 KB (Pan Docs). When that header is an MMM01 header with
-// the Nintendo logo and a correct checksum, its type is returned, so
-// the cart_mmm01 extension is attached (the core makes the same choice
-// in cartInit). Same test as gbROMSizeForDump.
+// a logo area matching the start header's and correct checksums, its
+// type is returned, so the cart_mmm01 extension is attached (the core
+// makes the same choice in cartInit). Same test as gbROMSizeForDump.
 func cartTypeOf(data []byte) (byte, bool) {
 	if len(data) <= 0x147 {
 		return 0, false

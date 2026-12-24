@@ -1,6 +1,7 @@
 /* probe_auto_mlt.c — check whether MLT_REQ received in AUTO (CGB) mode
- * breaks P1 joypad reads. Loads DQM Terry in AUTO, holds Start, and
- * samples sgbMltCount/sgbMltCur plus joypRead() with joypSel $10/$20/$30.
+ * breaks P1 joypad reads. Loads a CGB+SGB-flagged ROM in AUTO, holds
+ * Start, and samples sgbMltCount/sgbMltCur plus joypRead() with
+ * joypSel $10/$20/$30.
  * usage: probe_auto_mlt <rom> <frames>
  */
 #include <stdio.h>
@@ -15,7 +16,7 @@ int main(int argc, char **argv) {
     if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { printf("cannot open %s\n", argv[1]); return 1; }
     int maxframes = argc > 2 ? atoi(argv[2]) : 3600;
     emu_set_option("boot_anim", 0);
-    emu_set_option("hardware", 0); /* AUTO -> CGB mode for Terry */
+    emu_set_option("hardware", 0); /* AUTO -> CGB mode for a CGB cart */
     emu_load_rom(buf, (uint32_t)n);
     printf("cgb=%d sgbActive=%d\n", g.cgb, sgbActive());
     for (int fr = 0; fr < maxframes; fr++) {

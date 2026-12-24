@@ -17,9 +17,22 @@ import (
 	"testing"
 )
 
+// fillTestLogoArea fills the header logo area ($0104-$0133) of the
+// header at the start of h with a fixed generated pattern, and sets
+// a plain entry point ($0100: NOP; JP $0150). No copy of the real
+// logo bytes is kept in the tests either: the code under test only
+// compares logo areas within one ROM and rejects blank ones, so any
+// non-uniform pattern that is the same in every header works.
+func fillTestLogoArea(h []byte) {
+	h[0x100], h[0x101], h[0x102], h[0x103] = 0x00, 0xC3, 0x50, 0x01
+	for i := 0; i < 48; i++ {
+		h[0x104+i] = byte(i*37 + 11)
+	}
+}
+
 func makeTestROM(title string, cgb bool) []byte {
 	rom := make([]byte, 32*1024)
-	copy(rom[0x104:], gbNintendoLogo[:])
+	fillTestLogoArea(rom)
 	if cgb {
 		copy(rom[0x134:], []byte(title))
 		rom[0x143] = 0x80
@@ -38,7 +51,7 @@ func TestGBSRAMSize(t *testing.T) {
 	// but keeps the header well-formed).
 	header := func(cartType, ramCode byte) []byte {
 		h := make([]byte, 0x150)
-		copy(h[0x104:], gbNintendoLogo[:])
+		fillTestLogoArea(h)
 		h[0x147] = cartType
 		h[0x149] = ramCode
 		h[0x14D] = gbHeaderChecksum(h)
@@ -92,11 +105,23 @@ func TestValidateGBHeader(t *testing.T) {
 	if err := validateGBHeader(rom[:0x100]); err == nil {
 		t.Fatal("short ROM accepted")
 	}
-	// bad logo
+	// blank logo area (no logo copy is kept to compare against, so a
+	// single corrupted logo byte is not caught; a blank/uniform area
+	// still is)
 	bad := makeTestROM("TESTGAME", false)
-	bad[0x104] ^= 0xFF
+	for i := 0x104; i < 0x134; i++ {
+		bad[i] = 0
+	}
 	if err := validateGBHeader(bad); err == nil {
-		t.Fatal("bad logo accepted")
+		t.Fatal("blank logo area accepted")
+	}
+	// blank entry point
+	bad = makeTestROM("TESTGAME", false)
+	for i := 0x100; i < 0x104; i++ {
+		bad[i] = 0xFF
+	}
+	if err := validateGBHeader(bad); err == nil {
+		t.Fatal("blank entry point accepted")
 	}
 	// bad header checksum
 	bad = makeTestROM("TESTGAME", false)
@@ -111,7 +136,7 @@ func TestValidateGBHeader(t *testing.T) {
 	if err := validateGBHeader(bad); err == nil {
 		t.Fatal("bad ROM size code accepted")
 	}
-	// all-FF dump (no cartridge): logo fails first
+	// all-FF dump (no cartridge): blank entry/logo area fails first
 	ff := bytes.Repeat([]byte{0xFF}, 32*1024)
 	if err := validateGBHeader(ff); err == nil {
 		t.Fatal("all-FF dump accepted")
@@ -209,14 +234,14 @@ func TestGBROMSizeForDumpMMM01(t *testing.T) {
 	const size = 1024 * 1024
 	rom := make([]byte, size)
 	// Start header: first game (Dengeki 2, MBC1, 512 KB).
-	copy(rom[0x104:], gbNintendoLogo[:])
+	fillTestLogoArea(rom)
 	copy(rom[0x134:], []byte("DENGEKI2"))
 	rom[0x147] = 0x01 // MBC1
 	rom[0x148] = 0x04 // 512 KB
 	rom[0x14D] = gbHeaderChecksum(rom)
 	// Real header in the last 32 KB.
 	menu := size - 32*1024 // the menu header is at menu+0x100..0x14F
-	copy(rom[menu+0x104:], gbNintendoLogo[:])
+	fillTestLogoArea(rom[menu:])
 	copy(rom[menu+0x134:], []byte("MOMOTARO2"))
 	rom[menu+0x147] = 0x0D // MMM01+RAM+BATTERY
 	rom[menu+0x148] = 0x05 // 1 MiB
@@ -236,12 +261,31 @@ func TestGBROMSizeForDumpMMM01(t *testing.T) {
 	if got, ok := gbROMSizeForDump(rom2); !ok || got != 512*1024 {
 		t.Fatalf("non-MMM01 size = %d,%v want %d,true", got, ok, 512*1024)
 	}
-	// MMM01 header with a bad logo falls back to the start size.
+	// MMM01 header whose logo area differs from the start header's
+	// falls back to the start size.
 	rom3 := make([]byte, size)
 	copy(rom3, rom)
 	rom3[menu+0x104] ^= 0xFF
 	if got, ok := gbROMSizeForDump(rom3); !ok || got != 512*1024 {
-		t.Fatalf("bad MMM01 logo size = %d,%v want %d,true", got, ok, 512*1024)
+		t.Fatalf("mismatched MMM01 logo size = %d,%v want %d,true", got, ok, 512*1024)
+	}
+	// Both logo areas blank: they "match" but are not trusted.
+	rom6 := make([]byte, size)
+	copy(rom6, rom)
+	for i := 0; i < 48; i++ {
+		rom6[0x104+i] = 0
+		rom6[menu+0x104+i] = 0
+	}
+	if got, ok := gbROMSizeForDump(rom6); !ok || got != 512*1024 {
+		t.Fatalf("blank MMM01 logo size = %d,%v want %d,true", got, ok, 512*1024)
+	}
+	// Start header checksum bad: the start logo area cannot be
+	// trusted as the reference, so the menu header is not trusted.
+	rom7 := make([]byte, size)
+	copy(rom7, rom)
+	rom7[0x134] ^= 0x01
+	if got, ok := gbROMSizeForDump(rom7); !ok || got != 512*1024 {
+		t.Fatalf("bad start checksum size = %d,%v want %d,true", got, ok, 512*1024)
 	}
 	// MMM01 header with a bad checksum falls back to the start size.
 	rom4 := make([]byte, size)
@@ -264,7 +308,7 @@ func TestGBSRAMSizeForDumpMMM01(t *testing.T) {
 	const size = 1024 * 1024
 	rom := make([]byte, size)
 	// Start header: first game (Dengeki 2, MBC1, no RAM).
-	copy(rom[0x104:], gbNintendoLogo[:])
+	fillTestLogoArea(rom)
 	copy(rom[0x134:], []byte("DENGEKI2"))
 	rom[0x147] = 0x01 // MBC1
 	rom[0x148] = 0x04 // 512 KB
@@ -272,7 +316,7 @@ func TestGBSRAMSizeForDumpMMM01(t *testing.T) {
 	rom[0x14D] = gbHeaderChecksum(rom)
 	// Real header in the last 32 KB.
 	menu := size - 32*1024 // the menu header is at menu+0x100..0x14F
-	copy(rom[menu+0x104:], gbNintendoLogo[:])
+	fillTestLogoArea(rom[menu:])
 	copy(rom[menu+0x134:], []byte("MOMOTARO2"))
 	rom[menu+0x147] = 0x0D // MMM01+RAM+BATTERY
 	rom[menu+0x148] = 0x05 // 1 MiB
@@ -293,12 +337,13 @@ func TestGBSRAMSizeForDumpMMM01(t *testing.T) {
 	if got, ok := gbSRAMSizeForDump(rom2); !ok || got != 0 {
 		t.Fatalf("non-MMM01 save size = %d,%v want %d,true", got, ok, 0)
 	}
-	// MMM01 header with a bad logo falls back to the start size.
+	// MMM01 header whose logo area differs from the start header's
+	// falls back to the start size.
 	rom3 := make([]byte, size)
 	copy(rom3, rom)
 	rom3[menu+0x104] ^= 0xFF
 	if got, ok := gbSRAMSizeForDump(rom3); !ok || got != 0 {
-		t.Fatalf("bad MMM01 logo save size = %d,%v want %d,true", got, ok, 0)
+		t.Fatalf("mismatched MMM01 logo save size = %d,%v want %d,true", got, ok, 0)
 	}
 	// Short ROM: no last-32KB header to read, start size wins.
 	rom4 := makeTestROM("X", false)
@@ -313,7 +358,7 @@ func TestGBSRAMSizeForDumpMMM01(t *testing.T) {
 // cart type, ROM size code ($0148) and RAM size code ($0149).
 func makeSaveHeader(cartType, romCode, ramCode byte) []byte {
 	h := make([]byte, 0x150)
-	copy(h[0x104:], gbNintendoLogo[:])
+	fillTestLogoArea(h)
 	h[0x147] = cartType
 	h[0x148] = romCode
 	h[0x149] = ramCode
@@ -647,11 +692,11 @@ func TestGBROMSizeForDumpMMM01Offset(t *testing.T) {
 	const size = 1024 * 1024
 	build := func(at int) []byte {
 		rom := make([]byte, size)
-		copy(rom[0x104:], gbNintendoLogo[:])
+		fillTestLogoArea(rom)
 		rom[0x147] = 0x01
 		rom[0x148] = 0x04 // first game: 512 KB
 		rom[0x14D] = gbHeaderChecksum(rom)
-		copy(rom[at+0x104:], gbNintendoLogo[:])
+		fillTestLogoArea(rom[at:])
 		copy(rom[at+0x134:], []byte("MOMOCOL2"))
 		rom[at+0x147] = 0x0D
 		rom[at+0x148] = 0x05 // 1 MiB
@@ -675,7 +720,7 @@ func TestGBROMSizeForDumpMMM01Offset(t *testing.T) {
 func TestGBMemoryMenuDump(t *testing.T) {
 	build := func(size int, title string, typ, romCode byte) []byte {
 		rom := make([]byte, size)
-		copy(rom[0x104:], gbNintendoLogo[:])
+		fillTestLogoArea(rom)
 		copy(rom[0x134:], []byte(title))
 		rom[0x147] = typ
 		rom[0x148] = romCode

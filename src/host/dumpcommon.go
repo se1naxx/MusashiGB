@@ -131,15 +131,23 @@ func acceptSaveSize(header []byte, expected, n int) bool {
 	return len(header) > 0x147 && header[0x147] == 0x22 && (n == 256 || n == 512)
 }
 
-// gbNintendoLogo is the 48-byte boot logo at $0104-$0133. A dumped ROM
-// is only accepted when these bytes match exactly.
-var gbNintendoLogo = [...]byte{
-	0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B,
-	0x03, 0x73, 0x00, 0x83, 0x00, 0x0C, 0x00, 0x0D,
-	0x00, 0x08, 0x11, 0x1F, 0x88, 0x89, 0x00, 0x0E,
-	0xDC, 0xCC, 0x6E, 0xE6, 0xDD, 0xDD, 0xD9, 0x99,
-	0xBB, 0xBB, 0x67, 0x63, 0x6E, 0x0E, 0xEC, 0xCC,
-	0xDD, 0xDC, 0x99, 0x9F, 0xBB, 0xB9, 0x33, 0x3E,
+// No copy of the 48-byte header logo ($0104-$0133) is kept in this
+// tree. Where a logo area has to be trusted, it is compared against
+// another header's logo area in the same ROM (mmm01MenuOffset), and
+// a single header is judged by its own fields (validateGBHeader).
+// uniformBytes reports whether every byte in b is the same: a blank
+// or unread area (all $00, all $FF, ...) reads that way, while a real
+// logo area and a real entry point do not.
+func uniformBytes(b []byte) bool {
+	if len(b) == 0 {
+		return true
+	}
+	for _, v := range b[1:] {
+		if v != b[0] {
+			return false
+		}
+	}
+	return true
 }
 
 // gbHeaderChecksum computes the header checksum over $0134-$014C:
@@ -152,24 +160,30 @@ func gbHeaderChecksum(data []byte) byte {
 	return x
 }
 
-// validateGBHeader checks a dumped ROM: minimum size, Nintendo logo and
-// header checksum. The device does not stop on a bad cart (it only logs
-// "HEADER CHECKSUM ERROR"), so the host validates here: a bad dump
-// must never be saved or loaded.
+// validateGBHeader checks a dumped ROM from its own header fields:
+// minimum size, a non-blank entry point ($0100-$0103) and logo area
+// ($0104-$0133), the header checksum, and the ROM/RAM size codes.
+// No copy of the logo bytes is kept to compare against, so a dump
+// whose logo area alone was corrupted (checksum and size codes
+// intact, logo area still non-blank) is no longer caught here; that
+// is the accepted cost of not carrying the logo. The device does not
+// stop on a bad cart (it only logs "HEADER CHECKSUM ERROR"), so the
+// host validates here: a bad dump must never be saved or loaded.
 func validateGBHeader(data []byte) error {
 	if len(data) < 0x150 {
 		return fmt.Errorf("ROM が小さすぎます（%d バイト）", len(data))
 	}
-	for i, b := range gbNintendoLogo {
-		if data[0x104+i] != b {
-			return errors.New("カートリッジを読み取れませんでした。差し込み口を清掃して、もう一度試してください。")
-		}
+	if uniformBytes(data[0x100:0x104]) || uniformBytes(data[0x104:0x134]) {
+		return errors.New("カートリッジを読み取れませんでした。差し込み口を清掃して、もう一度試してください。")
 	}
 	if gbHeaderChecksum(data) != data[0x14D] {
 		return errors.New("ヘッダチェックサムが合いません（カセットが正しく読めていません）")
 	}
 	if _, ok := gbROMSize(data); !ok {
 		return fmt.Errorf("ROM サイズコードが不正です（$0148 = $%02X）", data[0x148])
+	}
+	if data[0x149] > 0x05 {
+		return fmt.Errorf("RAM サイズコードが不正です（$0149 = $%02X）", data[0x149])
 	}
 	return nil
 }
@@ -306,11 +320,16 @@ func isGBMemoryMenuDump(data []byte) bool {
 }
 
 // mmm01MenuOffset returns the offset of the last 32 KB (the MMM01
-// menu) when its header can be trusted: cartridge type 0x0B-0x0D,
-// Nintendo logo and header checksum all matching. The header is at
-// menu+0x100..0x14F, the same offsets as at the start of a ROM.
-// Shared by gbSRAMSizeForDump and gbROMSizeForDump; an untrusted or
-// absent menu header means the start header's size stands.
+// menu) when its header can be trusted: cartridge type 0x0B-0x0D, a
+// logo area identical to the start header's logo area in the same
+// ROM (the first game carries the same logo; no logo copy is kept),
+// that logo area not blank/uniform, and both headers' checksums
+// matching. The header is at menu+0x100..0x14F, the same offsets as
+// at the start of a ROM. Shared by gbSRAMSizeForDump and
+// gbROMSizeForDump; an untrusted or absent menu header means the
+// start header's size stands. The core makes the identical test
+// (cartMMM01Type in src/core/gb.c), so host and core agree on which
+// ROMs are MMM01.
 func mmm01MenuOffset(data []byte) (int, bool) {
 	const menuSize = 32 * 1024
 	if len(data) < menuSize+0x150 {
@@ -321,12 +340,12 @@ func mmm01MenuOffset(data []byte) (int, bool) {
 	if typ < 0x0B || typ > 0x0D {
 		return 0, false
 	}
-	for i, b := range gbNintendoLogo {
-		if data[menu+0x104+i] != b {
-			return 0, false
-		}
+	if uniformBytes(data[0x104:0x134]) ||
+		!bytes.Equal(data[menu+0x104:menu+0x134], data[0x104:0x134]) {
+		return 0, false
 	}
-	if gbHeaderChecksum(data[menu:]) != data[menu+0x14D] {
+	if gbHeaderChecksum(data) != data[0x14D] ||
+		gbHeaderChecksum(data[menu:]) != data[menu+0x14D] {
 		return 0, false
 	}
 	return menu, true
@@ -338,9 +357,10 @@ func mmm01MenuOffset(data []byte) (int, bool) {
 // no RAM), while the real header is in the last 32 KB at (ROM size -
 // 32 KB) + 0x100 (Pan Docs). When the header in the last 32 KB has
 // cartridge type 0x0B-0x0D, that header's RAM size ($0149) is used
-// instead. The MMM01 header is only trusted when its Nintendo logo
-// and header checksum match; otherwise the start header's size is
-// used. Same rule as gbROMSizeForDump.
+// instead. The MMM01 header is only trusted when its logo area
+// matches the start header's and both header checksums match;
+// otherwise the start header's size is used. Same rule as
+// gbROMSizeForDump.
 func gbSRAMSizeForDump(data []byte) (int, bool) {
 	if isGBMemoryMenuDump(data) {
 		return gbMemorySaveSize, true
@@ -362,9 +382,10 @@ func gbSRAMSizeForDump(data []byte) (int, bool) {
 // the real header is in the last 32 KB at (ROM size - 32 KB) + 0x100
 // (Pan Docs). When the header in the last 32 KB has cartridge type
 // 0x0B-0x0D, that header's ROM size is used instead. The MMM01
-// header is only trusted when its Nintendo logo and header checksum
-// match, so a corrupt dump cannot smuggle in a wrong size; otherwise
-// the start header's size is used.
+// header is only trusted when its logo area matches the start
+// header's and both header checksums match, so a corrupt dump
+// cannot smuggle in a wrong size; otherwise the start header's
+// size is used.
 func gbROMSizeForDump(data []byte) (int, bool) {
 	if isGBMemoryMenuDump(data) {
 		return gbMemoryMenuDumpSize, true

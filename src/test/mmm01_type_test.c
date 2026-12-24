@@ -25,7 +25,7 @@ static int fLoad(EmuCartCtx *c, const uint8_t *b, uint32_t s) { (void)c; (void)b
 
 
 static void header(uint8_t *h, uint8_t type) {
-    memcpy(h + 0x104, probe_nintendo_logo, sizeof probe_nintendo_logo);
+    probe_fill_logo_area(h);
     h[0x147] = type;
     probe_fix_header_checksum(h);
 }
@@ -44,11 +44,19 @@ int main(void) {
     CHECK(emu_load_rom(r, sizeof r), "load");
     CHECK(g.mbc == MBC_EXT && inits > 0, "MMM01 menu header: extension owns the cart (mbc=%d)", g.mbc);
 
-    r[sizeof r - 0x8000 + 0x104] ^= 1;      /* bad menu logo: the start header wins (same as the host) */
+    r[sizeof r - 0x8000 + 0x104] ^= 1;      /* menu logo area differs from the start header's: the start header wins (same as the host) */
     inits = 0;
     CHECK(emu_load_rom(r, sizeof r), "load logo");
-    CHECK(g.mbc == 1 && inits == 0, "bad menu logo: MBC1 (mbc=%d)", g.mbc);
+    CHECK(g.mbc == 1 && inits == 0, "mismatched menu logo: MBC1 (mbc=%d)", g.mbc);
     r[sizeof r - 0x8000 + 0x104] ^= 1;
+
+    memset(r + 0x104, 0, 48);               /* both logo areas blank: they match but are not trusted */
+    memset(r + sizeof r - 0x8000 + 0x104, 0, 48);
+    inits = 0;
+    CHECK(emu_load_rom(r, sizeof r), "load blank logo");
+    CHECK(g.mbc == 1 && inits == 0, "blank logo areas: MBC1 (mbc=%d)", g.mbc);
+    probe_fill_logo_area(r);
+    probe_fill_logo_area(r + sizeof r - 0x8000);
 
     r[sizeof r - 0x8000 + 0x14D] ^= 1;      /* bad menu checksum: the start header wins */
     inits = 0;

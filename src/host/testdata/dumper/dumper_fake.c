@@ -16,7 +16,7 @@
  *   "fake:verifybad"   書き戻しは成功と言うが、カートには1バイト違う値が入る（本体の比較が見つけるはず）
  *   "fake:rtcfail"     時計だけ DUMPER_E_DEVICE（本体は時計なしで保存するはず）
  *   "fake:slow"        ok と同じだが、各操作に約 1 秒かけて進み具合を出す（画面の確認用）
- *   "fake:badrom"      ROM の先頭が壊れている（ロゴなし。本体のヘッダー確認が断るはず）
+ *   "fake:badrom"      ROM の先頭が壊れている（ロゴ領域が空。本体のヘッダー確認が断るはず）
  *
  * 偽のカートのセーブは DLL の中に持つ（最初は 0x5A ^ 番地）。書き戻すとそこに入り、
  * 次の吸い出しで返る。だから本体の「書き戻し → 確認」がそのまま通る。
@@ -28,6 +28,14 @@
  *   -DFAKE_SYSTEMS='"md"' -DFAKE_NAME='"FakeDumperMD"'  ほかの機種用（本体はゲームボーイのときメニューに出さないはず）
  *
  * どの関数も、cart->system が FAKE_SYSTEMS になければ DUMPER_E_UNSUPPORTED を返す。
+ *
+ * DLL の作り直し（2026-12-24、ロゴ写しの除去で実施）：dumper_plugin.h.ref を
+ * ../dumper_plugin.h に置いて（表の大きさを当時のままにするため）、
+ *   clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-builtin
+ *     -nostdlib -fuse-ld=lld -shared -mno-stack-arg-probe
+ *     -Wl,/entry:_DllMainCRTStartup [-D...] -o dumper_fake.dll
+ *     dumper_fake.c <libkernel32.a>
+ * 上の -D の違いで badver / short / oldinfo / md の4種も作る。
  */
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
@@ -140,10 +148,6 @@ static int ok_sess(DumperSession *s, const DumperHost *h) {
 }
 
 static int f_dump_rom(DumperSession *s, const DumperHost *h, const DumperCart *cartInfo, uint8_t *buf, uint32_t cap, uint32_t *size) {
-    static const uint8_t logo[48] = {
-        0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B, 0x03, 0x73, 0x00, 0x83, 0x00, 0x0C, 0x00, 0x0D,
-        0x00, 0x08, 0x11, 0x1F, 0x88, 0x89, 0x00, 0x0E, 0xDC, 0xCC, 0x6E, 0xE6, 0xDD, 0xDD, 0xD9, 0x99,
-        0xBB, 0xBB, 0x67, 0x63, 0x6E, 0x0E, 0xEC, 0xCC, 0xDD, 0xDC, 0x99, 0x9F, 0xBB, 0xB9, 0x33, 0x3E };
     if (!size || !buf) return DUMPER_E_DEVICE;
     *size = 0;
     if (!ok_sess(s, h)) return DUMPER_E_NO_DEVICE;
@@ -154,7 +158,10 @@ static int f_dump_rom(DumperSession *s, const DumperHost *h, const DumperCart *c
     if (g.mode == M_SMALL || cap < n) { *size = g.mode == M_SMALL ? cap + 1 : n; hlog(h, "偽：受け取る場所が足りません"); return DUMPER_E_TOO_SMALL; }
     for (uint32_t i = 0; i < n; i++) buf[i] = (uint8_t)(i * 7 + 3);
     put(buf + 0x100, 4, 0); buf[0x101] = 0xC3; buf[0x102] = 0x50; buf[0x103] = 0x01;   /* nop; jp $0150 */
-    for (int i = 0; i < 48; i++) buf[0x104 + i] = g.mode == M_BADROM ? 0 : logo[i];
+    /* Logo area: a generated pattern, no copy of the real logo bytes
+       (the host rejects a blank logo area; fake:badrom zeroes it).
+       Same pattern as fillTestLogoArea in dumpcommon_test.go. */
+    for (int i = 0; i < 48; i++) buf[0x104 + i] = g.mode == M_BADROM ? 0 : (uint8_t)(i * 37 + 11);
     const char title[16] = "FAKEDUMPER";
     for (int i = 0; i < 16; i++) buf[0x134 + i] = (uint8_t)title[i];
     buf[0x143] = 0; buf[0x144] = buf[0x145] = 0; buf[0x146] = 0;

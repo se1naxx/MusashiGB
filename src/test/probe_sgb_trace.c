@@ -1,6 +1,8 @@
-/* probe_sgb_trace.c — trace DQMテリー boot: watch $C81C (SGB flag),
- * $C774 (state), $C81D (CGB flag) and PC over the first frames.
- * usage: probe_sgb_trace <rom> <hw> [frames]
+/* probe_sgb_trace.c — generic SGB boot trace: print PC, the SGB
+ * command count, and any WRAM addresses given on the command line,
+ * over the first frames. No game-specific address or meaning is
+ * baked in; the caller names the addresses to watch.
+ * usage: probe_sgb_trace <rom> <hw> [frames] [addr_hex ...]
  */
 #include <stdio.h>
 #include <stdint.h>
@@ -11,7 +13,10 @@
 int main(int argc, char **argv) {
     static uint8_t buf[0x800000];
     size_t n;
-    if (!probe_read_file(argv[1], buf, sizeof buf, &n)) { printf("cannot open %s\n", argv[1]); return 1; }
+    if (argc < 2 || !probe_read_file(argv[1], buf, sizeof buf, &n)) {
+        printf("cannot open %s\n", argc > 1 ? argv[1] : "(no rom)");
+        return 1;
+    }
     int hw = argc > 2 ? atoi(argv[2]) : 4;
     int frames = argc > 3 ? atoi(argv[3]) : 30;
     emu_set_option("boot_anim", 0);
@@ -19,14 +24,14 @@ int main(int argc, char **argv) {
     emu_load_rom(buf, (uint32_t)n);
     for (int fr = 0; fr < frames; fr++) {
         emu_run_frame();
-        printf("frame %3d PC=%04X C81C=%02X C81D=%02X C774=%02X C81B=%02X sgb_count=%d\n",
+        printf("frame %3d PC=%04X sgb_count=%d",
             fr + 1, emu_debug_pc(),
-            emu_debug_read(0xC81C), emu_debug_read(0xC81D),
-            emu_debug_read(0xC774), emu_debug_read(0xC81B),
             (emu_debug_sgb() >> 16) & 0xFF);
-        if (fr >= 9 && fr % 10 == 9) {
-            /* keep going, print every 10th after 10 */
+        for (int i = 4; i < argc; i++) {
+            unsigned addr = (unsigned)strtoul(argv[i], NULL, 16);
+            printf(" %04X=%02X", addr, emu_debug_read((uint16_t)addr));
         }
+        printf("\n");
     }
     return 0;
 }
