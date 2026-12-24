@@ -27,6 +27,8 @@ English below.
 | チビ（Chibi） | プラグイン・**吸い出し専用** | GBxCart RW v1.3 を使って、カートの ROM・セーブ・時計を読む | etc_Plug-in |
 | ムサシダンパー（MusashiDumper） | プラグイン・吸い出し用 | CheapDumperJP の基板を使って、カートの ROM・セーブ・時計を読む | etc_Plug-in |
 | ムッピー（Muppi） | プラグイン・**書き込み専用** | GB メモリカートリッジにゲームを書く（GBxCart RW v1.3 とチビもいる） | etc_Plug-in |
+| ホタル（Hotaru） | プラグイン・赤外線の手紙（開発中。まだ zip には入っていません） | 赤外線つきカートのゲームと、KISS MAIL の手紙をやり取りする | [etc_Plug-in](https://github.com/se1naxx/etc_Plug-in/blob/main/plugins/hotaru/README.md) |
+| ハチ（Hachi） | 自作の回路と、Arduino Uno のプログラム（開発中） | 本物のゲームボーイと光で話し、手紙をホタルに渡す | [MusashiIR](https://github.com/se1naxx/MusashiIR) |
 | MusashiRipper | ファームウェア（機械の中で動くプログラム） | CheapDumperJP の基板に入れて使う | [MusashiRipper](https://github.com/se1naxx/MusashiRipper) |
 | ポチ | ファームウェア（準備中） | GBxCart RW v1.3 用の MusashiRipper。まだ使えません | MusashiRipper |
 | GBxCart RW v1.3 | 機械 | カートを挿して、パソコンにつなぐ | 他の方の製品 |
@@ -382,6 +384,8 @@ Only two version numbers have to match: **MusashiGB v0.9.0a and etc_Plug-in v1.2
 | Chibi | Plugin, **for dumping only** | Reads ROMs, saves, and clocks using a GBxCart RW v1.3 | etc_Plug-in |
 | MusashiDumper | Plugin, for dumping | Reads ROMs, saves, and clocks using a CheapDumperJP board | etc_Plug-in |
 | Muppi | Plugin, **for writing only** | Writes games to GB Memory cartridges (also needs a GBxCart RW v1.3 and Chibi) | etc_Plug-in |
+| Hotaru | Plugin for infrared letters (in development; not in the zip yet) | Exchanges KISS MAIL letters with games on infrared cartridges | [etc_Plug-in](https://github.com/se1naxx/etc_Plug-in/blob/main/plugins/hotaru/README_EN.md) |
+| Hachi | A circuit you build and a sketch for the Arduino Uno (in development) | Talks to a real Game Boy by light and passes the letters to Hotaru | [MusashiIR](https://github.com/se1naxx/MusashiIR) |
 | MusashiRipper | Firmware (the program inside the device) | Runs on a CheapDumperJP board | [MusashiRipper](https://github.com/se1naxx/MusashiRipper) |
 | Pochi | Firmware (not ready yet) | MusashiRipper for the GBxCart RW v1.3; not usable yet | MusashiRipper |
 | GBxCart RW v1.3 | Hardware | Connects a cartridge to your PC | Made by someone else |
