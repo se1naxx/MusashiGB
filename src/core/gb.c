@@ -407,6 +407,15 @@ static int cartIrIn;
    Debugger reads do not count. */
 static uint32_t cartIrReads;
 static int cartIrReadSuppress;
+/* CGB console IR incoming light, raw (emu_cgb_ir_in): -1 = no raw
+   light supplied, so $FF56 reads follow the emu_set_ir 38 kHz blink
+   as before; 0/1 = the partner's light exactly as supplied, with no
+   blink mixed in. Outside g like cartIrIn: it is the outside world,
+   not machine state, so a save state does not carry it and reset /
+   state load return it to -1 (blink). The game only sees it while
+   $FF56 bits 7-6 are both 1, the same read-enable rule as the blink
+   (see the $FF56 read). Separate from the cartridge port above. */
+static int cgbIrIn = -1;
 static uint8_t rom[0x800000];
 static uint32_t romSize;
 static int romLoaded;
@@ -2045,6 +2054,7 @@ static void cartInit(void) {
     g.huc1_ir = 0; g.huc1_ir_tx = 0; g.huc3_ir_tx = 0;
     cartIrIn = 0; /* no partner light until the host supplies it */
     cartIrReads = 0;
+    cgbIrIn = -1; /* no raw console light: back to the emu_set_ir blink */
     g.tama5_reg = 0;
     for (int i = 0; i < 16; i++) g.tama5_regs[i] = 0;
     g.tama5_rom_bank = 1;
@@ -3329,6 +3339,7 @@ static int chanDigital(int i) {
    as on a real remote. The game's gauge counts in 1 byte, so leaving
    the light on continuously would wrap the count and look small. */
 static int irLight(void) {
+    if (cgbIrIn >= 0) return cgbIrIn; /* raw light wins; no blink mixed in */
     if (!g.ir_on) return 0;
     return (g.cycles % 110) < 33;
 }
@@ -3404,8 +3415,10 @@ static uint8_t ioRead(uint16_t a) {
             /* CGB IR port (RP). Bits 0,6,7 echo the last written value;
                bits 2-5 always read 1. Bit 1 is 0 only when the read is
                enabled (written bits 6 and 7 both 1) and IR light is
-               present (remote key held, in the on-phase of the 38kHz
-               blink); otherwise 1. With no light, writing $00 reads
+               present (raw light from emu_cgb_ir_in when supplied,
+               else the remote key held, in the on-phase of the 38kHz
+               blink); otherwise 1. The raw light is hidden by the
+               same bits 7-6 rule. With no light, writing $00 reads
                back $3E, as on real hardware. */
             uint8_t r = (uint8_t)((g.ir_rp & 0xC1) | 0x3E);
             if (((g.ir_rp & 0xC0) == 0xC0) && irLight()) r &= (uint8_t)~0x02;
@@ -5383,6 +5396,57 @@ EXPORT int emu_ir_run(int max_tcycles, int light_in, int *light_out) {
     return elapsed > 0x7FFFFFFFu ? 0x7FFFFFFF : (int)elapsed;
 }
 
+/* ---- CGB console IR API ($FF56, 2026-12-24) ---------------------------
+ * The raw-light counterpart of emu_set_ir: the host supplies the
+ * partner's light exactly as it is (no 38 kHz blink) and reads back
+ * the light the game is trying to send; any conversation protocol
+ * stays in the host. All three exports are optional, like the
+ * cartridge trio above. With no raw light supplied (the default,
+ * and after reset / state load) $FF56 reads are exactly as before
+ * this API existed.
+ */
+static int cgbIrOut(void) {
+    /* $FF56 bit 0 as written -- "the light the game is trying to
+       send". DMG mode has no console port: always 0. */
+    return g.cgb ? (g.ir_rp & 1) : 0;
+}
+
+/* Show the partner's light (1 = seen, 0 = dark) to $FF56 bit 1,
+   exactly as supplied: while a raw value is set it wins over the
+   emu_set_ir blink, which is not mixed in. A negative light
+   releases the raw value and $FF56 follows the blink again. The
+   game sees the light only while it has enabled reads ($FF56
+   bits 7-6 both 1), and not at all in DMG mode. */
+EXPORT void emu_cgb_ir_in(int light) { cgbIrIn = light < 0 ? -1 : (light ? 1 : 0); }
+
+/* 1 while the game holds $FF56 bit 0 on, else 0 (always 0 in DMG mode). */
+EXPORT int emu_cgb_ir_out(void) { return cgbIrOut(); }
+
+/* Run with light_in showing, until the game's $FF56 bit 0 changes or
+   max_tcycles have elapsed; *light_out (when given) receives bit 0
+   at return. Same contract as emu_ir_run: T-cycles at the
+   4.194304 MHz base rate in normal and double speed alike, the
+   return can exceed max_tcycles by a few cycles, a debugger stop
+   ends the run early (possibly at 0, so a caller must not spin on
+   it), and max_tcycles <= 0 runs nothing but still applies
+   light_in (a negative light_in releases the raw light) and
+   reports bit 0. */
+EXPORT int emu_cgb_ir_run(int max_tcycles, int light_in, int *light_out) {
+    emu_cgb_ir_in(light_in);
+    int before = cgbIrOut();
+    if (light_out) *light_out = before;
+    if (!romLoaded || max_tcycles <= 0) return 0;
+    uint64_t start = g.cycles;
+    dbgStop = 0; /* a stop latched by a previous call must not end this one */
+    while (g.cycles - start < (uint64_t)max_tcycles && !dbgStop) {
+        step();
+        if (cgbIrOut() != before) break;
+    }
+    if (light_out) *light_out = cgbIrOut();
+    uint64_t elapsed = g.cycles - start;
+    return elapsed > 0x7FFFFFFFu ? 0x7FFFFFFF : (int)elapsed;
+}
+
 EXPORT void emu_set_time(int64_t unixSeconds) {
     nowSec = unixSeconds;
     if (romLoaded && g.hasRtc && g.rtcTime == 0) g.rtcTime = unixSeconds; /* first clock reading: start here */
@@ -5760,6 +5824,7 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
     rt = g.dbl ? 2 : 4;
     cartIrIn = 0; /* incoming light is the outside world, not state */
     cartIrReads = 0; /* the read count is a host signal, not state */
+    cgbIrIn = -1; /* raw console light likewise: back to the blink */
     /* State load lets a clock catch up with the host clock, like an
        .sav load does, except where the clock is a life being raised:
        TAMA5 (Tamagotchi) and Pocket Family GB / GB2 (game codes
