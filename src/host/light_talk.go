@@ -344,6 +344,9 @@ func (d *lightDesk) talk(r *lightReq, c *lightCore, now time.Time) {
 	if !line.dead && (said == lightRead || said == lightCommit || said == lightHold) {
 		code = said
 	}
+	if code == lightHold && atomic.LoadInt32(&d.release) != 0 {
+		code = lightCancelled // stopped during the talk: do not hold
+	}
 	c.log("light: port %d, the tool said %d, answer %d", r.port, said, code)
 	if code != lightCommit {
 		c.load(before)
