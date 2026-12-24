@@ -33,7 +33,8 @@ type toolInfoC struct {
 
 // toolHostC is the C ToolHost layout (sdk/tool_plugin.h):
 // structSize(4) + language(4) + window(8) + dumperPort(8) +
-// send_kiss_mail_letter(8) + take_kiss_mail_letter(8) = 40 bytes.
+// send_kiss_mail_letter(8) + take_kiss_mail_letter(8) + talk_light(8) +
+// cancel_light(8) + list_games(8) = 64 bytes.
 type toolHostC struct {
 	structSize uint32
 	language   uint32
@@ -41,6 +42,9 @@ type toolHostC struct {
 	dumperPort uintptr
 	sendLetter uintptr
 	takeLetter uintptr
+	talkLight  uintptr
+	stopLight  uintptr
+	listGames  uintptr
 }
 
 // toolCode is an int32 answer in a C return register.
@@ -130,6 +134,9 @@ func toolOpenWindow(t *toolPlugin) {
 		dumperPort: uintptr(unsafe.Pointer(&t.port[0])),
 		sendLetter: toolSendLetter(),
 		takeLetter: toolTakeLetter(),
+		talkLight:  toolTalkLight(),
+		stopLight:  toolCancelLight(),
+		listGames:  toolListGames(),
 	}
 	t.host.structSize = uint32(unsafe.Sizeof(*t.host))
 	if app.cfg.Lang == 1 {
@@ -142,6 +149,7 @@ func toolOpenWindow(t *toolPlugin) {
 		defer runtime.UnlockOSThread()
 		logf("tool: %s opened (%s)", t.name, t.version)
 		r, _, _ := t.openProc.Call(uintptr(unsafe.Pointer(t.host)))
+		lights.cancel() // a window that is gone must not hold the game
 		logf("tool: %s closed (%d)", t.name, int32(r))
 	}()
 }

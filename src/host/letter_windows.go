@@ -130,6 +130,10 @@ func letterDropAudio(p *Plugin) {
 // file can be older) next to the .sav, under a name that does not
 // exist yet. "" without error: the cartridge has no save data.
 func letterBackup(p *Plugin, sav string, now time.Time) (string, error) {
+	return coreSaveBackup(p, sav, "letter", now)
+}
+
+func coreSaveBackup(p *Plugin, sav, what string, now time.Time) (string, error) {
 	n := p.Call("emu_sram_size")
 	if n == 0 {
 		return "", nil
@@ -138,5 +142,5 @@ func letterBackup(p *Plugin, sav string, now time.Time) (string, error) {
 	if p.Call("emu_sram_save", uintptr(unsafe.Pointer(&buf[0])), n) == 0 {
 		return "", fmt.Errorf("emu_sram_save failed")
 	}
-	return letterWriteBackup(sav, buf, now)
+	return writeSaveBackup(sav, what, buf, now)
 }
