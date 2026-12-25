@@ -3336,8 +3336,8 @@ static int chanDigital(int i) {
    frame in both normal and double-speed mode — so the period is 110 in
    both modes; the "220 in double speed" figure applies only when
    counting raw CPU clocks). The light is on for ~30% of each period,
-   as on a real remote. The game's gauge counts in 1 byte, so leaving
-   the light on continuously would wrap the count and look small. */
+   as on a real remote. Leaving the light on continuously would look
+   different from a real remote, so the blink is kept. */
 static int irLight(void) {
     if (cgbIrIn >= 0) return cgbIrIn; /* raw light wins; no blink mixed in */
     if (!g.ir_on) return 0;
