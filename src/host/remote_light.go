@@ -18,7 +18,9 @@ type remoteLight struct {
 	until atomic.Int64 // UnixNano: the tool's light ends here
 	code  atomic.Int32 // lightRead (0) = ready, or why not
 
-	key bool // the R key is down; main thread only
+	// main thread only
+	key bool // the R key is down
+	lit bool // the core is lit without a break
 }
 
 // remote starts as "no game": the first tick publishes the real answer.
@@ -45,10 +47,13 @@ func (r *remoteLight) off() { r.until.Store(0) }
 
 // tick runs on the main thread in every round and tells the core each
 // time, dark too: a loaded state or a rewind brings back an old value.
-func (r *remoteLight) tick(ready int32, now time.Time, set func(bool)) {
+// true: there is no room for the light of the tape.
+func (r *remoteLight) tick(ready int32, now time.Time, set func(bool)) bool {
 	r.code.Store(ready)
 	if ready != 0 {
 		r.off()
 	}
-	set(r.key || now.UnixNano() < r.until.Load())
+	r.lit = r.key || now.UnixNano() < r.until.Load()
+	set(r.lit)
+	return r.lit || ready != 0
 }
