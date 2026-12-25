@@ -1524,10 +1524,10 @@ func readPad(index int) uint32 {
 	return k
 }
 
-// setIR passes the remote-control (infrared) key state to the core
+// setIR passes the remote-control (infrared) light to the core
 // (Chee Chai Alien, $FF56 Stage 1). The core blinks the light at 38kHz;
 // the host only passes on/off. A plugin without emu_set_ir ignores the
-// call (Call returns 0 for a missing export).
+// call (Call returns 0 for a missing export). Called by remote.tick.
 func setIR(on bool) {
 	if app.core == nil {
 		return
@@ -1608,7 +1608,7 @@ func onKey(vk int, down, repeat bool) bool {
 		return true
 	}
 	if vk == 'R' && !ctrlDown() && !repeat { // R: hold for the IR remote (Chee Chai Alien, $FF56 Stage 1)
-		setIR(down)
+		remote.key = down
 		return true
 	}
 	if !down || repeat {
@@ -2056,7 +2056,7 @@ func wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	case WM_KILLFOCUS:
 		app.keys = 0
 		app.tabDown = false
-		setIR(false) // release the IR remote key if it was held
+		remote.key = false // release the IR remote key if it was held
 	case WM_LBUTTONDOWN:
 		// fix40: clicking the game area must take the keyboard
 		// focus back from the sidebar. A click on the parent
@@ -2323,6 +2323,7 @@ func run() {
 		// A letter from a tool's window (Hotaru), between two frames.
 		letters.tick(letterCarry)
 		lightTick()
+		remoteTick()
 		// Tilt calibration readout: live even with no ROM loaded or
 		// while paused (tiltTick also calls it once per emulated frame).
 		tiltCalibFrameTick()

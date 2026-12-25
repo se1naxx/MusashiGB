@@ -85,6 +85,21 @@
  *  - 答えは書いた数。いま動いているゲームは、いつも先頭。待たずにすぐ戻る。
  *  - *more が 1 のあいだは、まだ読んでいる途中。0.5 秒ほどあけて、もう一度聞く。more は NULL でもよい。
  *  - 起動したばかりの時や、はじめて開いたゲームは、1 回目の答えに入っていないことがある（そのとき *more は 1）。
+ *
+ * テレビのリモコンの光を当てる口（remote_light、2026-12-25 に後ろへ足した）
+ *  - structSize が 72 より小さい本体には、この欄がない。使う前に structSize と NULL を見る。
+ *  - 今から ms ミリ秒（1 から 1000）、本体（ゲームボーイカラー）の赤外線に、リモコンの光（38kHz の点めつ）を当てる。
+ *    続けて呼ぶと、最後に呼んだ時から数えなおす。待たずにすぐ戻る。
+ *  - 渡すのは「光っている」ことだけ。リモコンのどのボタンかは渡さない。
+ *  - 使う人が、本物のリモコンを押している間だけ呼ぶ。道具が自分で光らせない。
+ *  - ms は実際の時間。ゲームに届くのは、本体の次の周回から。早送り中は、ゲームの中では長く光る。
+ *    本体が重い時は、TOOL_OK でも、届く前に終わって光らないことがある。
+ *  - 本体の R キーと、どちらかが光っていれば光る。
+ *  - 道具の光は、本体に 1 つだけ。最後に呼んだ道具のものになる。
+ *    **どの道具でも**窓が閉じる、別のゲームを開く、一時停止、光の会話が始まる、で消える。リセットとステートの読み込みでは消えない。
+ *  - 答え（上から順に見る）：TOOL_LIGHT_E_FORMAT（ms がおかしい）、TOOL_LIGHT_E_NO_GAME、
+ *    TOOL_LIGHT_E_NO_IR（カラーモードではない、コアに emu_set_ir がない。talk_light が使えないコアでも、これがあれば使える）、
+ *    TOOL_LIGHT_E_BUSY（一時停止、2P リンク、ほかの会話）、TOOL_OK。
  */
 #ifndef MUSASHI_TOOL_PLUGIN_H
 #define MUSASHI_TOOL_PLUGIN_H
@@ -189,6 +204,7 @@ typedef struct ToolHost {
     int32_t   (*talk_light)(const ToolTalk *talk);   /* 上の説明。TOOL_TALK_* か TOOL_LIGHT_E_* を返す */
     void      (*cancel_light)(void);                 /* 構えと HOLD をやめる。どのスレッドからでもよい */
     int32_t   (*list_games)(ToolGame *out, int32_t max, int32_t *more); /* 上の説明 */
+    int32_t   (*remote_light)(uint32_t ms);          /* 上の説明。TOOL_OK か TOOL_LIGHT_E_* を返す */
 } ToolHost;
 
 #ifdef __cplusplus

@@ -34,7 +34,7 @@ type toolInfoC struct {
 // toolHostC is the C ToolHost layout (sdk/tool_plugin.h):
 // structSize(4) + language(4) + window(8) + dumperPort(8) +
 // send_kiss_mail_letter(8) + take_kiss_mail_letter(8) + talk_light(8) +
-// cancel_light(8) + list_games(8) = 64 bytes.
+// cancel_light(8) + list_games(8) + remote_light(8) = 72 bytes.
 type toolHostC struct {
 	structSize uint32
 	language   uint32
@@ -45,6 +45,7 @@ type toolHostC struct {
 	talkLight  uintptr
 	stopLight  uintptr
 	listGames  uintptr
+	remote     uintptr
 }
 
 // toolCode is an int32 answer in a C return register.
@@ -137,6 +138,7 @@ func toolOpenWindow(t *toolPlugin) {
 		talkLight:  toolTalkLight(),
 		stopLight:  toolCancelLight(),
 		listGames:  toolListGames(),
+		remote:     toolRemoteLight(),
 	}
 	t.host.structSize = uint32(unsafe.Sizeof(*t.host))
 	if app.cfg.Lang == 1 {
@@ -150,6 +152,7 @@ func toolOpenWindow(t *toolPlugin) {
 		logf("tool: %s opened (%s)", t.name, t.version)
 		r, _, _ := t.openProc.Call(uintptr(unsafe.Pointer(t.host)))
 		lights.cancel() // a window that is gone must not hold the game
+		remote.off()
 		logf("tool: %s closed (%d)", t.name, int32(r))
 	}()
 }
