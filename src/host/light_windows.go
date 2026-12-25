@@ -119,6 +119,7 @@ func remoteTick() {
 		remote.off()
 		tape.clear()
 	}
+	tape.can.Store(app.core != nil && app.core.Has("emu_cgb_ir_run"))
 	if remote.tick(remoteReady(app.core), time.Now(), setIR) {
 		tape.clear() // the held light covers it, or the game cannot take it now
 	}
@@ -130,7 +131,7 @@ var tape remoteTape
 // tapeFrame runs one frame in place of emu_run_frame when the tape has
 // a light in it.
 func tapeFrame(p *Plugin) bool {
-	if remote.lit || !p.Has("emu_cgb_ir_run") {
+	if remote.lit || !tape.can.Load() {
 		return false
 	}
 	return tape.frame(setIR, func(maxT int) int {
@@ -155,11 +156,7 @@ var toolRemoteBursts = sync.OnceValue(func() uintptr {
 			}
 			in[i] = burst{b.at, b.length}
 		}
-		c := remote.code.Load()
-		if c == 0 {
-			tape.put(in)
-		}
-		return toolCode(c)
+		return toolCode(tape.take(remote.code.Load(), in))
 	})
 })
 
@@ -257,6 +254,7 @@ var toolTalkLight = sync.OnceValue(func() uintptr {
 var toolCancelLight = sync.OnceValue(func() uintptr {
 	return syscall.NewCallback(func() uintptr {
 		lights.cancel()
+		tape.clear() // up to 0.2 s of light still waits there
 		return 0
 	})
 })

@@ -2,6 +2,7 @@ package main
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,7 +29,8 @@ type tapeSpan struct{ from, to int64 } // T-cycles of the tape's clock
 type remoteTape struct {
 	mu  sync.Mutex
 	in  []burst
-	bad bool // the tape was cleared: forget the spacing
+	bad bool        // the tape was cleared: forget the spacing
+	can atomic.Bool // the core can run a part of a frame (emu_cgb_ir_run)
 
 	// main thread only
 	clock  int64 // T-cycles played so far
@@ -40,6 +42,18 @@ type remoteTape struct {
 }
 
 func usToT(us int64) int64 { return us * lightHz / 1000000 }
+
+// take answers a tool: ready is the answer remote_light would give. A
+// core that has emu_set_ir only can be lit, but not played to.
+func (p *remoteTape) take(ready int32, b []burst) int32 {
+	if ready == 0 && !p.can.Load() {
+		return lightNoIR
+	}
+	if ready == 0 {
+		p.put(b)
+	}
+	return ready
+}
 
 // put is called on a thread of the tool.
 func (p *remoteTape) put(b []burst) {

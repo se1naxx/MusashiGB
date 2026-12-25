@@ -64,6 +64,29 @@ func TestTapeKeepsTheSpacing(t *testing.T) {
 	}
 }
 
+func TestTapeTake(t *testing.T) {
+	p, b := &remoteTape{}, []burst{{0, 9000}}
+	if c := p.take(0, b); c != lightNoIR || len(p.in) != 0 {
+		t.Fatalf("a core that cannot play: %d, %d kept", c, len(p.in))
+	}
+	if c := p.take(lightNoGame, b); c != lightNoGame || len(p.in) != 0 {
+		t.Fatalf("no game: %d, %d kept", c, len(p.in))
+	}
+	p.can.Store(true)
+	if c := p.take(lightBusy, b); c != lightBusy || len(p.in) != 0 {
+		t.Fatalf("busy: %d, %d kept", c, len(p.in))
+	}
+	if c := p.take(0, b); c != 0 || len(p.in) != 1 {
+		t.Fatalf("ready: %d, %d kept", c, len(p.in))
+	}
+	for i := 0; i < tapeKeep; i++ { // the oldest goes first
+		p.take(0, []burst{{uint32(i + 1), 1}})
+	}
+	if len(p.in) != tapeKeep || p.in[0].at != 1 {
+		t.Fatalf("%d kept, the first at %d", len(p.in), p.in[0].at)
+	}
+}
+
 func TestTapeLateRestAndClear(t *testing.T) {
 	p, g := &remoteTape{}, &tapeGame{}
 	p.put([]burst{{1000, 9000}})
