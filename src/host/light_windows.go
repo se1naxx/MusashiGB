@@ -98,20 +98,27 @@ func lightTick() {
 	lights.tick(lightGame, time.Now())
 }
 
+// remoteReady tells whether the running game can take the light of a
+// remote. It needs less from the core than a talk does (lightReady).
+func remoteReady(p *Plugin) int32 {
+	switch {
+	case p == nil:
+		return lightNoGame
+	case !p.Has("emu_set_ir") || !p.Has("emu_is_color") || p.Call("emu_is_color") == 0:
+		return lightNoIR
+	case app.p2 != nil || app.paused || atomic.LoadInt32(lights.busy) != 0:
+		return lightBusy
+	}
+	return 0
+}
+
 // remoteTick runs right after lightTick.
 func remoteTick() {
-	ready := lightReady(app.core, lightCGB)
-	switch {
-	case ready == 0 && !app.core.Has("emu_set_ir"):
-		ready = lightNoIR
-	case ready == 0 && atomic.LoadInt32(lights.busy) != 0:
-		ready = lightBusy
-	}
 	if app.romPath != remoteROM { // the light belongs to the game it was meant for
 		remoteROM = app.romPath
 		remote.off()
 	}
-	remote.tick(ready, time.Now(), setIR)
+	remote.tick(remoteReady(app.core), time.Now(), setIR)
 }
 
 var remoteROM string // main thread only

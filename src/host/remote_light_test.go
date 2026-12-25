@@ -9,15 +9,14 @@ func TestRemoteLight(t *testing.T) {
 	r := &remoteLight{}
 	r.code.Store(lightNoGame)
 	at := func(ms int) time.Time { return time.UnixMilli(int64(1000000 + ms)) }
-	light, calls := false, 0
-	set := func(on bool) { light = on; calls++ }
+	light := false // what the core holds
+	set := func(on bool) { light = on }
 
 	if c := r.shine(300, at(0)); c != lightNoGame {
 		t.Fatalf("before a game: %d", c)
 	}
-	r.tick(0, at(0), set)
-	if calls != 0 {
-		t.Fatal("the core was called with nothing to say")
+	if r.tick(0, at(0), set); light {
+		t.Fatal("lit with nothing to say")
 	}
 	for _, ms := range []uint32{0, remoteMax + 1} {
 		if c := r.shine(ms, at(0)); c != lightFormat {
@@ -39,10 +38,9 @@ func TestRemoteLight(t *testing.T) {
 			t.Fatalf("at %d ms: %v", s.ms, light)
 		}
 	}
-	if n := calls; true {
-		if r.tick(0, at(700), set); calls != n {
-			t.Fatal("the core is called while dark")
-		}
+	light = true // a state saved while lit is loaded
+	if r.tick(0, at(700), set); light {
+		t.Fatal("the loaded light stays on")
 	}
 
 	// The key and the tool: one ends, the other still shines.
