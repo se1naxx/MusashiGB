@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -96,6 +97,31 @@ func lightTick() {
 	}
 	lights.tick(lightGame, time.Now())
 }
+
+// remoteTick runs right after lightTick.
+func remoteTick() {
+	ready := lightReady(app.core, lightCGB)
+	switch {
+	case ready == 0 && !app.core.Has("emu_set_ir"):
+		ready = lightNoIR
+	case ready == 0 && atomic.LoadInt32(lights.busy) != 0:
+		ready = lightBusy
+	}
+	if app.romPath != remoteROM { // the light belongs to the game it was meant for
+		remoteROM = app.romPath
+		remote.off()
+	}
+	remote.tick(ready, time.Now(), setIR)
+}
+
+var remoteROM string // main thread only
+
+// ToolHost.remote_light. It runs on a thread of the tool and does not wait.
+var toolRemoteLight = sync.OnceValue(func() uintptr {
+	return syscall.NewCallback(func(ms uintptr) uintptr {
+		return toolCode(remote.shine(uint32(ms), time.Now()))
+	})
+})
 
 // ToolTalk and ToolLight in C (sdk/tool_plugin.h).
 type toolTalkC struct {
