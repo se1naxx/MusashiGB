@@ -1,6 +1,22 @@
 package main
 
-import "os"
+import (
+	"errors"
+	"io/fs"
+	"os"
+)
+
+// readSave reads a battery save. No file is a new game: nil, nil. A file
+// that is there but cannot be read (locked by another program, no
+// permission, a cloud file that is not here) is an error: starting the
+// game without it would end with an empty save written over it.
+func readSave(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
+}
 
 // writeFileAtomic writes data to path via path+".tmp" then rename,
 // so a crash mid-write leaves the old file whole (dedup trial
@@ -28,3 +44,20 @@ func writeFileAtomic(path string, data []byte) error {
 func clampInt(v, lo, hi int) int {
 	return min(max(v, lo), hi)
 }
+
+// What the player reads when a save is in danger: what happened, whether
+// the save is safe, and what to do next.
+const (
+	saveTextUnreadable = "セーブのファイルを読めなかったので、ゲームを開くのをやめました。\n" +
+		"このまま始めると、空のセーブで上書きしてしまうためです。\n\n" +
+		"少し待つか、ほかのソフト（ウイルス対策、OneDrive など）を確かめてから、もう一度開いてください。\n\n"
+	saveTextUnwritten = "ゲームのセーブを、ファイルに書けませんでした。\n" +
+		"このまま閉じると、続きが消えます。\n\n" +
+		"ゲームは開いたままにして、次を確かめてください。\n" +
+		"・ディスクがいっぱいではないか\n" +
+		"・ムサシを Program Files など、書けない場所に置いていないか\n" +
+		"・ほかのソフトがファイルを使っていないか\n\n" +
+		"直れば、ムサシが自動でもう一度書きます。\n\n"
+	saveTextClose = "ゲームのセーブを、まだファイルに書けていません。\n" +
+		"このまま閉じると、続きが消えます。\n\nそれでも閉じますか？"
+)

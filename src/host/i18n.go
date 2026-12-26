@@ -42,6 +42,12 @@ func setLanguage(l int) {
 }
 
 var trEN = map[string]string{
+	// a save in danger (fileutil.go)
+	saveTextUnreadable: "The save file could not be read, so the game was not opened.\nStarting without it would write an empty save over it.\n\nWait a moment, or check other programs (antivirus, OneDrive), then open the game again.\n\n",
+	saveTextUnwritten:  "The game's save could not be written to its file.\nIf you close now, your progress is lost.\n\nLeave the game open and check:\n- Is the disk full?\n- Is MusashiGB in a folder that cannot be written, such as Program Files?\n- Is another program using the file?\n\nMusashiGB tries again by itself.\n\n",
+	saveTextClose:      "The game's save is still not written to its file.\nIf you close now, your progress is lost.\n\nClose anyway?",
+	"セーブを書けました":        "The save is written now",
+
 	// letters from tools (Hotaru)
 	"赤外線の手紙をゲームに渡しました":       "Handed the infrared letter to the game",
 	"赤外線の手紙をゲームから受け取りました":    "Received the infrared letter from the game",

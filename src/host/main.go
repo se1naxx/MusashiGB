@@ -1021,7 +1021,18 @@ func loadROM(path string) {
 		logf("save lock %s: %v (continuing unlocked)", newSave, err)
 		lock = nil
 	}
+	if !saveSafeToClose() {
+		lock.Release()
+		return
+	}
 	closeROM()
+	// After closeROM: opening the same game again must read what it wrote.
+	save, err := readSave(newSave)
+	if err != nil {
+		lock.Release()
+		saveUnreadable(newSave, err)
+		return
+	}
 	setOption(p, "force_dmg", app.cfg.ForceDMG)
 	setOption(p, "boot_anim", app.cfg.BootAnim)
 	setOptionInt(p, "hardware", app.cfg.Hardware)
@@ -1090,7 +1101,7 @@ func loadROM(path string) {
 	applyPalette()
 	applySGBBorderMode()
 	// battery save
-	loadSRAMFrom(p, savePath())
+	giveSRAM(p, save)
 	if needsExt {
 		showOSD(fmt.Sprintf(L("このカートリッジ（種類 $%02X）は拡張が必要です"), cartType))
 	} else if p.Has("emu_is_color") && p.Call("emu_is_color") != 0 {
@@ -1136,16 +1147,33 @@ func statePath(slot int) string {
 	return filepath.Join(app.exeDir, "states", fmt.Sprintf("%s.st%d", app.romBase, slot))
 }
 
-// loadSRAMFrom / writeSRAMTo are the 1P/2P-shared battery-save
-// paths (dedup trial 2026-12-21). Silent on every failure, as
-// before: no save file, empty file, or no SRAM is not an error.
-func loadSRAMFrom(p *Plugin, path string) {
-	if n := p.Call("emu_sram_size"); n > 0 {
-		if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
-			p.Call("emu_sram_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
-		}
+// giveSRAM hands a save from readSave to a core. No save, an empty one,
+// or a cartridge without SRAM is not an error.
+func giveSRAM(p *Plugin, b []byte) {
+	if len(b) > 0 && p.Call("emu_sram_size") > 0 {
+		p.Call("emu_sram_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
 	}
 }
+
+// saveUnreadable tells that a save exists but could not be read.
+func saveUnreadable(path string, err error) {
+	logf("save read failed, not opening: %s: %v", path, err)
+	msgBox(app.hwnd, L(saveTextUnreadable)+path+"\n"+err.Error(), appName, MB_ICONERROR)
+}
+
+// saveSafeToClose writes the save once more if the last write failed, and
+// asks when it still cannot be written.
+func saveSafeToClose() bool {
+	if len(saveFailed) == 0 || app.core == nil {
+		return true
+	}
+	writeSRAM()
+	writeSRAM2()
+	return len(saveFailed) == 0 || msgBoxYesNo(app.hwnd, L(saveTextClose), appName)
+}
+
+// saveFailed: the saves whose last write failed (main thread only).
+var saveFailed = map[string]bool{}
 
 func writeSRAMTo(p *Plugin, path string) {
 	n := p.Call("emu_sram_size")
@@ -1158,6 +1186,14 @@ func writeSRAMTo(p *Plugin, path string) {
 	}
 	if err := writeFileAtomic(path, buf); err != nil {
 		logf("save write failed: %s: %v (.tmp kept)", path, err)
+		if !saveFailed[path] {
+			saveFailed[path] = true // before the box: once, not every 3 s
+			msgBox(app.hwnd, L(saveTextUnwritten)+path+"\n"+err.Error(), appName, MB_ICONERROR)
+		}
+	} else if saveFailed[path] {
+		delete(saveFailed, path)
+		logf("save write works again: %s", path)
+		showOSD(L("セーブを書けました"))
 	}
 }
 
@@ -1188,6 +1224,7 @@ func closeROM() {
 	}
 	stopLink()
 	writeSRAM()
+	clear(saveFailed)
 	detachCartExt(app.core) // the extension's sram_save ran above; now detach
 	app.cartExt = nil
 	filterCloseAll() // plugin filters: free the sessions for this game
@@ -1842,9 +1879,13 @@ func command(id int) {
 		stopLink()
 		showOSD(L("通信プレイを終了しました"))
 	case id == idClose:
-		closeROM()
+		if saveSafeToClose() {
+			closeROM()
+		}
 	case id == idExit:
-		pDestroyWindow.Call(app.hwnd)
+		if saveSafeToClose() {
+			pDestroyWindow.Call(app.hwnd)
+		}
 	case id == idOpenRomDir:
 		// fix33: make sure roms/ exists before opening it in
 		// Explorer, so the folder opens even on a fresh install.
@@ -2209,6 +2250,10 @@ func wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		pEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		draw()
 		return 0
+	case WM_CLOSE:
+		if !saveSafeToClose() {
+			return 0
+		}
 	case WM_DESTROY:
 		pPostQuitMessage.Call(0)
 		return 0
@@ -2515,7 +2560,7 @@ func emulateFrame(fast bool) {
 		draw()
 		if time.Since(app.sramTimer) > 3*time.Second {
 			app.sramTimer = time.Now()
-			if p.Call("emu_sram_dirty") != 0 {
+			if p.Call("emu_sram_dirty") != 0 || len(saveFailed) > 0 {
 				writeSRAM()
 			}
 		}
