@@ -315,6 +315,7 @@ func main() {
 	pTimeBeginPeriod.Call(1)
 
 	var errs []string
+	startupMeterBegin(filepath.Join(app.exeDir, "plugins"))
 	app.plugins, errs = loadPlugins(filepath.Join(app.exeDir, "plugins"))
 	app.pluginErrs = errs
 	for _, p := range app.plugins {
@@ -410,6 +411,7 @@ func main() {
 	}
 
 	createWindow()
+	startupMeterEnd()
 	ps4Init(app.hwnd)
 	// Unified controller selection (v0.7.0): migrate a pre-v0.7.0
 	// config (XInput indices + PS4 toggle) to name-based assignments,
