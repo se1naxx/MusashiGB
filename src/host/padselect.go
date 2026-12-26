@@ -815,6 +815,7 @@ func openPadSettingsWindow(player int) {
 	app.padSeatLabel = makeCtlFont(hwnd, "STATIC", u16(""), WS_CHILD|WS_VISIBLE, 12, 10, 536, 20, 0, font)
 	makeCtlFont(hwnd, "STATIC", u16(L("使用機器:")), WS_CHILD|WS_VISIBLE, 12, 38, 72, 20, 0, font)
 	app.padDevCombo = makeCtlFont(hwnd, "COMBOBOX", nil, WS_CHILD|WS_VISIBLE|WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL, 86, 34, 380, 150, idPadDevCombo, font)
+	sendMsg(app.padDevCombo, 0x0160, 560, 0) // CB_SETDROPPEDWIDTH: long names, and whose they are
 	makeCtlFont(hwnd, "BUTTON", u16(L("更新")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 476, 34, 72, 24, idPadRefresh, font)
 	app.padHint = makeCtlFont(hwnd, "STATIC", u16(L("機器を選ぶとこのプレイヤーに割り当てられます")), WS_CHILD|WS_VISIBLE, 12, 64, 536, 20, 0, font)
 	// The picture is painted by padPaint left of the rows. Its buttons

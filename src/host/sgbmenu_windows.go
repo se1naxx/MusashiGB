@@ -87,9 +87,12 @@ func sgbExtraKeys() uint32 {
 			k |= sgbExtra(m, func(s int) bool { return ps4MapSourceActive(s, st) })
 		}
 	case padDirectInput:
-		id, ok := joyIDForName(d.name)
-		if !ok {
-			id = d.index
+		// Several pads can have the same name; those go by number.
+		id := d.index
+		if kind, name, _ := parsePadID(d.id); kind == "dinput" {
+			if n, ok := joyIDForName(name); ok {
+				id = n
+			}
 		}
 		if b, pov, x, y, ok := joyReadRaw(id); ok {
 			k |= sgbExtra(m, func(s int) bool { return padMapSourceActive(s, b, pov, x, y) })
