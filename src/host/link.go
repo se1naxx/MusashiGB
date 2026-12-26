@@ -4,7 +4,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -193,6 +192,16 @@ func startLink() {
 	updateTitle()
 }
 
+// linkSafeToStop asks before the link play ends with a 2P save that
+// cannot be written: 2P's game is gone after that.
+func linkSafeToStop() bool {
+	if app.p2 == nil {
+		return true
+	}
+	writeSRAM2()
+	return !saveFailed[p2SavePath()] || msgBoxYesNo(app.hwnd, L(saveTextLinkStop), appName)
+}
+
 func stopLink() {
 	p := app.p2
 	if p == nil {
@@ -200,6 +209,7 @@ func stopLink() {
 	}
 	writeSRAM2()
 	delete(saveFailed, p2SavePath())
+	delete(loadedSRAM, p2SavePath())
 	detachCartExt(p.core)          // the extension's sram_save ran above; now detach
 	p.filterSess.filterSessClose() // filter plugin: free the 2P screen's session
 	if p.saveLock != nil {
@@ -359,35 +369,6 @@ func emulateLinked(fast bool) {
 	}
 	// MBC5 rumble -> 1P DS4 vibration (USB only, v0.7.9); 1P is c1.
 	rumbleTick()
-}
-
-func linkStateSuffix() string { return ".2p" }
-
-func saveState2(slot int) error {
-	buf, fail := coreStateBytes(app.p2.core)
-	if fail != "" {
-		return fmt.Errorf("%s", fail)
-	}
-	return os.WriteFile(statePath(slot)+linkStateSuffix(), buf, 0644)
-}
-
-func loadState2(slot int) (loaded, refused, converted bool) {
-	p := app.p2
-	b, err := os.ReadFile(statePath(slot) + linkStateSuffix())
-	if err != nil || len(b) == 0 {
-		return false, false, false
-	}
-	// Same guard as loadState (1P): a state saved with a cartridge
-	// extension cannot be loaded without it. Known older formats are
-	// converted by the core, as on the 1P side.
-	if mbc, ok := stateMBC(b, p.core.Call("emu_state_size")); ok && mbc == cartMBCExternal && p.cartExt == nil {
-		logf("load state 2P slot %d refused: state needs a cartridge extension (mbc=7), none attached", slot)
-		return false, true, false
-	}
-	if p.core.Call("emu_state_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b))) == 0 {
-		return false, false, false
-	}
-	return true, false, isOldStateSize(len(b))
 }
 
 // pickROM shows the open dialog and returns the chosen path ("" if cancelled).
