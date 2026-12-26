@@ -245,7 +245,7 @@ func applyCartMapFile(core cartCore, romPath string) string {
 const cartMBCExternal = 7
 
 // stateMBCOffset is the byte offset of g.mbc in a state file. A state
-// file is the raw GB struct (274904 bytes; emu_state_save memcpy's the
+// file starts with the raw GB struct (274904 bytes; emu_state_save memcpy's the
 // whole struct), and offsetof(GB, mbc) in src/core/gb.c is 141920
 // (verified with a C probe, 2026-12-05). The offset is stable as long
 // as no field is added before mbc in the struct — new core fields are
@@ -259,9 +259,10 @@ const stateMagic = 0x53424754
 
 // oldStateSizes are the save-state sizes of older formats that the
 // core converts on load (see convertOldState in src/core/gb.c):
-// 274840 = v0.8.8, 274888 = 0.8.9a candidate. g.mbc sits before the
-// APU channel array, so its offset is the same in all three layouts.
-var oldStateSizes = map[int]bool{274840: true, 274888: true}
+// 274840 = v0.8.8, 274888 = 0.8.9a candidate, 274904 = up to 0.9, before
+// the SGB part was added at the end. g.mbc sits before the APU channel
+// array, so its offset is the same in all layouts.
+var oldStateSizes = map[int]bool{274840: true, 274888: true, 274904: true}
 
 func isOldStateSize(n int) bool { return oldStateSizes[n] }
 
