@@ -1288,7 +1288,7 @@ func loadState() {
 	// an unknown format: say so plainly instead of the generic
 	// load-failure OSD, so the reason is not a mystery.
 	want := int(p.Call("emu_state_size"))
-	converted := isOldStateSize(len(b))
+	converted := len(b) != want && isOldStateSize(len(b)) // an older core DLL may still use an old size itself
 	if want > 0 && len(b) != want && !converted {
 		logf("load state slot %d refused: state size %d, current format %d (unknown format)", app.cfg.Slot, len(b), want)
 		msgBox(app.hwnd, L("このステートは対応していない形式のため読み込めません。\n別のソフトのステートか、壊れている可能性があります。"), L("ステートの読み込み"), MB_ICONERROR)
