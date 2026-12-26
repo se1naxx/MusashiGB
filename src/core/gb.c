@@ -5818,7 +5818,7 @@ static int stateSane(const GB *s) {
     if (!in(s->cgb, 0, 1) || !in(s->dbl, 0, 1) || !in(s->vbk, 0, 1) || !in(s->svbk, 0, 7)) return 0;
     if (!in(s->bootMode, 0, 2) || s->stopLcdRow > 145 || s->tama5_reg > 15) return 0;
     if (s->lo > sizeof rom - 0x4000 || s->hi > sizeof rom - 0x4000) return 0;
-    if (!in(s->ramSize, 0, s->mbc == MBC_EXT ? big : (int)sizeof s->ram) || !in(s->romBanks, 0, sizeof rom / 0x4000) || !in(s->mbc, 0, 255)) return 0;
+    if (!in(s->ramSize, 0, s->mbc == MBC_EXT && cartExt ? big : (int)sizeof s->ram) || !in(s->romBanks, 0, sizeof rom / 0x4000) || !in(s->mbc, 0, 255)) return 0;
     if (!in(s->bank1, 0, 0x1FF) || !in(s->bank2, 0, 0x1FF) || !in(s->romBank, 0, 0xFFFF) || !in(s->ramBank, 0, 0xFF)) return 0;
     if (s->ly > 153 || !in(s->mode, 0, 3) || !in(s->dot, 0, 456)) return 0;
     if (!in(s->lcdX, -big, big) || !in(s->bgH, 0, 8) || !in(s->bgN, 0, 8 - s->bgH) || !in(s->faddr, 0, 0x1FFF)) return 0;

@@ -110,6 +110,15 @@ int main(int argc, char **argv) {
     uint32_t seed = argc > 2 ? (uint32_t)strtoul(argv[2], 0, 0) : 1;
     long loaded = 0;
     signal(SIGALRM, late);
+    /* A state of an extension cartridge, larger than the core's own save
+       memory, and no extension attached (found by Muse). */
+    rs = 1;
+    emu_load_rom(cart, makeCart());
+    emu_state_save(state, sizeof state);
+    int mbc = MBC_EXT, big = 0x40000;
+    memcpy(state + offsetof(GB, mbc), &mbc, sizeof mbc);
+    memcpy(state + offsetof(GB, ramSize), &big, sizeof big);
+    if (emu_state_load(state, sizeof state)) { fprintf(stderr, "extension state taken without its extension\n"); return 5; }
     for (int i = 0; i < rounds; i++) {
         now_ = seed + (uint32_t)i;
         if (getenv("MEAN_VERBOSE")) fprintf(stderr, "seed %u\n", now_);
