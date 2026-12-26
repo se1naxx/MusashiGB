@@ -20,6 +20,7 @@ type toolSys struct {
 
 	videoWatch, videoNext uintptr // callbacks, made once (videoCallbacks)
 	turboSet, turboState  uintptr // likewise (turboCallbacks)
+	earSet, earState      uintptr // likewise (earCallbacks)
 }
 
 // toolInfoC is the C ToolInfo layout (sdk/tool_plugin.h):
@@ -39,7 +40,7 @@ type toolInfoC struct {
 // send_kiss_mail_letter(8) + take_kiss_mail_letter(8) + talk_light(8) +
 // cancel_light(8) + list_games(8) + remote_light(8) +
 // remote_bursts(8) + video_watch(8) + video_next(8) + set_turbo(8) +
-// turbo_state(8) = 112 bytes.
+// turbo_state(8) + set_ear_guard(8) + ear_guard_state(8) = 128 bytes.
 type toolHostC struct {
 	structSize uint32
 	language   uint32
@@ -56,6 +57,8 @@ type toolHostC struct {
 	videoNext  uintptr
 	setTurbo   uintptr
 	turboState uintptr
+	setEar     uintptr
+	earState   uintptr
 }
 
 // toolCode is an int32 answer in a C return register.
@@ -153,6 +156,7 @@ func toolOpenWindow(t *toolPlugin) {
 	}
 	t.host.videoWatch, t.host.videoNext = t.videoCallbacks()
 	t.host.setTurbo, t.host.turboState = t.turboCallbacks()
+	t.host.setEar, t.host.earState = t.earCallbacks()
 	t.host.structSize = uint32(unsafe.Sizeof(*t.host))
 	if app.cfg.Lang == 1 {
 		t.host.language = 1
@@ -168,6 +172,7 @@ func toolOpenWindow(t *toolPlugin) {
 		remote.off()
 		tape.clear()
 		turbo.stop(t)
+		ears.stop(t)
 		videos.stop(t) // and nothing of the picture stays behind
 		logf("tool: %s closed (%d)", t.name, int32(r))
 	}()
