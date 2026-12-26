@@ -36,9 +36,8 @@ const (
 
 type earGuard struct {
 	mu    sync.Mutex
-	owner *toolPlugin
-	on    bool
-	line  float64 // the highest sample that may come out
+	owner *toolPlugin // the tool whose guard is on
+	line  float64     // the highest sample that may come out
 
 	wait [earLook][2]float64 // sound on its way out
 	gain [earLook]float64    // the last gains, for the average
@@ -47,22 +46,30 @@ type earGuard struct {
 	now  float64
 	hold int
 
+	// Turning on goes from the live sound to the waiting one, and turning
+	// off goes back, both through a short fade and not a jump. fade counts
+	// the samples of that; it is at the end when nothing is going on.
+	fade    int
+	leaving bool
+
 	in, out int     // loudest sample since the last look
-	low     float64 // lowest gain since the last look
+	low     float64 // lowest gain since the last look, 0 before the first
 }
 
-var ears earGuard
+const earFade = 2 * earLook
+
+var ears = earGuard{fade: earFade}
 
 var earUp = math.Pow(10, earRise/20/audioHz)
 
 // set is ToolHost.set_ear_guard, called on the tool's thread. line is in
-// tenths of a dB.
+// tenths of a dB. A tool holds the guard only while its guard is on.
 func (g *earGuard) set(t *toolPlugin, on bool, line int32) int32 {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !on {
-		if g.owner == t {
-			g.on = false
+		if g.owner == t && t != nil {
+			g.owner, g.leaving, g.fade = nil, true, 0
 		}
 		return 0
 	}
@@ -72,12 +79,9 @@ func (g *earGuard) set(t *toolPlugin, on bool, line int32) int32 {
 	if g.owner != nil && g.owner != t {
 		return earOwned
 	}
-	if g.owner == nil {
-		g.take(t)
-	}
 	g.line = 32767 * math.Pow(10, float64(line)/200)
-	if !g.on {
-		g.on = true
+	if g.owner == nil {
+		g.owner, g.leaving, g.fade = t, false, 0
 		g.wait, g.at, g.now, g.hold = [earLook][2]float64{}, 0, 1, 0
 		for i := range g.gain {
 			g.gain[i] = 1
@@ -88,36 +92,24 @@ func (g *earGuard) set(t *toolPlugin, on bool, line int32) int32 {
 }
 
 // state is ToolHost.ear_guard_state: the loudest sound before and after
-// the guard and how far the volume was turned down, since the last call,
-// in tenths of a dB. The first tool that asks holds the guard.
+// the guard and how far the volume was really turned down, since the last
+// call, in tenths of a dB. Asking does not hold the guard.
 func (g *earGuard) state(t *toolPlugin) (in, out, down int32, code int32) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.owner != nil && g.owner != t {
 		return earSilence, earSilence, 0, earOwned
 	}
-	if g.owner == nil {
-		g.take(t)
-	}
 	in, out = earDB(float64(g.in)/32767), earDB(float64(g.out)/32767)
-	if g.on {
+	if g.low > 0 {
 		down = -earDB(g.low)
 	}
 	g.in, g.out, g.low = 0, 0, 1
 	return in, out, down, 0
 }
 
-// take needs the lock.
-func (g *earGuard) take(t *toolPlugin) { g.owner, g.in, g.out, g.low = t, 0, 0, 1 }
-
 // stop is for a tool whose window has closed.
-func (g *earGuard) stop(t *toolPlugin) {
-	g.mu.Lock()
-	if g.owner == t {
-		g.owner, g.on = nil, false
-	}
-	g.mu.Unlock()
-}
+func (g *earGuard) stop(t *toolPlugin) { g.set(t, false, 0) }
 
 func earDB(v float64) int32 {
 	if v <= 0 {
@@ -130,14 +122,14 @@ func earDB(v float64) int32 {
 func (g *earGuard) sound(s []int16) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.owner == nil {
-		return
+	if g.low == 0 {
+		g.low = 1
 	}
 	for i := 0; i+1 < len(s); i += 2 {
 		l, r := int(s[i]), int(s[i+1])
 		peak := max(l, -l, r, -r)
 		g.in = max(g.in, peak)
-		if !g.on {
+		if g.owner == nil && !(g.leaving && g.fade < earFade) {
 			g.out = max(g.out, peak)
 			continue
 		}
@@ -154,7 +146,6 @@ func (g *earGuard) sound(s []int16) {
 		default:
 			g.now = min(need, g.now*earUp)
 		}
-		g.low = min(g.low, g.now)
 		g.sum += g.now - g.gain[g.at]
 		g.gain[g.at] = g.now
 		old := g.wait[g.at]
@@ -166,6 +157,19 @@ func (g *earGuard) sound(s []int16) {
 			}
 		}
 		k := min(1, g.sum/earLook)
+		live := [2]float64{float64(l), float64(r)}
+		if g.fade < earFade {
+			// First half: what was heard goes down to nothing. Second
+			// half: the other one comes up.
+			first := g.fade < earLook
+			f := math.Abs(float64(g.fade-earLook)) / earLook
+			g.fade++
+			if first != g.leaving { // the live sound, held to the line too
+				old, k = live, g.now
+			}
+			old[0], old[1] = old[0]*f, old[1]*f
+		}
+		g.low = min(g.low, k)
 		l, r = int(old[0]*k), int(old[1]*k)
 		g.out = max(g.out, l, -l, r, -r)
 		s[i], s[i+1] = int16(l), int16(r)
