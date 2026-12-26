@@ -1326,7 +1326,7 @@ func loadState() {
 				return
 			}
 			sides = append(sides, coreStateSide(app.p2.core, p2SavePath(), b2))
-			converted2 = isOldStateSize(len(b2))
+			converted2 = len(b2) != want && isOldStateSize(len(b2)) // both players run the same core
 		}
 	}
 	if app.p2 != nil {
