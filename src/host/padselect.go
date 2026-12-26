@@ -811,27 +811,28 @@ func openPadSettingsWindow(player int) {
 		return
 	}
 	app.padWin = hwnd
-	app.padSeatLabel = makeCtl(hwnd, "STATIC", u16(""), WS_CHILD|WS_VISIBLE, 12, 10, 536, 16, 0)
-	makeCtl(hwnd, "STATIC", u16(L("使用機器:")), WS_CHILD|WS_VISIBLE, 12, 38, 70, 16, 0)
-	app.padDevCombo = makeCtl(hwnd, "COMBOBOX", nil, WS_CHILD|WS_VISIBLE|WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL, 86, 34, 380, 150, idPadDevCombo)
-	makeCtl(hwnd, "BUTTON", u16(L("更新")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 476, 34, 72, 24, idPadRefresh)
-	app.padHint = makeCtl(hwnd, "STATIC", u16(L("機器を選ぶとこのプレイヤーに割り当てられます")), WS_CHILD|WS_VISIBLE, 12, 64, 536, 16, 0)
+	font := padDlgFont()
+	app.padSeatLabel = makeCtlFont(hwnd, "STATIC", u16(""), WS_CHILD|WS_VISIBLE, 12, 10, 536, 20, 0, font)
+	makeCtlFont(hwnd, "STATIC", u16(L("使用機器:")), WS_CHILD|WS_VISIBLE, 12, 38, 72, 20, 0, font)
+	app.padDevCombo = makeCtlFont(hwnd, "COMBOBOX", nil, WS_CHILD|WS_VISIBLE|WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL, 86, 34, 380, 150, idPadDevCombo, font)
+	makeCtlFont(hwnd, "BUTTON", u16(L("更新")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 476, 34, 72, 24, idPadRefresh, font)
+	app.padHint = makeCtlFont(hwnd, "STATIC", u16(L("機器を選ぶとこのプレイヤーに割り当てられます")), WS_CHILD|WS_VISIBLE, 12, 64, 536, 20, 0, font)
 	// The picture is painted by padPaint left of the rows. Its buttons
 	// do the same as the buttons of the rows.
 	for r := range app.padFuncButtons {
 		x, y := 266, padPicY+r*31
-		makeCtl(hwnd, "STATIC", u16(padRowName(r)), WS_CHILD|WS_VISIBLE, x, y+4, 60, 16, 0)
+		app.padRowLabels[r] = makeCtlFont(hwnd, "STATIC", u16(padRowName(r)), WS_CHILD|WS_VISIBLE, x, y+5, 60, 18, 0, font)
 		// A button (not a select box): its text is the assigned
 		// source, and clicking it starts waiting for a pad button
 		// press. A select box would show a dropdown arrow and
 		// technical names ("ボタン 2") that say nothing about which
 		// physical button that is.
-		app.padFuncButtons[r] = makeCtl(hwnd, "BUTTON", nil, WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, x+62, y, 220, 26, idPadFuncBase+r)
+		app.padFuncButtons[r] = makeCtlFont(hwnd, "BUTTON", nil, WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, x+62, y, 220, 26, idPadFuncBase+r, font)
 	}
-	makeCtl(hwnd, "STATIC", u16(L("L・R・X・Y は SGB・SGB2 専用です")), WS_CHILD|WS_VISIBLE, 266, 464, 282, 16, 0)
-	app.padStatusLabel = makeCtl(hwnd, "STATIC", u16(""), WS_CHILD|WS_VISIBLE, 12, 490, 536, 16, 0)
-	makeCtl(hwnd, "BUTTON", u16(L("キーボード設定...")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 12, 526, 150, 26, idPadKeyBind)
-	makeCtl(hwnd, "BUTTON", u16(L("閉じる")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 476, 526, 72, 26, IDCANCEL)
+	makeCtlFont(hwnd, "STATIC", u16(L("L・R・X・Y は SGB・SGB2 専用です")), WS_CHILD|WS_VISIBLE, 266, 464, 282, 20, 0, font)
+	app.padStatusLabel = makeCtlFont(hwnd, "STATIC", u16(""), WS_CHILD|WS_VISIBLE, 12, 488, 536, 34, 0, font)
+	makeCtlFont(hwnd, "BUTTON", u16(L("キーボード設定...")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 12, 526, 150, 26, idPadKeyBind, font)
+	makeCtlFont(hwnd, "BUTTON", u16(L("閉じる")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 476, 526, 72, 26, IDCANCEL, font)
 	padRefreshDialogNoScan()
 }
 
@@ -969,6 +970,7 @@ func padUpdateFuncCombos() {
 			setText(btn, padSrcLabelKind(kind, src))
 		}
 		pEnableWindow.Call(btn, boolToUintptr(ok && (bit < 8 || sgb)))
+		pEnableWindow.Call(app.padRowLabels[r], boolToUintptr(bit < 8 || sgb))
 	}
 	padPictureChanged()
 	if app.padBindIdx >= 0 {
@@ -1278,6 +1280,11 @@ func padWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			setText(app.padStatusLabel, L("機器の一覧を更新しました"))
 			return 0
 		}
+	case WM_CTLCOLORSTATIC:
+		// The window is white; the labels must not be grey strips.
+		pSetBkMode.Call(wp, 1)
+		white, _, _ := pGetStockObject.Call(0)
+		return white
 	case WM_PAINT:
 		padPaint(hwnd)
 		return 0

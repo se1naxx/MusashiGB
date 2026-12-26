@@ -243,6 +243,7 @@ type App struct {
 	padWin         uintptr
 	padDevCombo    uintptr
 	padFuncButtons [12]uintptr // 8 Game Boy functions, then L, R, X, Y
+	padRowLabels   [12]uintptr
 	padSeatLabel   uintptr
 	padHint        uintptr
 	padStatusLabel uintptr

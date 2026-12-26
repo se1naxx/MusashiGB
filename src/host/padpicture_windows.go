@@ -36,6 +36,16 @@ var padSpots = []padSpot{
 	{10, 168, 158, 30, 30, 30}, {11, 126, 176, 30, 30, 30}, {4, 180, 204, 36, 36, 36}, {5, 137, 222, 36, 36, 36},
 }
 
+var padFont uintptr
+
+// padDlgFont: the window is laid out in pixels, so the font is too.
+func padDlgFont() uintptr {
+	if padFont == 0 {
+		padFont = createFont(-14, FW_NORMAL, SHIFTJIS_CHARSET, 4, 0, "Meiryo UI")
+	}
+	return padFont
+}
+
 // padRowBit: rows 0-7 are the Game Boy functions, 8-11 L, R, X, Y.
 func padRowBit(row int) int {
 	if row < 8 {
@@ -76,7 +86,7 @@ func padPaint(hwnd uintptr) {
 	if dc == 0 {
 		return
 	}
-	font, _, _ := pGetStockObject.Call(17) // DEFAULT_GUI_FONT
+	font := padDlgFont()
 	oldFont, _, _ := pSelectObject.Call(dc, font)
 	defer pSelectObject.Call(dc, oldFont)
 	pSetBkMode.Call(dc, 1)
