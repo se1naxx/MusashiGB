@@ -792,6 +792,7 @@ func dbgDoFrame() {
 		return
 	}
 	p.Call("emu_run_frame")
+	videoFrame()
 	app.totalFrame++ // "リアル電池" counter: one emulated frame
 	if stop := p.DebugStop(); stop != 0 {
 		dbgOnStop(stop)

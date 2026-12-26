@@ -2393,6 +2393,7 @@ func run() {
 		letters.tick(letterCarry)
 		lightTick()
 		remoteTick()
+		videoTick()
 		// Tilt calibration readout: live even with no ROM loaded or
 		// while paused (tiltTick also calls it once per emulated frame).
 		tiltCalibFrameTick()
@@ -2480,10 +2481,11 @@ func emulateFrame(fast bool) {
 	p.Call("emu_set_input", uintptr(gameKeys()))
 	p.Call("emu_set_time", uintptr(time.Now().Unix()))
 	for i := 0; i < frames; i++ {
-		tiltTick()                                // extension carts: one tilt input per emulated frame
-		if !lights.frame(lightGame, time.Now()) { // a tool waits for the game's light
+		tiltTick()                                                 // extension carts: one tilt input per emulated frame
+		if !lights.frame(lightGame, time.Now()) && !tapeFrame(p) { // a tool waits for the game's light, or shows one
 			p.Call("emu_run_frame")
 		}
+		videoFrame()     // a tool that watches the picture gets every frame
 		app.totalFrame++ // "リアル電池" counter: one emulated frame
 		ppuTraceDrain()  // fix8: PPU register writes -> logs/ppu_trace.log (no stop)
 		n := int(p.Call("emu_audio_read", uintptr(unsafe.Pointer(&app.audioBuf[0])), 8192))

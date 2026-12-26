@@ -26,6 +26,7 @@ var pluginFuncs = []string{
 	"emu_state_size", "emu_state_save", "emu_state_load", "emu_rom_title", "emu_set_option", "emu_is_color", "emu_load_bootrom",
 	"emu_core_version", "emu_rumble_active", "emu_link_enable", "emu_run_slice", "emu_link_peek", "emu_link_set_in", "emu_link_receive",
 	"emu_debug_pc", "emu_debug_read", "emu_debug_read_raw", "emu_serial_log",
+	"emu_video_copy", // the picture's material in one copy (ToolHost.video_watch), optional
 	"emu_debug_regs", "emu_debug_sp", "emu_debug_cpu", "emu_debug_apu",
 	"emu_debug_stop", "emu_debug_bp_set", "emu_debug_bp_clear",
 	"emu_debug_wp_set", "emu_debug_wp_clear", "emu_debug_step",
@@ -55,6 +56,10 @@ func (p *Plugin) Call(name string, args ...uintptr) uintptr {
 	pr := p.procs[name]
 	if pr == nil {
 		return 0
+	}
+	switch name {
+	case "emu_load_rom", "emu_reset", "emu_state_load":
+		videos.game.Add(1) // the picture does not go on from the last one
 	}
 	r, _, _ := pr.Call(args...)
 	return r
