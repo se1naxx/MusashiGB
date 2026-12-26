@@ -172,6 +172,7 @@ var trEN = map[string]string{
 	"3P操作設定（SGB・SGB2 専用）":        "3P Operation Settings (SGB / SGB2 only)",
 	"4P操作設定（SGB・SGB2 専用）":        "4P Operation Settings (SGB / SGB2 only)",
 	"SGB マルチプレイ（SGB・SGB2 専用）":    "SGB multiplayer (SGB / SGB2 only)",
+	"♪ G線上のアリア":                  "♪ Air on the G String",
 	"SGB メニュー（SGB・SGB2 専用）\tL+R": "SGB menu (SGB / SGB2 only)\tL+R",
 	"ゲームに合わせる（4P まで）":            "As the game asks (up to 4P)",
 	"2P まで":                      "Up to 2P",

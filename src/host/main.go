@@ -115,6 +115,7 @@ type App struct {
 	sgbMenu      sgbMenu
 	sgbKeys      uint32 // L, R, X from the keyboard
 	sgbPrevExtra uint32
+	sgbTune      sgbTune
 	seatKeys     [3]uint32 // 2P-4P of one SGB game (seats.go)
 	frame        Image
 	prev         []uint32
@@ -2535,6 +2536,7 @@ func emulateFrame(fast bool) {
 		ppuTraceDrain()  // fix8: PPU register writes -> logs/ppu_trace.log (no stop)
 		n := int(p.Call("emu_audio_read", uintptr(unsafe.Pointer(&app.audioBuf[0])), 8192))
 		if i == 0 && !fast && n > 0 {
+			app.sgbTune.play(app.audioBuf[:n*2])
 			vol := app.cfg.Volume
 			if app.muted {
 				vol = 0 // still queue silence so the audio clock keeps pacing the game
