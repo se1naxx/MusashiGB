@@ -1,6 +1,12 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN THE NEXT VERSION
+  - REMOVED: turbo on Triangle and Square of a PS4 controller. On a
+    controller without its own mapping, Triangle was turbo A and Square
+    was turbo B. They are now X and Y of a Super Famicom controller in
+    SGB games, so that one button does one job.
+
 CHANGES IN v0.9.0a (HuC-3 / TAMA5 clock dumping)
   - Dumping a HuC-3 (Robot Poncots) or TAMA5 (Tamagotchi 3) save now
     also dumps the clock and appends it to the .sav (a 264-byte

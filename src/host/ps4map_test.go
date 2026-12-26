@@ -104,3 +104,14 @@ func TestPS4HatBits(t *testing.T) {
 		t.Errorf("hat neutral = (%v,%v,%v,%v), want none", up, right, down, left)
 	}
 }
+
+// Triangle and Square were turbo A / B until 2026-12-26; they are X and Y
+// of a Super Famicom controller now and must not press A or B.
+func TestDS4NoTurbo(t *testing.T) {
+	if k, _ := ps4Bits(ps4State{triangle: true, square: true, hat: 8, lx: 128, ly: 128}); k != 0 {
+		t.Fatalf("triangle and square press %02X", k)
+	}
+	if k, _ := ps4Bits(ps4State{cross: true, circle: true, hat: 8, lx: 128, ly: 128}); k != ps4BitA|ps4BitB {
+		t.Fatalf("cross and circle press %02X", k)
+	}
+}
