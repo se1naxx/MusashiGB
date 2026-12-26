@@ -90,7 +90,7 @@ func padPaint(hwnd uintptr) {
 	_, ok := padSelectedDevice()
 	sgb := sgbSelected()
 	const line, dim = 0xA09696, 0xD8D8D8
-	body := func() { shape(14, 18, 508, 140, 130, 0xE8E2E2, line, 1) }
+	body := func() { shape(14, 23, 508, 136, 130, 0xE8E2E2, line, 1) }
 	for i, s := range padSpots {
 		if i == 2 {
 			body() // over the lower edge of L and R
