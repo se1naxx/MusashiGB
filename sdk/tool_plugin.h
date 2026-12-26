@@ -142,6 +142,34 @@
  *    TOOL_OK のとき、structSize は本体が書いた大きさになる。TOOL_OK でなければ、out には何も書かない。
  *    ToolVideo は後ろへ足すだけにする。TOOL_VIDEO_SIZE_V1 以上なら、古い道具でも、入る分だけ書く。
  *    新しい道具は、返った structSize を見て、足された欄が書かれたかを確かめる。
+ *
+ * A・B の連射を頼む口（set_turbo と turbo_state、2026-12-26 に後ろへ足した）
+ *  - structSize が 112 より小さい本体には、この欄がない。使う前に structSize と NULL を見る。
+ *  - 道具が渡すのは設定だけ（どのボタンを連射にするか、秒間の回数）。本体は、使う人が
+ *    1P の A・B そのものを実際に押している間だけ、そのボタンを刻んでゲームへ渡す。
+ *    押していないときに道具がボタンを押すことはできない。別のボタンを連射用に割り当てる形もない。
+ *  - かける場所は、割り当てと SGB のメニューと A・B 入れ替えを通したあとの、1P の A・B。
+ *    「A の連射」はゲームから見た A の連射になり、X・Y には触らない。2P〜4P の席には効かない。
+ *  - set_turbo(buttons, per_second)。buttons は TOOL_TURBO_A / TOOL_TURBO_B のビット。
+ *    per_second は 1 から 16。本体が上限を断るので、道具を変えてもこえられない。
+ *    知らないビット、範囲の外の per_second は TOOL_TURBO_E_PARAM。
+ *  - buttons が 0 なら連射を切る。そのとき per_second は見ない（0 でもよい）。
+ *    切る呼び出しは、通信プレイ中でも受け付ける。
+ *  - 連射を持てる道具は 1 つだけ。別の道具が持っているときは TOOL_TURBO_E_OWNED。
+ *    道具の窓が閉じた時（tool_open が戻った時）は、本体が必ず消す。消し忘れても残らない。
+ *  - 刻み方はボタンごと。押し始めたコマは必ず入れ、離したら数え直しを戻す。
+ *    入れる・切るをどちらも最低 1 コマにして、平均がちょうど per_second 回/秒になる。
+ *    数えるのはゲームのコマで、早送り中はゲームと一緒に速くなる。一時停止中は進めない。
+ *    連射を入れている間、そのボタンを押しっぱなしにはできない（窓で切る）。
+ *  - 通信プレイとは、どちらか片方だけが動く。通信プレイ中に set_turbo（buttons が 0 でない）を
+ *    呼ぶと TOOL_TURBO_E_BUSY で、設定は覚えない。逆に、A か B が連射に入っている間は、
+ *    本体が通信プレイの開始を断る（メニューを灰色にし、始める所でももう一度確かめる）。
+ *    窓が開いているだけ（両方「使わない」）なら、通信プレイを始められる。
+ *  - turbo_state は、いま連射が働いているボタンのビットを返す（連射にしたボタンを、
+ *    使う人が押している時だけ立つ。刻みの入れる・切るの瞬間ではないので、しっぽの動きに使える）。
+ *    ほかのボタンや、押した時刻は渡さない。自分の設定でなければ 0。
+ *    通信プレイ中は TOOL_TURBO_E_BUSY（窓を半透明にして「通信プレイ中は使えません」と出すため）。
+ *  - 待たずにすぐ戻る。道具の窓のスレッドから呼んでよい。
  */
 #ifndef MUSASHI_TOOL_PLUGIN_H
 #define MUSASHI_TOOL_PLUGIN_H
@@ -266,6 +294,14 @@ typedef struct ToolVideo {
 } ToolVideo;
 #define TOOL_VIDEO_SIZE_V1 0x43AC  /* 最初の ToolVideo の大きさ。変えない */
 
+/* set_turbo と turbo_state の口 */
+#define TOOL_TURBO_A 1u
+#define TOOL_TURBO_B 2u
+
+#define TOOL_TURBO_E_PARAM -1   /* 知らないビット、per_second が 1 から 16 の外 */
+#define TOOL_TURBO_E_BUSY  -6   /* 通信プレイ中（set_turbo は覚えない。切る呼び出しだけ受け付ける） */
+#define TOOL_TURBO_E_OWNED -7   /* 別の道具が連射を持っている */
+
 typedef struct ToolInfo {
     uint32_t    apiVersion;   /* = TOOL_API_VERSION */
     uint32_t    structSize;   /* = sizeof(ToolInfo) */
@@ -290,6 +326,8 @@ typedef struct ToolHost {
     int32_t   (*remote_bursts)(const ToolBurst *list, uint32_t count); /* 同じ */
     int32_t   (*video_watch)(int32_t on);            /* 上の説明。TOOL_OK か TOOL_VIDEO_E_* を返す */
     int32_t   (*video_next)(ToolVideo *out);         /* 同じ */
+    int32_t   (*set_turbo)(uint32_t buttons, uint32_t per_second); /* 上の説明。TOOL_OK か TOOL_TURBO_E_* を返す */
+    int32_t   (*turbo_state)(void);                  /* 連射中のボタンのビット。通信プレイ中は TOOL_TURBO_E_BUSY */
 } ToolHost;
 
 #ifdef __cplusplus
