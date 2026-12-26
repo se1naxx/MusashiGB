@@ -51,6 +51,7 @@ func TestEarGuardLine(t *testing.T) {
 		x := &toolPlugin{}
 		g.set(x, true, line)
 		top := int(32767 * math.Pow(10, float64(line)/200))
+		g.sound(square(earLook, 100, 0)) // the first 5 ms go over from the sound as it was
 		for k := 0; k < 400; k++ {
 			s := square(1+rng.Intn(1200), 2+rng.Intn(300), rng.Intn(32768))
 			if k%5 == 0 {
@@ -136,6 +137,8 @@ func TestEarGuardOwner(t *testing.T) {
 		t.Fatal("another tool's state")
 	}
 	g.set(y, false, 0)
+	g.sound(square(earFade, 100, 0))
+	g.state(x)
 	g.sound(square(2000, 100, 20000))
 	if in, out, down, _ := g.state(x); in != -43 || out > -200 || down < 150 || down > 160 {
 		t.Fatal(in, out, down)
@@ -165,12 +168,18 @@ func TestEarGuardDown(t *testing.T) {
 
 // Turning it on and off fades: no jump, and nothing over the line.
 func TestEarGuardSwitch(t *testing.T) {
-	var g earGuard
+	for _, loud := range []int{3000, 20000, 32767} { // the line is 3276
+		testEarGuardSwitch(t, loud)
+	}
+}
+
+func testEarGuardSwitch(t *testing.T, loud int) {
+	g := earGuard{fade: earFade}
 	x := &toolPlugin{}
 	flat := func(n int) []int16 { // the worst case: any jump shows
 		s := make([]int16, 2*n)
 		for i := range s {
-			s[i] = 3000
+			s[i] = int16(loud)
 		}
 		return s
 	}
@@ -182,11 +191,11 @@ func TestEarGuardSwitch(t *testing.T) {
 	g.set(x, false, 0)
 	step(3000)
 	for i := 2; i < len(all); i += 2 {
-		if d := int(all[i]) - int(all[i-2]); d > 3000/earLook+2 || d < -3000/earLook-2 {
-			t.Fatalf("a jump of %d at %d", d, i/2)
+		if d := int(all[i]) - int(all[i-2]); d > 2*loud/earLook+2 || d < -2*loud/earLook-2 {
+			t.Fatalf("%d: a jump of %d at %d", loud, d, i/2)
 		}
 	}
-	if all[len(all)-1] != 3000 {
+	if all[len(all)-1] != int16(loud) {
 		t.Fatal("not back to the live sound")
 	}
 }

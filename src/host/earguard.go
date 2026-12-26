@@ -164,8 +164,11 @@ func (g *earGuard) sound(s []int16) {
 			first := g.fade < earLook
 			f := math.Abs(float64(g.fade-earLook)) / earLook
 			g.fade++
-			if first != g.leaving { // the live sound, held to the line too
-				old, k = live, g.now
+			if first != g.leaving {
+				// The live sound. Where it meets the sound without the
+				// guard its gain is 1, and it goes to or from there little
+				// by little, or a loud sound would jump.
+				old, k = live, g.now+(1-g.now)*f
 			}
 			old[0], old[1] = old[0]*f, old[1]*f
 		}
