@@ -227,6 +227,7 @@ LICENSE
   Part of the APU (the CH4 counter model, and the square-channel trigger delay
   and startup suppression) is derived from SameBoy under the Expat License.
   See LICENSE-SameBoy.txt for details.
+  The letters of the SGB menu come from Misaki Font by Num Kadoma.
 
 Request: Please do not use this software for harmful purposes. If you create a plugin, please include the MusashiGBProject credit.
 

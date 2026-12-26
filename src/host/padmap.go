@@ -266,12 +266,9 @@ func defaultXInputMapX() [4]int {
 }
 
 func defaultDS4MapX() [4]int {
-	return [4]int{
-		padSrcDS4L1,       // L: L1
-		padSrcDS4R1,       // R: R1
-		padSrcDS4Triangle, // X: Triangle (the same place: top)
-		padSrcDS4Square,   // Y: Square (left)
-	}
+	// Triangle and square are the turbo A / B of an unmapped DS4, so X
+	// and Y start empty.
+	return [4]int{padSrcDS4L1, padSrcDS4R1, -1, -1}
 }
 
 // padMapXDefaultForID returns the default L/R/X/Y mapping for a
@@ -290,3 +287,15 @@ func padMapXDefaultForID(id string) [4]int {
 		return defaultPadMapX()
 	}
 }
+
+// Bits of the Game Boy buttons (emu_set_input).
+const (
+	btnRight = 1 << iota
+	btnLeft
+	btnUp
+	btnDown
+	btnA
+	btnB
+	btnSelect
+	btnStart
+)

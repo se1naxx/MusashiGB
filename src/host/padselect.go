@@ -1203,7 +1203,10 @@ func padBindAssign(src int) {
 	}
 	_, stored := padMapLookupForPad(app.padBindPad)
 	for _, k := range keys {
-		if bit < 8 || stored || m != app.padBindBackup {
+		// A DS4 without a mapping uses triangle and square as turbo; a
+		// stored one does not, so X or Y on them does one thing only.
+		turbo := src == padSrcDS4Triangle || src == padSrcDS4Square
+		if bit < 8 || stored || turbo || m != app.padBindBackup {
 			padMapSet(k, m)
 		}
 		if changedX {

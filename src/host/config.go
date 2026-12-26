@@ -30,7 +30,8 @@ type Config struct {
 	Pad2Name           string // remembered display name for 2P's device
 	Pad3, Pad4         string // the same for 3P / 4P (SGB multiplayer, seats.go)
 	Pad3Name, Pad4Name string
-	SGBPlayers         int // SGB multiplayer: seatsAuto, seatsOff, seats2
+	SGBSwapAB          bool // SGB menu: A and B change places
+	SGBPlayers         int  // SGB multiplayer: seatsAuto, seatsOff, seats2
 	// PadMaps holds the per-device button mapping (0.8.7
 	// DirectInput, fix37 XInput/DS4): device identity -> the source
 	// for each of the 8 Game Boy functions (bit order Right, Left,
@@ -282,6 +283,8 @@ func loadConfig(path string) Config {
 		case "pad3name", "pad4name":
 			_, name := c.padSeat(int(k[3] - '0'))
 			*name = v
+		case "sgbswapab":
+			c.SGBSwapAB = n == 1
 		case "sgbplayers":
 			for _, m := range seatsChoices {
 				if n == m {
@@ -414,6 +417,7 @@ func saveConfig(path string, c Config) {
 	b.WriteString("pad3name=" + c.Pad3Name + " # remembered display name for 3P's controller\n")
 	b.WriteString("pad4=" + c.Pad4 + " # controller for 4P (SGB multiplayer), empty = none\n")
 	b.WriteString("pad4name=" + c.Pad4Name + " # remembered display name for 4P's controller\n")
+	b.WriteString("sgbswapab=" + strconv.Itoa(boolInt(c.SGBSwapAB)) + " # SGB menu: 1 = A and B change places\n")
 	b.WriteString("sgbplayers=" + strconv.Itoa(c.SGBPlayers) + " # SGB multiplayer: 0 = as the game asks (up to 4P), 1 = 1P only, 2 = up to 2P\n")
 	// Per-device pad button mappings (0.8.7 DirectInput, fix37
 	// XInput/DS4), one line per device, sorted by identity for

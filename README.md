@@ -334,6 +334,8 @@ MIT License — KuroiLoliko (MusashiGBProject)
 
 APUの一部（CH4カウンタモデル、矩形波のトリガ遅延＋起動抑制）はSameBoy（Expatライセンス）から派生しています。詳細は `LICENSE-SameBoy.txt` を参照してください。
 
+SGB メニューの字は、美咲フォント（門真なむさん）から作りました。
+
 ## 寄付について
 
 🐾 MusashiGB を気に入ってくれたら
@@ -590,6 +592,8 @@ Contact: otayori@kuroiloliko.com
 Homepage: <https://kuroiloliko.com/>
 
 Part of the APU (CH4 counter model, square-wave trigger delay + startup suppression) is derived from SameBoy (Expat license). See `LICENSE-SameBoy.txt`.
+
+The letters of the SGB menu come from Misaki Font by Num Kadoma.
 
 ## Donations
 

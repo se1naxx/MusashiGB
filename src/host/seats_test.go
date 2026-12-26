@@ -55,7 +55,7 @@ func TestSeatConfig(t *testing.T) {
 
 func TestPadMapXDefaults(t *testing.T) {
 	for id, want := range map[string][4]int{
-		"xinput#0": {308, 309, 314, 315}, "ds4:x": {404, 405, 403, 400}, "dinput:Pico": {4, 5, 6, 7},
+		"xinput#0": {308, 309, 314, 315}, "ds4:x": {404, 405, -1, -1}, "dinput:Pico": {4, 5, 6, 7},
 	} {
 		if got := padMapXDefaultForID(id); got != want {
 			t.Errorf("%s: %v, want %v", id, got, want)

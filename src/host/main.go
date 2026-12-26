@@ -60,6 +60,7 @@ const (
 	idLinkAudioBase    = 360 // +0..2
 	idPad3Settings     = 376 // 3P / 4P (SGB multiplayer, seats.go)
 	idPad4Settings     = 377
+	idSGBMenu          = 378 // the SGB menu (L+R)
 	idSeatsBase        = 380 // +0..2 (seatsChoices)
 	idLangJa           = 370
 	idLangEn           = 371
@@ -86,43 +87,46 @@ const (
 )
 
 type App struct {
-	exeDir     string
-	hwnd       uintptr
-	menu       uintptr
-	recentMenu uintptr
-	cfg        Config
-	plugins    []*Plugin
-	pluginErrs []string // loadPlugins errs (DLLs not loaded as cores)
-	core       *Plugin
-	romPath    string
-	romBase    string
-	romTitle   string
-	romCGB     bool // the loaded ROM's header marks a CGB cartridge (dumper menu filtering)
-	paused     bool
-	fastHold   bool
-	tabDown    bool
-	dualGame   bool
-	fastToggle bool
-	muted      bool
-	inMenu     bool
-	fullscreen bool
-	savedRect  RECT
-	savedStyle uintptr
-	keys       uint32
-	padKeys    uint32
-	menuOp     uintptr   // 操作 menu; its last item is SGB マルチプレイ
-	seatKeys   [3]uint32 // 2P-4P of one SGB game (seats.go)
-	frame      Image
-	prev       []uint32
-	work       Image
-	shown      *Image
-	smooth     bool
-	osd        string
-	osdUntil   time.Time
-	font       uintptr
-	audio      *Audio
-	sramTimer  time.Time
-	saveLock   *saveLock // exclusive lock on saves/<rom>.sav, held while the ROM is open
+	exeDir       string
+	hwnd         uintptr
+	menu         uintptr
+	recentMenu   uintptr
+	cfg          Config
+	plugins      []*Plugin
+	pluginErrs   []string // loadPlugins errs (DLLs not loaded as cores)
+	core         *Plugin
+	romPath      string
+	romBase      string
+	romTitle     string
+	romCGB       bool // the loaded ROM's header marks a CGB cartridge (dumper menu filtering)
+	paused       bool
+	fastHold     bool
+	tabDown      bool
+	dualGame     bool
+	fastToggle   bool
+	muted        bool
+	inMenu       bool
+	fullscreen   bool
+	savedRect    RECT
+	savedStyle   uintptr
+	keys         uint32
+	padKeys      uint32
+	menuOp       uintptr // 操作 menu; the item before the last is SGB マルチプレイ
+	sgbMenu      sgbMenu
+	sgbKeys      uint32 // L, R, X from the keyboard
+	sgbPrevExtra uint32
+	seatKeys     [3]uint32 // 2P-4P of one SGB game (seats.go)
+	frame        Image
+	prev         []uint32
+	work         Image
+	shown        *Image
+	smooth       bool
+	osd          string
+	osdUntil     time.Time
+	font         uintptr
+	audio        *Audio
+	sramTimer    time.Time
+	saveLock     *saveLock // exclusive lock on saves/<rom>.sav, held while the ROM is open
 	// cartridge extensions (cart API v1, 0.8.1)
 	cartExts    []*cartExt // loaded plugins/cart_*.dll (startup order)
 	cartExtErrs []string   // loadCartExts errs (DLLs not loaded as cart extensions)
@@ -690,6 +694,7 @@ func buildMenu() uintptr {
 	}
 	addSub(op, seats, L("SGB マルチプレイ（SGB・SGB2 専用）"))
 	app.menuOp = op
+	addItem(op, idSGBMenu, L("SGB メニュー（SGB・SGB2 専用）\tL+R"))
 	addSub(bar, op, L("操作(&O)"))
 
 	pl := popup()
@@ -865,7 +870,8 @@ func refreshMenuChecks() {
 	if sgb {
 		grey = MF_ENABLED
 	}
-	pEnableMenuItem.Call(app.menuOp, n-1, 0x400|grey) // MF_BYPOSITION
+	pEnableMenuItem.Call(app.menuOp, n-2, MF_BYPOSITION|grey)
+	enable(idSGBMenu, sgbMenuCan())
 	for i, m := range seatsChoices {
 		check(idSeatsBase+i, app.cfg.SGBPlayers == m)
 		enable(idSeatsBase+i, sgb)
@@ -1410,17 +1416,6 @@ func shellOpen(path string) {
 
 // ------------------------------------------------------------------ input
 
-const (
-	btnRight = 1 << iota
-	btnLeft
-	btnUp
-	btnDown
-	btnA
-	btnB
-	btnSelect
-	btnStart
-)
-
 func keyBit(vk int) uint32 {
 	for i, k := range app.cfg.Keys {
 		if k == vk {
@@ -1487,9 +1482,8 @@ func altDown() bool {
 	return int16(r) < 0
 }
 
-// sgbRunning: the game is running on a Super Game Boy now. The core's
-// picture is 256 wide only there.
-func sgbRunning() bool { return app.core != nil && app.core.Call("emu_width") == 256 }
+// sgbRunning: the game is running on a Super Game Boy now.
+func sgbRunning() bool { return app.core != nil && app.core.Call("emu_sgb_active") != 0 }
 
 // sgbSelected: running there, or that is the machine that was chosen.
 func sgbSelected() bool {
@@ -1497,7 +1491,13 @@ func sgbSelected() bool {
 }
 
 // gameKeys is what the game in this window sees (not link play).
-func gameKeys() uint32 { return seatKeys(app.keys|app.padKeys, app.seatKeys, app.cfg.SGBPlayers) }
+func gameKeys() uint32 {
+	p1 := app.sgbMenu.pass(app.keys | app.padKeys)
+	if app.cfg.SGBSwapAB && sgbRunning() {
+		p1 = sgbSwapAB(p1)
+	}
+	return seatKeys(p1, app.seatKeys, app.cfg.SGBPlayers)
+}
 
 func pollPad() {
 	// Unified input settings (0.8.7): each player reads from the
@@ -1519,6 +1519,7 @@ func pollPad() {
 		}
 	}
 	ps4Tick()
+	sgbMenuPoll()
 	// Pad button capture (0.8.7 DirectInput, fix37 XInput/DS4):
 	// while the unified input settings dialog waits for a button
 	// press, watch the device being remapped for a new press and
@@ -1652,6 +1653,9 @@ func onKey(vk int, down, repeat bool) bool {
 		} else {
 			app.keys &^= bit
 		}
+		return true
+	}
+	if sgbKeyDown(vk, down) {
 		return true
 	}
 	if vk == 0x09 { // Tab: hold to fast-forward
@@ -1987,6 +1991,8 @@ func command(id int) {
 		openPadSettingsWindow(2)
 	case id == idPad3Settings:
 		openPadSettingsWindow(3)
+	case id == idSGBMenu:
+		sgbMenuToggle()
 	case id == idPad4Settings:
 		openPadSettingsWindow(4)
 	case id >= idSeatsBase && id < idSeatsBase+len(seatsChoices):
@@ -2117,6 +2123,7 @@ func wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		}
 	case WM_KILLFOCUS:
 		app.keys = 0
+		app.sgbKeys = 0
 		app.tabDown = false
 		remote.key = false // release the IR remote key if it was held
 	case WM_LBUTTONDOWN:
@@ -2525,7 +2532,10 @@ func emulateFrame(fast bool) {
 	rumbleTick()
 }
 
-func captureFrame() { app.shown = capture(app.core, &app.frame, &app.prev) }
+func captureFrame() {
+	app.shown = capture(app.core, &app.frame, &app.prev)
+	sgbMenuDraw(app.shown)
+}
 
 // emuDisplaySizeFor returns the size the game is actually shown at.
 // An SGB game whose border was never transferred renders a black
@@ -2541,6 +2551,9 @@ func emuDisplaySizeFor(p *Plugin) (int, int) {
 	w, h := int(p.Call("emu_width")), int(p.Call("emu_height"))
 	if w <= 0 || h <= 0 {
 		return 160, 144
+	}
+	if app.sgbMenu.open && p == app.core {
+		return w, h // the menu needs the whole picture
 	}
 	if w == 256 && h == 224 && p.Has("emu_sgb_border_empty") && p.Call("emu_sgb_border_empty") != 0 {
 		return 160, 144
