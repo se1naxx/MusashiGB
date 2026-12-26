@@ -449,4 +449,12 @@ var trEN = map[string]string{
 	"TAMA5・HuC3 カートのセーブ書き戻しは未対応です。\nファームウェアが書き込みにまだ対応していないため、書き戻しはできません（吸い出しはできます）。": "Writing a save back to a TAMA5 or HuC3 cartridge is not supported.\nThe firmware does not support writing yet, so the save cannot be written back (dumping it works).",
 	"カートの現在のセーブデータは上書きされます（書き戻し前に吸い出して .sav.bak に退避します）。\n":                          "The save data now on the cartridge will be overwritten (it is dumped to .sav.bak first).\n",
 	"セーブデータの保存に失敗しました: %v": "Could not save the save data: %v",
+	"ムサシ、したく中…":            "Musashi is getting ready…",
+	"プラグイン %d / %d":        "Plugin %d / %d",
+	"エミュレーションプラグイン":        "Emulation plugin",
+	"カートリッジ拡張":             "Cartridge extension",
+	"吸い出しプラグイン":            "Dumper plugin",
+	"フィルタープラグイン":           "Filter plugin",
+	"道具プラグイン":              "Tool plugin",
+	"初めて使うファイルは、数秒かかることがあります。\nそのままお待ちください。": "A file used for the first time can take a few seconds.\nPlease wait.",
 }

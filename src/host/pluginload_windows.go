@@ -37,6 +37,7 @@ func loadPluginDLLsSkip[T any](dir, prefix string, skip func(string) bool, load 
 		if skip != nil && skip(filepath.Base(f)) {
 			continue
 		}
+		startupMeterStep(f)
 		p, err := load(f)
 		if err != nil {
 			errs = append(errs, filepath.Base(f)+": "+err.Error())
