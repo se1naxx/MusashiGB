@@ -33,7 +33,7 @@ func TestEarGuardQuietSoundIsUntouched(t *testing.T) {
 	in := square(audioHz, 100, 3000)
 	out := append([]int16(nil), in...)
 	g.sound(out)
-	for i := earLook * 2; i < len(out); i++ {
+	for i := earFade * 2; i < len(out); i++ {
 		if d := int(out[i]) - int(in[i-earLook*2]); d < -1 || d > 1 {
 			t.Fatalf("sample %d: %d, want %d", i, out[i], in[i-earLook*2])
 		}
@@ -75,7 +75,7 @@ func TestEarGuardShape(t *testing.T) {
 	in := append([]int16(nil), s...)
 	g.sound(s)
 	last := -1.0
-	for i := earLook; i < len(s)/2; i++ {
+	for i := earFade; i < len(s)/2; i++ {
 		x := float64(in[2*(i-earLook)])
 		k := float64(s[2*i]) / x
 		if last >= 0 && math.Abs(k-last) > 1.0/earLook+0.001 {
@@ -125,27 +125,68 @@ func TestEarGuardOwner(t *testing.T) {
 	if g.set(x, true, 1) != earParam || g.set(x, true, -601) != earParam {
 		t.Fatal("range")
 	}
-	if _, _, _, c := g.state(x); c != 0 {
-		t.Fatal(c)
+	// Looking counts the sound but holds nothing.
+	if in, out, down, c := g.state(y); in != -43 || out != in || down != 0 || c != 0 {
+		t.Fatal(in, out, down, c)
 	}
-	g.sound(s)
-	if peakOf(s) != 20000 {
-		t.Fatal("changed while it is off")
+	if g.set(x, true, -200) != 0 || g.set(y, true, -200) != earOwned {
+		t.Fatal("owner")
 	}
-	if in, out, down, _ := g.state(x); in != out || in != -43 || down != 0 {
-		t.Fatal(in, out, down)
+	if _, _, _, c := g.state(y); c != earOwned {
+		t.Fatal("another tool's state")
 	}
-	if g.set(y, true, -200) != earOwned {
-		t.Fatal("two owners")
-	}
-	g.set(x, true, -200)
 	g.set(y, false, 0)
-	g.sound(s)
+	g.sound(square(2000, 100, 20000))
 	if in, out, down, _ := g.state(x); in != -43 || out > -200 || down < 150 || down > 160 {
 		t.Fatal(in, out, down)
 	}
-	g.stop(x)
+	g.set(x, false, 0) // off lets go of it
 	if g.set(y, true, -200) != 0 {
+		t.Fatal("still held")
+	}
+	g.stop(y)
+	if g.set(x, true, -200) != 0 {
 		t.Fatal("still held after the window closed")
+	}
+}
+
+// down is what was really done to the sound, not where it is going.
+func TestEarGuardDown(t *testing.T) {
+	var g earGuard
+	x := &toolPlugin{}
+	g.set(x, true, -200)
+	g.sound(square(earFade, 100, 100))
+	g.state(x)
+	g.sound(square(earLook/2, 100, 32767))                   // half way down
+	if _, _, down, _ := g.state(x); down < 40 || down > 70 { // half of the way to 0.1 is 0.55: 5.2 dB
+		t.Fatal(down)
+	}
+}
+
+// Turning it on and off fades: no jump, and nothing over the line.
+func TestEarGuardSwitch(t *testing.T) {
+	var g earGuard
+	x := &toolPlugin{}
+	flat := func(n int) []int16 { // the worst case: any jump shows
+		s := make([]int16, 2*n)
+		for i := range s {
+			s[i] = 3000
+		}
+		return s
+	}
+	var all []int16
+	step := func(n int) { s := flat(n); g.sound(s); all = append(all, s...) }
+	step(500)
+	g.set(x, true, -200)
+	step(3000)
+	g.set(x, false, 0)
+	step(3000)
+	for i := 2; i < len(all); i += 2 {
+		if d := int(all[i]) - int(all[i-2]); d > 3000/earLook+2 || d < -3000/earLook-2 {
+			t.Fatalf("a jump of %d at %d", d, i/2)
+		}
+	}
+	if all[len(all)-1] != 3000 {
+		t.Fatal("not back to the live sound")
 	}
 }
