@@ -5503,9 +5503,13 @@ EXPORT void emu_set_time(int64_t unixSeconds) {
  */
 EXPORT void emu_link_enable(int on) { linkEnabled = on != 0; linkStarted = linkDone = 0; linkIn = 0xFF; }
 
-/* run about tcycles T-cycles; returns bit0 = transfer started (byte in bits 8-15), bit1 = transfer done */
+/* run about tcycles T-cycles; returns bit0 = transfer started (byte in bits 8-15), bit1 = transfer done.
+   tcycles == 0 runs nothing and only reports a note that is already waiting (and clears it):
+   right after a state load the host asks this way, because when less than one slice of the
+   transfer is left, running first would deliver "started" and "done" together, too late for
+   the partner's byte to be given in time. A negative tcycles reports nothing and keeps the note. */
 EXPORT int emu_run_slice(int tcycles) {
-    if (!romLoaded || tcycles <= 0) return 0;
+    if (!romLoaded || tcycles < 0) return 0;
     /* An instruction cannot stop half way, so a slice ends a few cycles late. Keep that
        overshoot and take it off the next slice; otherwise link play runs too fast.
        Start again from the current time after a reset, a state load or a debugger stop
@@ -6017,6 +6021,21 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
         sgbMltCount = 1; sgbMltCur = 0; sgbMltIdOn = 0;
         memset(sgbMltKeys, 0, sizeof sgbMltKeys);
         sgbPktClear();
+    }
+    /* The link notes to the host live outside g. A state saved in the
+       middle of an internal-clock transfer still has the byte and the
+       timer in g, but the "started" the host heard before the save is
+       gone, and without it the host never delivers the byte to the
+       partner. Say it again; the host answers with the partner's byte
+       (or $FF) before the timer runs out, as at the real start. An
+       external-clock wait needs nothing: emu_link_peek reads SC/SB
+       from g, so the host still sees it. Notes from the game that was
+       running before the load are dropped either way. */
+    linkStarted = linkDone = 0;
+    linkIn = 0xFF;
+    if (linkAllowed() && (g.sc & 0x81) == 0x81 && g.serialTimer > 0) {
+        linkStarted = 1;
+        linkOut = g.sb;
     }
     rt = g.dbl ? 2 : 4;
     cartIrIn = 0; /* incoming light is the outside world, not state */
