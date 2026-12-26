@@ -7,40 +7,40 @@ import "testing"
 // as A, A/X act as B, Start = Start, Back = Select, RT =
 // fast-forward.
 func TestXInputLegacyKeys(t *testing.T) {
-	if k, ff := xinputLegacyKeys(xinputState{Buttons: 0x0001}); k != xinputBitUp || ff {
+	if k, ff := xinputLegacyKeys(xinputState{Buttons: 0x0001}, false); k != xinputBitUp || ff {
 		t.Errorf("legacy DPadUp = %08b,%v, want up,false", k, ff)
 	}
-	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x0008}); k != xinputBitRight {
+	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x0008}, false); k != xinputBitRight {
 		t.Errorf("legacy DPadRight = %08b, want right", k)
 	}
-	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x2000}); k != xinputBitA {
+	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x2000}, false); k != xinputBitA {
 		t.Errorf("legacy B = %08b, want A", k)
 	}
-	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x8000}); k != xinputBitA {
+	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x8000}, false); k != xinputBitA {
 		t.Errorf("legacy Y = %08b, want A", k)
 	}
-	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x1000}); k != xinputBitB {
+	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x1000}, false); k != xinputBitB {
 		t.Errorf("legacy A = %08b, want B", k)
 	}
-	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x4000}); k != xinputBitB {
+	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x4000}, false); k != xinputBitB {
 		t.Errorf("legacy X = %08b, want B", k)
 	}
-	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x0010}); k != xinputBitStart {
+	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x0010}, false); k != xinputBitStart {
 		t.Errorf("legacy Start = %08b, want start", k)
 	}
-	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x0020}); k != xinputBitSelect {
+	if k, _ := xinputLegacyKeys(xinputState{Buttons: 0x0020}, false); k != xinputBitSelect {
 		t.Errorf("legacy Back = %08b, want select", k)
 	}
-	if k, _ := xinputLegacyKeys(xinputState{LY: 20000}); k != xinputBitUp {
+	if k, _ := xinputLegacyKeys(xinputState{LY: 20000}, false); k != xinputBitUp {
 		t.Errorf("legacy LY+ = %08b, want up", k)
 	}
-	if k, _ := xinputLegacyKeys(xinputState{LX: -20000}); k != xinputBitLeft {
+	if k, _ := xinputLegacyKeys(xinputState{LX: -20000}, false); k != xinputBitLeft {
 		t.Errorf("legacy LX- = %08b, want left", k)
 	}
-	if _, ff := xinputLegacyKeys(xinputState{RT: 200}); !ff {
+	if _, ff := xinputLegacyKeys(xinputState{RT: 200}, false); !ff {
 		t.Errorf("legacy RT 200: ff = false, want true")
 	}
-	if _, ff := xinputLegacyKeys(xinputState{RT: 100}); ff {
+	if _, ff := xinputLegacyKeys(xinputState{RT: 100}, false); ff {
 		t.Errorf("legacy RT 100: ff = true, want false")
 	}
 }
@@ -112,5 +112,20 @@ func TestXInputDetectNewPress(t *testing.T) {
 	}
 	if _, found := xinputDetectNewPress(xinputState{LY: 1000}, zero); found {
 		t.Errorf("detect small stick deflection: found = true, want false")
+	}
+}
+
+// In an SGB game X and Y are no Game Boy buttons; everything else stays.
+func TestXInputLegacySFC(t *testing.T) {
+	for bit := uint16(1); bit != 0; bit <<= 1 {
+		plain, _ := xinputLegacyKeys(xinputState{Buttons: bit}, false)
+		sfc, _ := xinputLegacyKeys(xinputState{Buttons: bit}, true)
+		want := plain
+		if bit == 0x4000 || bit == 0x8000 {
+			want = 0
+		}
+		if sfc != want {
+			t.Errorf("button %#x: %#x, want %#x", bit, sfc, want)
+		}
 	}
 }
