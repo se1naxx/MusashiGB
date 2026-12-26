@@ -196,7 +196,7 @@ func stopLink() {
 		return
 	}
 	writeSRAM2()
-	delete(app.saveFailed, p2SavePath())
+	delete(saveFailed, p2SavePath())
 	detachCartExt(p.core)          // the extension's sram_save ran above; now detach
 	p.filterSess.filterSessClose() // filter plugin: free the 2P screen's session
 	if p.saveLock != nil {
@@ -346,10 +346,10 @@ func emulateLinked(fast bool) {
 	draw()
 	if time.Since(app.sramTimer) > 3*time.Second {
 		app.sramTimer = time.Now()
-		if c1.Call("emu_sram_dirty") != 0 || app.saveFailed[savePath()] {
+		if c1.Call("emu_sram_dirty") != 0 || saveFailed[savePath()] {
 			writeSRAM()
 		}
-		if c2.Call("emu_sram_dirty") != 0 || app.saveFailed[p2SavePath()] {
+		if c2.Call("emu_sram_dirty") != 0 || saveFailed[p2SavePath()] {
 			writeSRAM2()
 		}
 	}

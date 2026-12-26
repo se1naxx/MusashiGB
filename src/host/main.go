@@ -117,8 +117,7 @@ type App struct {
 	font       uintptr
 	audio      *Audio
 	sramTimer  time.Time
-	saveFailed map[string]bool // saves whose last write failed
-	saveLock   *saveLock       // exclusive lock on saves/<rom>.sav, held while the ROM is open
+	saveLock   *saveLock // exclusive lock on saves/<rom>.sav, held while the ROM is open
 	// cartridge extensions (cart API v1, 0.8.1)
 	cartExts    []*cartExt // loaded plugins/cart_*.dll (startup order)
 	cartExtErrs []string   // loadCartExts errs (DLLs not loaded as cart extensions)
@@ -1127,13 +1126,16 @@ func saveUnreadable(path string, err error) {
 // saveSafeToClose writes the save once more if the last write failed, and
 // asks when it still cannot be written.
 func saveSafeToClose() bool {
-	if len(app.saveFailed) == 0 || app.core == nil {
+	if len(saveFailed) == 0 || app.core == nil {
 		return true
 	}
 	writeSRAM()
 	writeSRAM2()
-	return len(app.saveFailed) == 0 || msgBoxYesNo(app.hwnd, L(saveTextClose), appName)
+	return len(saveFailed) == 0 || msgBoxYesNo(app.hwnd, L(saveTextClose), appName)
 }
+
+// saveFailed: the saves whose last write failed (main thread only).
+var saveFailed = map[string]bool{}
 
 func writeSRAMTo(p *Plugin, path string) {
 	n := p.Call("emu_sram_size")
@@ -1146,15 +1148,12 @@ func writeSRAMTo(p *Plugin, path string) {
 	}
 	if err := writeFileAtomic(path, buf); err != nil {
 		logf("save write failed: %s: %v (.tmp kept)", path, err)
-		if !app.saveFailed[path] {
-			if app.saveFailed == nil {
-				app.saveFailed = map[string]bool{}
-			}
-			app.saveFailed[path] = true // before the box: once, not every 3 s
+		if !saveFailed[path] {
+			saveFailed[path] = true // before the box: once, not every 3 s
 			msgBox(app.hwnd, L(saveTextUnwritten)+path+"\n"+err.Error(), appName, MB_ICONERROR)
 		}
-	} else if app.saveFailed[path] {
-		delete(app.saveFailed, path)
+	} else if saveFailed[path] {
+		delete(saveFailed, path)
 		logf("save write works again: %s", path)
 		showOSD(L("セーブを書けました"))
 	}
@@ -1187,7 +1186,7 @@ func closeROM() {
 	}
 	stopLink()
 	writeSRAM()
-	app.saveFailed = nil
+	clear(saveFailed)
 	detachCartExt(app.core) // the extension's sram_save ran above; now detach
 	app.cartExt = nil
 	filterCloseAll() // plugin filters: free the sessions for this game
@@ -2490,7 +2489,7 @@ func emulateFrame(fast bool) {
 		draw()
 		if time.Since(app.sramTimer) > 3*time.Second {
 			app.sramTimer = time.Now()
-			if p.Call("emu_sram_dirty") != 0 || len(app.saveFailed) > 0 {
+			if p.Call("emu_sram_dirty") != 0 || len(saveFailed) > 0 {
 				writeSRAM()
 			}
 		}
