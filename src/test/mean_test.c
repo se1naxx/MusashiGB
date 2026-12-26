@@ -24,6 +24,7 @@ static int one(int n) { return rnd() % (uint32_t)n == 0; }
 static uint8_t cart[0x200000];
 static uint32_t now_;
 static const char *doing = "";
+static int breaks, damaged; /* is there damage in state[], in the running machine */
 static void late(int sig) {
     (void)sig;
     fprintf(stderr, "HANG: seed %u, %s\n", now_, doing);
@@ -77,18 +78,18 @@ static void hostDoes(int what) {
         emu_sram_load(junk, n);
         break;
     case 1: doing = "sram save"; emu_sram_save(junk, one(2) ? sizeof junk : rnd() % 0x9000); break;
-    case 2: doing = "state save"; emu_state_save(state, sizeof state); break;
+    case 2: doing = "state save"; if (emu_state_save(state, sizeof state)) breaks = damaged; break;
     case 3:
         doing = "state load";
         if ((what & 1) && one(2)) { /* the body is broken, the head is right */
             if (!emu_state_save(state, sizeof state)) break;
-            if (!stateSane(&g)) { fprintf(stderr, "HEALTHY STATE REFUSED: seed %u\n", now_); _exit(4); }
+            breaks = 1;
             static const size_t zone[3][2] = { /* the numbers, not the big memories between them */
                 {16, offsetof(GB, vram)}, {offsetof(GB, cgb), offsetof(GB, ram)}, {offsetof(GB, power), sizeof(GB)}};
             const size_t *z = zone[rnd() % 3];
             for (int k = (int)(1 + rnd() % 12); k--;) state[z[0] + rnd() % (z[1] - z[0])] = (uint8_t)rnd();
         }
-        emu_state_load(state, one(6) ? rnd() % sizeof state : sizeof state);
+        if (emu_state_load(state, one(6) ? rnd() % sizeof state : sizeof state) && breaks) damaged = 1;
         break;
     case 4: doing = "state load, junk"; for (int i = 0; i < 64; i++) junk[i] = (uint8_t)rnd(); emu_state_load(junk, rnd() % sizeof junk); break;
     case 5: doing = "set time"; emu_set_time((int64_t)((uint64_t)rnd() << (rnd() % 33)) * (one(3) ? -1 : 1)); break;
@@ -136,7 +137,15 @@ int main(int argc, char **argv) {
         doing = "load";
         if (!emu_load_rom(cart, makeCart())) continue;
         loaded++;
-        for (int k = (int)(5 + rnd() % 60); k--;) hostDoes(what);
+        damaged = 0;
+        for (int k = (int)(5 + rnd() % 60); k--;) {
+            hostDoes(what);
+            /* anywhere in a frame, a machine that took no damage passes */
+            for (int j = 0; j < 8 && !damaged; j++) {
+                if (!stateSane(&g)) { fprintf(stderr, "HEALTHY STATE REFUSED: seed %u, %s\n", now_, doing); _exit(4); }
+                emu_run_slice((int)(1 + rnd() % 900));
+            }
+        }
         (void)emu_framebuffer();
     }
     printf("mean_test: %d rounds, %ld cartridges, all standing\n", rounds, loaded);

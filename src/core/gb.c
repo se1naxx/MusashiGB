@@ -2367,7 +2367,7 @@ static void fetchStep(int pos) {
     g.ftimer = 0;
     if (g.fstep == 0) {
         g.ftile = g.vram[g.faddr];
-        g.fattr = g.cgb ? g.vram[0x2000 + g.faddr] : 0;
+        g.fattr = g.cgb ? g.vram[0x2000 + (g.faddr & 0x1FFF)] : 0;
     } else if (g.fstep == 1) {
         g.flo = g.vram[g.faddr];
     } else {
@@ -5826,7 +5826,7 @@ static int stateSane(const GB *s) {
     if (!in(s->ramSize, 0, s->mbc == MBC_EXT && cartExt ? big : (int)sizeof s->ram) || !in(s->romBanks, 0, sizeof rom / 0x4000) || !in(s->mbc, 0, 255)) return 0;
     if (!in(s->bank1, 0, 0x1FF) || !in(s->bank2, 0, 0x1FF) || !in(s->romBank, 0, 0xFFFF) || !in(s->ramBank, 0, 0xFF)) return 0;
     if (s->ly > 153 || !in(s->mode, 0, 3) || !in(s->dot, 0, 456)) return 0;
-    if (!in(s->lcdX, -big, big) || !in(s->bgH, 0, 8) || !in(s->bgN, 0, 8 - s->bgH) || !in(s->faddr, 0, 0x1FFF)) return 0;
+    if (!in(s->lcdX, -big, big) || !in(s->bgH, 0, 8) || !in(s->bgN, 0, 8 - s->bgH) || !in(s->faddr, 0, 0x3FFF)) return 0;
     if (!in(s->sprN, 0, 10) || !in(s->sprCur, 0, 39) || !in(s->scanIdx, 0, 40)) return 0;
     for (int i = 0; i < 10; i++) if (!in(s->spr[i], 0, 39)) return 0;
     if (!in(s->dmaIdx, -1, 160) || !in(s->hdmaRemain, 0, 128)) return 0;
