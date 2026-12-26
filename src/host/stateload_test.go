@@ -146,3 +146,17 @@ func TestWriteStates(t *testing.T) {
 		t.Fatal(".new stays")
 	}
 }
+
+// 1P took its state, 2P did not, and 1P does not go back: say so.
+func TestLoadStatesRollbackRefused(t *testing.T) {
+	d := t.TempDir()
+	clear(loadedSRAM)
+	a, b := &saveGame{now: "bad"}, &saveGame{now: "xnew2"} // its own state is refused
+	n := 0
+	s := a.side(filepath.Join(d, "a.sav"), "xold1")
+	s.loaded = func() { n++ }
+	i, err := loadStates([]stateSide{s, b.side(filepath.Join(d, "b.sav"), "bad")})
+	if !errors.Is(err, errStateRollback) || i != 0 || n != 1 {
+		t.Fatalf("side %d, %v, told %d times", i, err, n)
+	}
+}

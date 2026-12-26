@@ -1329,11 +1329,25 @@ func loadState() {
 			converted2 = isOldStateSize(len(b2))
 		}
 	}
+	if app.p2 != nil {
+		// A loaded game says itself what it is sending; a byte of the
+		// game before the load must not reach the other one.
+		sides[0].loaded = func() { app.p2.pend1 = -1 }
+		if len(sides) == 2 {
+			sides[1].loaded = func() { app.p2.pend2 = -1 }
+		}
+	}
 	at, err := loadStates(sides)
+	if app.p2 != nil {
+		app.p2.resume(p, app.p2.core)
+	}
 	logf("load state slot %d: %d side(s), size=%d: %v", app.cfg.Slot, len(sides), len(b), err)
 	switch {
 	case errors.Is(err, errStateBackup):
 		msgBox(app.hwnd, L(stateTextNoBackup)+sides[at].sav+".bak", L("ステートの読み込み"), MB_ICONERROR)
+		return
+	case errors.Is(err, errStateRollback):
+		msgBox(app.hwnd, L(stateTextNoRollback)+sides[at].sav+".bak", L("ステートの読み込み"), MB_ICONERROR)
 		return
 	case errors.Is(err, errStateRefused) && at == 1:
 		showOSD(L("2P側のステートを読み込めないので、どちらも読み込みませんでした"))
