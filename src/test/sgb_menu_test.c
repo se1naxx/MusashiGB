@@ -30,10 +30,10 @@ int main(void) {
     static uint8_t rom[0x8000];
     emu_set_option("boot_anim", 0);
     emu_set_option("hardware", 0);
-    probe_make_min_rom(rom, "MENUTEST", 0, 0);
+    probe_make_min_rom(rom, "SGBMENUTST", 0, 0);
     CHECK(emu_load_rom(rom, sizeof rom), "load DMG");
     CHECK(!emu_sgb_active() && emu_sgb_hw() == 0, "DMG is no SGB");
-    probe_make_min_rom(rom, "MENUTEST", 0, 3);
+    probe_make_min_rom(rom, "SGBMENUTST", 0, 3);
     CHECK(emu_load_rom(rom, sizeof rom), "load SGB");
     for (int i = 0; i < 5; i++) emu_run_frame();
     CHECK(emu_sgb_active() && emu_sgb_hw() == 1, "SGB by AUTO");

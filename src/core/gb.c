@@ -5611,8 +5611,9 @@ EXPORT const uint32_t *emu_framebuffer(void) {
                 int px = x & 7, py = y & 7;
                 if (entry & 0x4000) px = 7 - px; /* H-flip */
                 if (entry & 0x8000) py = 7 - py; /* V-flip */
-                t = &sgbBorderChr[tileNum * 32];
-                int col = borderCol(t, px, py);
+                /* CHR_TRN sends 256 tiles; a map entry can name 1024. The
+                   others are drawn empty (sgb_mean_test found this). */
+                int col = tileNum < 256 ? borderCol(&sgbBorderChr[tileNum * 32], px, py) : 0;
                 outfb[y * 256 + x] = sgbRgb32(sgbBorderPal[bp][col]);
             }
         }
