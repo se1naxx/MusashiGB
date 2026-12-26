@@ -5789,14 +5789,27 @@ EXPORT int emu_sram_load(const uint8_t *buf, uint32_t size) {
 
 EXPORT int emu_sram_dirty(void) { int d = sramDirty; sramDirty = 0; return d; }
 
-EXPORT uint32_t emu_state_size(void) { return (uint32_t)sizeof(GB); }
+#define SGB_STATE_TRAILER 103000
+EXPORT uint32_t emu_state_size(void) { return (uint32_t)sizeof(GB) + SGB_STATE_TRAILER; }
 
 EXPORT int emu_state_save(uint8_t *buf, uint32_t max) {
-    if (!buf || !romLoaded || max < sizeof(GB)) return 0;
+    if (!buf || !romLoaded || max < sizeof(GB) + SGB_STATE_TRAILER) return 0;
     /* Record the capture moment, so a later state load counts only the
        time the game was not running (not the play time again). */
     if (nowSec > 0) g.rtcTime = nowSec;
     memcpy(buf, &g, sizeof(GB));
+    uint8_t *t = buf + sizeof(GB); memset(t, 0, SGB_STATE_TRAILER);
+    memcpy(t, "SGB1", 4); t += 4;
+    memcpy(t, sgbPal, sizeof sgbPal); t += sizeof sgbPal;
+    memcpy(t, sgbAttr, sizeof sgbAttr); t += sizeof sgbAttr;
+    memcpy(t, sgbBorderChr, sizeof sgbBorderChr); t += sizeof sgbBorderChr;
+    memcpy(t, sgbBorderMap, sizeof sgbBorderMap); t += sizeof sgbBorderMap;
+    memcpy(t, sgbBorderPal, sizeof sgbBorderPal); t += sizeof sgbBorderPal;
+    memcpy(t, sgbFreezeFb, sizeof sgbFreezeFb); t += sizeof sgbFreezeFb;
+    memcpy(t, sgbPkt, sizeof sgbPkt); t += sizeof sgbPkt;
+    int v[12] = {sgbMask, sgbBorderMode, sgbMltCount, sgbMltCur, sgbPktLen, sgbPktTotal, sgbPktBit, sgbPktByte, sgbPktBytes, sgbPktState, sgbLastCmd, sgbCmdCount};
+    memcpy(t, v, sizeof v); t += sizeof v;
+    memcpy(t, sgbMltKeys, sizeof sgbMltKeys);
     return 1;
 }
 
@@ -5890,11 +5903,12 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
     if (size < 16) return 0;
     memcpy(&magic, buf, 4); memcpy(&version, buf + 4, 4);
     memcpy(&hdrSize, buf + 8, 4); memcpy(&hdrRom, buf + 12, 4);
-    if (magic != STATE_MAGIC || hdrSize != size) return 0;
+    if (magic != STATE_MAGIC || (hdrSize != size && hdrSize != sizeof(GB))) return 0;
     if (version < STATE_MIN_VERSION || version > STATE_VERSION) return 0;
     if (hdrRom != romCheck()) return 0;
     static GB loaded;
-    if (size == sizeof(GB)) memcpy(&loaded, buf, sizeof(GB));
+    if (size == sizeof(GB) + SGB_STATE_TRAILER) memcpy(&loaded, buf, sizeof(GB));
+    else if (size == sizeof(GB)) memcpy(&loaded, buf, sizeof(GB));
     else if (!convertOldState(buf, size, &loaded)) return 0;
     if (!stateSane(&loaded)) return 0;
     /* Every emu_run_frame that a debugger stop ends early moves the target
@@ -5902,6 +5916,21 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
        host; start the frame afresh instead of running all of it at once. */
     if (loaded.frameTarget > loaded.cycles + 4 * 70224) loaded.frameTarget = loaded.cycles;
     memcpy(&g, &loaded, sizeof(GB));
+    if (size == sizeof(GB) + SGB_STATE_TRAILER && memcmp(buf + sizeof(GB), "SGB1", 4) == 0) {
+        const uint8_t *t = buf + sizeof(GB) + 4;
+        memcpy(sgbPal, t, sizeof sgbPal); t += sizeof sgbPal;
+        memcpy(sgbAttr, t, sizeof sgbAttr); t += sizeof sgbAttr;
+        memcpy(sgbBorderChr, t, sizeof sgbBorderChr); t += sizeof sgbBorderChr;
+        memcpy(sgbBorderMap, t, sizeof sgbBorderMap); t += sizeof sgbBorderMap;
+        memcpy(sgbBorderPal, t, sizeof sgbBorderPal); t += sizeof sgbBorderPal;
+        memcpy(sgbFreezeFb, t, sizeof sgbFreezeFb); t += sizeof sgbFreezeFb;
+        memcpy(sgbPkt, t, sizeof sgbPkt); t += sizeof sgbPkt;
+        int v[12]; memcpy(v, t, sizeof v); t += sizeof v;
+        sgbMask = v[0] & 3; sgbBorderMode = v[1]; sgbMltCount = (v[2]==2||v[2]==4)?v[2]:1; sgbMltCur = v[3] & 3;
+        sgbPktLen=v[4]; sgbPktTotal=v[5]; sgbPktBit=v[6]; sgbPktByte=v[7]; sgbPktBytes=v[8]; sgbPktState=v[9]; sgbLastCmd=v[10]; sgbCmdCount=v[11];
+        if (sgbPktLen<0||sgbPktLen>112||sgbPktTotal<0||sgbPktTotal>112) sgbPktClear();
+        memcpy(sgbMltKeys, t, sizeof sgbMltKeys);
+    }
     rt = g.dbl ? 2 : 4;
     cartIrIn = 0; /* incoming light is the outside world, not state */
     cartIrReads = 0; /* the read count is a host signal, not state */
