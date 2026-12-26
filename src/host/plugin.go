@@ -56,6 +56,10 @@ func (p *Plugin) Call(name string, args ...uintptr) uintptr {
 	if pr == nil {
 		return 0
 	}
+	switch name {
+	case "emu_load_rom", "emu_reset", "emu_state_load":
+		videos.game.Add(1) // the picture does not go on from the last one
+	}
 	r, _, _ := pr.Call(args...)
 	return r
 }

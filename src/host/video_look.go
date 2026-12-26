@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,9 +25,10 @@ const (
 	videoStopped = 2
 	videoLink    = 4
 
-	videoCoreSize = 0x412C // EMU_VIDEO_SIZE (sdk/emu_plugin.h)
-	videoHead     = 16     // structSize, flags, game, reserved
-	videoSize     = videoHead + videoCoreSize
+	videoCoreSize = 0x412C                    // EMU_VIDEO_SIZE (sdk/emu_plugin.h)
+	videoHead     = 16                        // structSize, flags, game, reserved
+	videoSize     = videoHead + videoCoreSize // ToolVideo now
+	videoSizeV1   = 0x413C                    // the first ToolVideo: a tool always has room for this
 
 	videoWait = 250 * time.Millisecond
 	videoGap  = 15 * time.Millisecond // at most one copy in a frame
@@ -45,11 +47,9 @@ type videoReq struct {
 type videoLooker struct {
 	one  sync.Mutex // one tool at a time
 	want atomic.Pointer[videoReq]
+	game atomic.Uint32 // goes up when a ROM or a state is loaded, and on a reset (Plugin.Call)
 
-	// main thread only
-	last time.Time
-	rom  string
-	game uint32
+	last time.Time // main thread only
 }
 
 var videos videoLooker
@@ -73,12 +73,8 @@ func (v *videoLooker) look(wait time.Duration) videoCopy {
 	return <-r.done // the main thread has it in hand
 }
 
-// tick runs on the main thread in every round. rom is "" with no game.
-func (v *videoLooker) tick(now time.Time, rom string, copyNow func() videoCopy) {
-	if rom != v.rom {
-		v.rom = rom
-		v.game++
-	}
+// tick runs on the main thread in every round.
+func (v *videoLooker) tick(now time.Time, running bool, copyNow func() videoCopy) {
 	if v.want.Load() == nil || now.Sub(v.last) < videoGap {
 		return
 	}
@@ -88,9 +84,19 @@ func (v *videoLooker) tick(now time.Time, rom string, copyNow func() videoCopy) 
 	}
 	v.last = now
 	c := videoCopy{code: videoNoGame}
-	if rom != "" {
+	if running {
 		c = copyNow()
-		c.game = v.game
+		c.game = v.game.Load()
 	}
 	r.done <- c
+}
+
+// put writes the copy into the tool's ToolVideo, as much as the tool
+// has room for: a tool built with a shorter ToolVideo keeps working.
+func (c *videoCopy) put(to []byte) {
+	n := min(len(to), videoHead+len(c.data))
+	for i, x := range [4]uint32{uint32(n), c.flags, c.game, 0} {
+		binary.LittleEndian.PutUint32(to[i*4:], x)
+	}
+	copy(to[videoHead:n], c.data)
 }

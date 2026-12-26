@@ -122,10 +122,13 @@
  *    ゲームの絵の権利は、それぞれの会社のもの。まとめて保存する、配る、には使わない。
  *  - 道具は out->structSize に sizeof(ToolVideo) を入れて呼ぶ。本体は、その大きさをこえて書かない。
  *    TOOL_OK のとき、structSize は本体が書いた大きさになる。TOOL_OK でなければ、out には何も書かない。
+ *    ToolVideo は後ろへ足すだけにする。TOOL_VIDEO_SIZE_V1 以上なら、古い道具でも、入る分だけ書く。
+ *    新しい道具は、返った structSize を見て、足された欄が書かれたかを確かめる。
  *  - **2P の通信中でも、写すのは 1P だけ。** そのとき TOOL_VIDEO_LINK が立つ。道具は、窓に「1P の画面」と出す。
  *  - 材料は、全部同じ瞬間のもの。ふつうはコマとコマの間。コマの途中で書きかえられた位置や色は、最後の値だけが見える。
  *    一時停止とデバッガで止まっている間は、待たずに、止まった所を写す（TOOL_VIDEO_STOPPED が立つ）。
- *  - game は、別のゲームを開くたびに変わる番号。前と変わっていたら、前の写しと混ぜない。
+ *  - game は、つながりが切れるたびに変わる番号：ゲームを開いた（同じゲームの開き直しも）、リセット、ステートを読んだ。
+ *    2P の側で起きた時も変わる。前と変わっていたら、前の写しと混ぜない。
  *  - 答えが出るまで戻らない（ふつう 1 コマほど。0.25 秒まで待ち、だめなら取り消す）。続けて呼んでも、1 コマに 1 回までになる。
  *    窓が重くならないように、窓とは別のスレッドか、間をあけて呼ぶ。
  *  - 答え：TOOL_VIDEO_E_PARAM（out が NULL か、structSize が足りない）、TOOL_VIDEO_E_NO_GAME、
@@ -232,7 +235,7 @@ typedef struct ToolBurst {
 typedef struct ToolVideo {
     uint32_t structSize;     /* 呼ぶ前に = sizeof(ToolVideo) */
     uint32_t flags;          /* TOOL_VIDEO_* */
-    uint32_t game;           /* 別のゲームを開くと変わる番号 */
+    uint32_t game;           /* 開き直し、リセット、ステート読みで変わる番号 */
     uint32_t reserved;       /* 0 */
     uint8_t  vram[2][0x2000];/* 8000-9FFF。[1] はカラーモードだけ */
     uint8_t  oam[0xA0];      /* FE00-FE9F */
@@ -241,6 +244,7 @@ typedef struct ToolVideo {
     uint8_t  lcdc, scy, scx, wy, wx, bgp, obp0, obp1;
     uint8_t  pad[4];         /* 0 */
 } ToolVideo;
+#define TOOL_VIDEO_SIZE_V1 0x413C  /* 最初の ToolVideo の大きさ。変えない */
 
 typedef struct ToolInfo {
     uint32_t    apiVersion;   /* = TOOL_API_VERSION */

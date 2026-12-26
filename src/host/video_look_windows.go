@@ -3,7 +3,6 @@
 package main
 
 import (
-	"encoding/binary"
 	"sync"
 	"syscall"
 	"time"
@@ -12,11 +11,7 @@ import (
 
 // videoTick runs in every round of the main loop, after lightTick.
 func videoTick() {
-	rom := ""
-	if app.core != nil {
-		rom = app.romPath
-	}
-	videos.tick(time.Now(), rom, videoNow)
+	videos.tick(time.Now(), app.core != nil, videoNow)
 }
 
 // videoNow copies the material of the game in this window (1P).
@@ -47,18 +42,18 @@ func videoNow() videoCopy {
 // only when the answer is TOOL_OK, and never past its structSize.
 var toolLookVideo = sync.OnceValue(func() uintptr {
 	return syscall.NewCallback(func(out uintptr) uintptr {
-		if out == 0 || *(*uint32)(unsafe.Pointer(out)) < videoSize {
+		if out == 0 {
+			return toolCode(videoParam)
+		}
+		room := *(*uint32)(unsafe.Pointer(out))
+		if room < videoSizeV1 {
 			return toolCode(videoParam)
 		}
 		c := videos.look(videoWait)
 		if c.code != 0 {
 			return toolCode(c.code)
 		}
-		to := unsafe.Slice((*byte)(unsafe.Pointer(out)), videoSize)
-		for i, x := range [4]uint32{videoSize, c.flags, c.game, 0} {
-			binary.LittleEndian.PutUint32(to[i*4:], x)
-		}
-		copy(to[videoHead:], c.data)
+		c.put(unsafe.Slice((*byte)(unsafe.Pointer(out)), min(room, videoSize)))
 		return 0
 	})
 })
