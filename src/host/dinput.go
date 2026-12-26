@@ -492,6 +492,42 @@ func padMapSet(id string, m [8]int) {
 	app.cfg.PadMaps[id] = m
 }
 
+// padMapKeys lists the names a device's mapping is stored under: the
+// exact identity, then the fallback of padMapLookupForPad.
+func padMapKeys(d padDevice) []string {
+	keys := []string{d.id}
+	switch d.kind {
+	case padXInput:
+		keys = append(keys, padIDForXInputIndex(d.index))
+	case padDS4:
+		if slot := ps4SlotByPath(d.path); slot >= 0 {
+			keys = append(keys, padIDForDS4Slot(slot))
+		}
+	case padDirectInput:
+		if d.name != "" {
+			keys = append(keys, padIDForDirectInput(padMapName(d.name)))
+		}
+	}
+	return keys
+}
+
+// padMapXForPad is padMapForPad for L, R, X, Y.
+func padMapXForPad(d padDevice) [4]int {
+	for _, k := range padMapKeys(d) {
+		if m, ok := app.cfg.PadMapsX[k]; ok {
+			return m
+		}
+	}
+	return padMapXDefaultForID(d.id)
+}
+
+func padMapXSet(id string, m [4]int) {
+	if app.cfg.PadMapsX == nil {
+		app.cfg.PadMapsX = make(map[string][4]int)
+	}
+	app.cfg.PadMapsX[id] = m
+}
+
 // padMapSourceActive reports whether one mapping source is active in
 // the current raw state (button mask + POV angle + X/Y axes).
 func padMapSourceActive(src int, buttons uint32, pov int, x, y int) bool {

@@ -66,6 +66,13 @@ EMU_API void     emu_link_receive(int byte);   /* partner finished sending: deli
 EMU_API int      emu_rumble_active(void);       /* 1 = MBC5 rumble motor on (rumble cart only), 0 = off; read-only */
 EMU_API int      emu_load_bootrom(const uint8_t *data, uint32_t size); /* 256 = DMG, 2304 = CGB */
 
+/* ---- optional: the picture's material, for a viewer ----
+ * One read-only copy: VRAM (0x4000, two banks), OAM (0xA0), BG and OBJ
+ * palettes (64 + 64), LCDC SCY SCX WY WX BGP OBP0 OBP1, 1 = color mode,
+ * three zeros. Returns EMU_VIDEO_SIZE, or 0 when size is smaller. */
+#define EMU_VIDEO_SIZE 0x412C
+EMU_API int      emu_video_copy(uint8_t *out, int size);
+
 /* ---- optional: infrared light ----
  * Two separate ports. emu_set_ir is the CGB console port ($FF56): the
  * host passes on/off and the core blinks at 38 kHz. The emu_ir_* trio
