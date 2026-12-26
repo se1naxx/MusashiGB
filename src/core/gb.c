@@ -5902,6 +5902,21 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
        host; start the frame afresh instead of running all of it at once. */
     if (loaded.frameTarget > loaded.cycles + 4 * 70224) loaded.frameTarget = loaded.cycles;
     memcpy(&g, &loaded, sizeof(GB));
+    /* The link notes to the host live outside g. A state saved in the
+       middle of an internal-clock transfer still has the byte and the
+       timer in g, but the "started" the host heard before the save is
+       gone, and without it the host never delivers the byte to the
+       partner. Say it again; the host answers with the partner's byte
+       (or $FF) before the timer runs out, as at the real start. An
+       external-clock wait needs nothing: emu_link_peek reads SC/SB
+       from g, so the host still sees it. Notes from the game that was
+       running before the load are dropped either way. */
+    linkStarted = linkDone = 0;
+    linkIn = 0xFF;
+    if (linkAllowed() && (g.sc & 0x81) == 0x81 && g.serialTimer > 0) {
+        linkStarted = 1;
+        linkOut = g.sb;
+    }
     rt = g.dbl ? 2 : 4;
     cartIrIn = 0; /* incoming light is the outside world, not state */
     cartIrReads = 0; /* the read count is a host signal, not state */
