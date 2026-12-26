@@ -243,3 +243,59 @@ func padMapDefaultForID(id string) [8]int {
 		return defaultPadMap()
 	}
 }
+
+// L/R/X/Y defaults: index 0 = L, 1 = R, 2 = X, 3 = Y. These are
+// buttons of a Super Famicom controller, not Game Boy functions, and
+// are used on SGB / SGB2 only. The read path uses the stored PadMapsX entry when the
+// device has one, else this default; the dialog shows this default
+// as the base for editing (same pattern as the 8-button maps).
+func defaultPadMapX() [4]int {
+	// DirectInput: buttons 4-7 (the shoulder/face buttons past
+	// A/B/Select/Start on most pads). A guess like the 8-button
+	// default; the remap UI exists to fix it per device.
+	return [4]int{4, 5, 6, 7}
+}
+
+func defaultXInputMapX() [4]int {
+	return [4]int{
+		padSrcXInputBase + 8,  // L: LB
+		padSrcXInputBase + 9,  // R: RB
+		padSrcXInputBase + 14, // X: X button
+		padSrcXInputBase + 15, // Y: Y button
+	}
+}
+
+func defaultDS4MapX() [4]int {
+	// Triangle and square are the turbo A / B of an unmapped DS4, so X
+	// and Y start empty.
+	return [4]int{padSrcDS4L1, padSrcDS4R1, -1, -1}
+}
+
+// padMapXDefaultForID returns the default L/R/X/Y mapping for a
+// device identity (same kind dispatch as padMapDefaultForID).
+func padMapXDefaultForID(id string) [4]int {
+	kind, _, ok := parsePadID(id)
+	if !ok {
+		return defaultPadMapX()
+	}
+	switch kind {
+	case "xinput", "xinput-index":
+		return defaultXInputMapX()
+	case "ds4":
+		return defaultDS4MapX()
+	default:
+		return defaultPadMapX()
+	}
+}
+
+// Bits of the Game Boy buttons (emu_set_input).
+const (
+	btnRight = 1 << iota
+	btnLeft
+	btnUp
+	btnDown
+	btnA
+	btnB
+	btnSelect
+	btnStart
+)

@@ -117,9 +117,48 @@ func remoteTick() {
 	if app.romPath != remoteROM { // the light belongs to the game it was meant for
 		remoteROM = app.romPath
 		remote.off()
+		tape.clear()
 	}
-	remote.tick(remoteReady(app.core), time.Now(), setIR)
+	tape.can.Store(app.core != nil && app.core.Has("emu_cgb_ir_run"))
+	if remote.tick(remoteReady(app.core), time.Now(), setIR) {
+		tape.clear() // the held light covers it, or the game cannot take it now
+	}
 }
+
+// tape plays the light of a real remote the way it was seen.
+var tape remoteTape
+
+// tapeFrame runs one frame in place of emu_run_frame when the tape has
+// a light in it.
+func tapeFrame(p *Plugin) bool {
+	if remote.lit || !tape.can.Load() {
+		return false
+	}
+	return tape.frame(setIR, func(maxT int) int {
+		return int(int32(p.Call("emu_cgb_ir_run", uintptr(maxT), ^uintptr(0), 0)))
+	})
+}
+
+// burstC is ToolBurst in C (sdk/tool_plugin.h).
+type burstC struct{ at, length uint32 }
+
+// ToolHost.remote_bursts. It runs on a thread of the tool and does not wait.
+var toolRemoteBursts = sync.OnceValue(func() uintptr {
+	return syscall.NewCallback(func(list, count uintptr) uintptr {
+		n := uint32(count)
+		if list == 0 || n < 1 || n > burstsMax {
+			return toolCode(lightFormat)
+		}
+		in := make([]burst, n)
+		for i, b := range unsafe.Slice((*burstC)(unsafe.Pointer(list)), n) {
+			if b.length < 1 || b.length > burstLong {
+				return toolCode(lightFormat)
+			}
+			in[i] = burst{b.at, b.length}
+		}
+		return toolCode(tape.take(remote.code.Load(), in))
+	})
+})
 
 var remoteROM string // main thread only
 
@@ -215,6 +254,7 @@ var toolTalkLight = sync.OnceValue(func() uintptr {
 var toolCancelLight = sync.OnceValue(func() uintptr {
 	return syscall.NewCallback(func() uintptr {
 		lights.cancel()
+		tape.clear() // up to 0.2 s of light still waits there
 		return 0
 	})
 })

@@ -632,6 +632,24 @@ static void sgbFillPalettes(const uint16_t cols[4]) {
 }
 static const uint16_t sgbDefaultPal[4] = {0x7FFF, 0x5294, 0x294A, 0x0000};
 
+/* State the host's SGB menu reads back (names and meaning by Muse).
+   - sgbIconEn, from ICON_EN ($0E), bits as in Pan Docs: bit0 = built-in
+     palettes prohibited, bit1 = controller set-up prohibited, bit2 = no
+     more packets. Only a reset clears it.
+   - sgbPalPri, from PAL_PRI ($19): 1 = the menu palette is refused.
+   - sgbMenuPal: the screen shows a palette from the menu; sgbGamePal is
+     then what the game had. The game's next palette command wins, and
+     it must start from its own colors, not from the menu's. */
+static uint8_t sgbIconEn;
+static int sgbPalPri;
+static int sgbMenuPal;
+static uint16_t sgbGamePal[4][4];
+
+static void sgbUseGamePal(void) {
+    if (sgbMenuPal) memcpy(sgbPal, sgbGamePal, sizeof sgbPal);
+    sgbMenuPal = 0;
+}
+
 static void sgbSetPalColor(int pal, int idx, uint16_t c) {
     if (idx == 0) {
         for (int p = 0; p < 4; p++) sgbPal[p][0] = c;
@@ -649,6 +667,7 @@ static uint16_t sgbPktColor(int i) {
    (byte 15 unused). palA[0] / palB[0] writes go through the shared
    color 0 (only palA has a color 0 in the packet). */
 static void sgbPalCmd(int palA, int palB) {
+    sgbUseGamePal();
     for (int i = 0; i < 4; i++) sgbSetPalColor(palA, i, sgbPktColor(1 + i * 2));
     for (int i = 1; i < 4; i++) sgbSetPalColor(palB, i, sgbPktColor(9 + (i - 1) * 2));
 }
@@ -980,6 +999,7 @@ static void sgbApplyAtf(int n) {
    PAL_SET with differing color 0s (e.g. Tamagotchi sysPal[24] white
    vs sysPal[27] black) shows palette 0's color 0 as the backdrop. */
 static void sgbPalSet(void) {
+    sgbUseGamePal();
     int id0 = le16(sgbPkt + 1);
     for (int i = 0; i < 4; i++) {
         int id = le16(sgbPkt + 1 + i * 2);
@@ -1083,18 +1103,24 @@ static void sgbDispatch(void) {
     case 0x07: sgbAttrChr(); break;    /* ATTR_CHR */
     case 0x0A: sgbPalSet(); break;  /* PAL_SET (Stage 4) */
     case 0x0B: sgbPalTrn(); break;  /* PAL_TRN (Stage 4) */
+    case 0x0E: sgbIconEn = sgbPkt[1] & 7; break; /* ICON_EN */
     case 0x11: sgbMltReq(); break;  /* MLT_REQ (Stage 5a) */
     case 0x13: sgbChrTrn(); break;    /* CHR_TRN (Stage 3) */
     case 0x14: sgbPctTrn(); break;    /* PCT_TRN (Stage 3) */
     case 0x15: sgbAttrTrn(); break;  /* ATTR_TRN (Stage 4) */
     case 0x16: sgbAttrSet(); break;  /* ATTR_SET (Stage 4) */
     case 0x17: sgbMaskEn(); break;    /* MASK_EN (Stage 3) */
+    case 0x19: /* PAL_PRI */
+        sgbPalPri = sgbPkt[1] & 1;
+        if (sgbPalPri) sgbUseGamePal();
+        break;
     default: break; /* No-op commands (SOUND, SOU_TRN, ATRC_EN, ...):
                        received, ignored (design §5). */
     }
 }
 
 static void sgbJoypWrite(uint8_t v) {
+    if (sgbIconEn & 4) return; /* packets are off until a reset */
     uint8_t sel = v & 0x30;
     if (sel == 0x00) { /* start pulse */
         /* A continuation packet keeps the command buffer; any other
@@ -1146,6 +1172,7 @@ static void sgbReset(void) {
        the game looks like a DMG game until its first palette packet
        arrives. Attribute map defaults to palette 0 everywhere. */
     sgbFillPalettes(sgbDefaultPal);
+    sgbIconEn = 0; sgbPalPri = 0; sgbMenuPal = 0;
     memset(sgbAttr, 0, sizeof sgbAttr);
     /* Stage 3: border back to default (all black), mask off. */
     memset(sgbBorderChr, 0, sizeof sgbBorderChr);
@@ -3588,6 +3615,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
                        SGB palettes (same as sgbReset), so the game
                        starts with the standard DMG shades. */
                     sgbFillPalettes(sgbDefaultPal);
+                    sgbMenuPal = 0;
                 }
                 hwPostBootRegs();
                 g.sp = 0xFFFE; g.pc = 0x0100;
@@ -4590,6 +4618,16 @@ EXPORT void emu_set_sgb_border_mode(int mode) {
     if (mode == 0 || mode == 1) sgbBorderMode = mode;
 }
 EXPORT int emu_get_sgb_border_mode(void) { return sgbBorderMode; }
+
+/* For the host's SGB menu. emu_sgb_hw: 0 = not SGB, 1 = SGB (also when
+   AUTO chose it), 2 = SGB2. emu_sgb_menu_palette: 1 while the palette of
+   emu_set_sgb_palette is on the screen. */
+EXPORT int emu_sgb_active(void) { return sgbActive() && !g.cgb; }
+EXPORT int emu_sgb_hw(void) { return !emu_sgb_active() ? 0 : hwSelect == HW_SGB2 ? 2 : 1; }
+EXPORT int emu_sgb_icon_en(void) { return sgbIconEn; }
+EXPORT int emu_sgb_pal_pri(void) { return sgbPalPri; }
+EXPORT int emu_sgb_menu_palette(void) { return sgbMenuPal; }
+EXPORT void emu_sgb_restore_game_palette(void) { if (emu_sgb_active()) sgbUseGamePal(); }
 EXPORT int emu_fps_milli(void) { return 59727; }
 
 /* MusashiGB boot logo variant E: kanji "Musashi" + "GB" as 24 tiles
@@ -5520,7 +5558,9 @@ static uint16_t rgb555(uint32_t rgb) {
    (the game wins); re-picking from the menu re-applies the menu
    palette. The border palettes are untouched. */
 EXPORT void emu_set_sgb_palette(const uint32_t *p) {
-    if (!p || !sgbActive() || g.cgb) return;
+    if (!p || !sgbActive() || g.cgb || sgbPalPri) return;
+    if (!sgbMenuPal) memcpy(sgbGamePal, sgbPal, sizeof sgbGamePal);
+    sgbMenuPal = 1;
     uint16_t cols[4];
     for (int i = 0; i < 4; i++) cols[i] = rgb555(p[i] & 0xFFFFFF);
     sgbFillPalettes(cols);
@@ -5576,8 +5616,9 @@ EXPORT const uint32_t *emu_framebuffer(void) {
                 int px = x & 7, py = y & 7;
                 if (entry & 0x4000) px = 7 - px; /* H-flip */
                 if (entry & 0x8000) py = 7 - py; /* V-flip */
-                t = &sgbBorderChr[tileNum * 32];
-                int col = borderCol(t, px, py);
+                /* CHR_TRN sends 256 tiles; a map entry can name 1024. The
+                   others are drawn empty (sgb_mean_test found this). */
+                int col = tileNum < 256 ? borderCol(&sgbBorderChr[tileNum * 32], px, py) : 0;
                 outfb[y * 256 + x] = sgbRgb32(sgbBorderPal[bp][col]);
             }
         }
@@ -5964,6 +6005,26 @@ EXPORT uint32_t emu_debug_sgb(void) {
    for the host debugger; it is never called from the CPU path and must
    never touch step()/tick(). */
 EXPORT uint8_t emu_debug_read_raw(uint16_t a) { return rawRead(a); }
+/* The picture's material as one copy, for a viewer (ToolHost.video_watch).
+   No address is taken: work RAM, saves and the ROM cannot be reached
+   from here. Read-only like the rest of the debug API; not part of the
+   CPU path. Returns the bytes written, 0 when out is too small.
+   Layout: VRAM (2 banks), OAM, BG palettes, OBJ palettes, then LCDC SCY
+   SCX WY WX BGP OBP0 OBP1, 1 = color mode, three zeros. */
+#ifndef EMU_VIDEO_SIZE
+#define EMU_VIDEO_SIZE 0x412C /* sdk/emu_plugin.h */
+#endif
+EXPORT int emu_video_copy(uint8_t *out, int size) {
+    if (!out || size < EMU_VIDEO_SIZE) return 0;
+    uint8_t *p = out;
+    memcpy(p, g.vram, sizeof g.vram); p += sizeof g.vram;
+    memcpy(p, g.oam, sizeof g.oam); p += sizeof g.oam;
+    memcpy(p, g.bgpal, sizeof g.bgpal); p += sizeof g.bgpal;
+    memcpy(p, g.obpal, sizeof g.obpal); p += sizeof g.obpal;
+    const uint8_t r[12] = { g.lcdc, g.scy, g.scx, g.wy, g.wx, g.bgp, g.obp0, g.obp1, g.cgb ? 1 : 0, 0, 0, 0 };
+    memcpy(p, r, sizeof r); p += sizeof r;
+    return (int)(p - out);
+}
 
 /* UI Phase 8 (core breakpoints + watchpoints). The host syncs its
    BP/WP lists into these tables; the tables live in static globals
