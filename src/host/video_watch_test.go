@@ -185,7 +185,7 @@ func TestVideoWatchRandom(t *testing.T) {
 		for range r.Intn(3) {
 			i := r.Intn(2 * videoTiles)
 			p := i/videoTiles*videoBank + i%videoTiles*16 + r.Intn(16)
-			if !contains(changed[seq], i) {
+			if !hasPicture(changed[seq], i) {
 				pic[p]++
 				changed[seq] = append(changed[seq], i)
 			}
@@ -201,7 +201,7 @@ func TestVideoWatchRandom(t *testing.T) {
 	}
 }
 
-func contains(l []int, x int) bool {
+func hasPicture(l []int, x int) bool {
 	for _, y := range l {
 		if x == y {
 			return true
