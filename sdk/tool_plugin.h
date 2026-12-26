@@ -100,6 +100,19 @@
  *  - 答え（上から順に見る）：TOOL_LIGHT_E_FORMAT（ms がおかしい）、TOOL_LIGHT_E_NO_GAME、
  *    TOOL_LIGHT_E_NO_IR（カラーモードではない、コアに emu_set_ir がない。talk_light が使えないコアでも、これがあれば使える）、
  *    TOOL_LIGHT_E_BUSY（一時停止、2P リンク、ほかの会話）、TOOL_OK。
+ *
+ * リモコンの光を、見えたとおりに渡す口（remote_bursts、2026-12-25 に後ろへ足した）
+ *  - structSize が 80 より小さい本体には、この欄がない。使う前に structSize と NULL を見る。
+ *  - remote_light は「光りっぱなし」にする。こちらは、道具が測った 1 つ 1 つの光を、同じ間かくのまま、コマの途中でもつけ消しする。
+ *  - at は、光がついた時刻（道具の時計、マイクロ秒。0 に戻ってもよい）。len は、光っていた長さ（1 から 1000000）。
+ *    古い順に並べ、1 回に 64 個まで。38kHz の細かい点めつは、本体がつける。
+ *  - 本体は 0.2 秒おくれて再生する。道具は、光を見てからその間に渡す。間に合わなかった光は、着いた時から数えなおして再生する。
+ *    0.4 秒より長い暗さは、間かくを数えなおす。早送り中は、間かくが合わないことがある。
+ *  - 待たずにすぐ戻る。使う人が本物のリモコンを押した時だけ呼ぶ。答えは remote_light と同じ。
+ *    ただし、TOOL_LIGHT_E_NO_IR は、コアに emu_cgb_ir_run がない時も返す（remote_light は使えることがある）。
+ *  - まだ再生していない光は、remote_light が消える時と、cancel_light で捨てる。R キーか remote_light で光っている間も捨てる。
+ *    まだ再生の列に入れていない光は 512 個まで。あふれたら古い順に捨てる（TOOL_OK のまま）。
+ *  - 再生する所は、本体に 1 つだけ。**どの道具の光かは見分けない。** 2 つの道具が同時に渡すと混ざるので、同時に使わない。
  */
 #ifndef MUSASHI_TOOL_PLUGIN_H
 #define MUSASHI_TOOL_PLUGIN_H
@@ -184,6 +197,11 @@ typedef struct ToolGame {
     int32_t running;         /* 1 = いま動いている */
 } ToolGame;
 
+typedef struct ToolBurst {
+    uint32_t at;             /* 光がついた時刻（道具の時計、us） */
+    uint32_t len;            /* 光っていた長さ（us） */
+} ToolBurst;
+
 typedef struct ToolInfo {
     uint32_t    apiVersion;   /* = TOOL_API_VERSION */
     uint32_t    structSize;   /* = sizeof(ToolInfo) */
@@ -205,6 +223,7 @@ typedef struct ToolHost {
     void      (*cancel_light)(void);                 /* 構えと HOLD をやめる。どのスレッドからでもよい */
     int32_t   (*list_games)(ToolGame *out, int32_t max, int32_t *more); /* 上の説明 */
     int32_t   (*remote_light)(uint32_t ms);          /* 上の説明。TOOL_OK か TOOL_LIGHT_E_* を返す */
+    int32_t   (*remote_bursts)(const ToolBurst *list, uint32_t count); /* 同じ */
 } ToolHost;
 
 #ifdef __cplusplus

@@ -2411,8 +2411,8 @@ func emulateFrame(fast bool) {
 	p.Call("emu_set_input", uintptr(app.keys|app.padKeys))
 	p.Call("emu_set_time", uintptr(time.Now().Unix()))
 	for i := 0; i < frames; i++ {
-		tiltTick()                                // extension carts: one tilt input per emulated frame
-		if !lights.frame(lightGame, time.Now()) { // a tool waits for the game's light
+		tiltTick()                                                 // extension carts: one tilt input per emulated frame
+		if !lights.frame(lightGame, time.Now()) && !tapeFrame(p) { // a tool waits for the game's light, or shows one
 			p.Call("emu_run_frame")
 		}
 		app.totalFrame++ // "リアル電池" counter: one emulated frame
