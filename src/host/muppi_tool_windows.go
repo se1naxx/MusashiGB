@@ -74,6 +74,7 @@ func loadMuppiTool(dir string) (*muppiTool, error) {
 	if path == "" {
 		return nil, nil
 	}
+	startupMeterStep(path)
 	dll, err := syscall.LoadDLL(path)
 	if err != nil {
 		return nil, err
