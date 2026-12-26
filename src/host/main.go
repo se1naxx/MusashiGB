@@ -110,6 +110,7 @@ type App struct {
 	savedStyle uintptr
 	keys       uint32
 	padKeys    uint32
+	menuOp     uintptr   // 操作 menu; its last item is SGB マルチプレイ
 	seatKeys   [3]uint32 // 2P-4P of one SGB game (seats.go)
 	frame      Image
 	prev       []uint32
@@ -688,6 +689,7 @@ func buildMenu() uintptr {
 		addItem(seats, idSeatsBase+i, L(n))
 	}
 	addSub(op, seats, L("SGB マルチプレイ（SGB・SGB2 専用）"))
+	app.menuOp = op
 	addSub(bar, op, L("操作(&O)"))
 
 	pl := popup()
@@ -858,6 +860,12 @@ func refreshMenuChecks() {
 	sgb := sgbSelected()
 	enable(idPad3Settings, sgb && seatMax(app.cfg.SGBPlayers) >= 3)
 	enable(idPad4Settings, sgb && seatMax(app.cfg.SGBPlayers) >= 4)
+	n, _, _ := pGetMenuItemCount.Call(app.menuOp)
+	grey := uintptr(MF_GRAYED)
+	if sgb {
+		grey = MF_ENABLED
+	}
+	pEnableMenuItem.Call(app.menuOp, n-1, 0x400|grey) // MF_BYPOSITION
 	for i, m := range seatsChoices {
 		check(idSeatsBase+i, app.cfg.SGBPlayers == m)
 		enable(idSeatsBase+i, sgb)

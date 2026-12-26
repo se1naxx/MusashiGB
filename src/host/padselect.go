@@ -836,6 +836,19 @@ func openPadSettingsWindow(player int) {
 	padRefreshDialogNoScan()
 }
 
+// padDlgReopen makes the open dialog again in the same place, for a new
+// language: most of its texts are set only when it is made.
+func padDlgReopen() {
+	if app.padWin == 0 {
+		return
+	}
+	var r RECT
+	pGetWindowRect.Call(app.padWin, uintptr(unsafe.Pointer(&r)))
+	pDestroyWindow.Call(app.padWin)
+	openPadSettingsWindow(app.padDlgPlayer)
+	pSetWindowPos.Call(app.padWin, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), SWP_NOZORDER)
+}
+
 // padDeviceComboLabel is one device select box row: name
 // (detail・state), plus the player it is assigned to, if any.
 func padDeviceComboLabel(d padDevice) string {

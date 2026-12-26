@@ -165,6 +165,10 @@ func padPaint(hwnd uintptr) {
 		if s.row == 8 || s.row == 9 {
 			h = 24 // the rest is behind the body
 		}
-		label(padRowName(s.row), s.x, s.y, s.w, h, text)
+		name := padRowName(s.row)
+		if app.cfg.Lang == 1 && s.row < 4 {
+			name = [4]string{"↑", "↓", "←", "→"}[s.row] // the words are too long
+		}
+		label(name, s.x, s.y, s.w, h, text)
 	}
 }

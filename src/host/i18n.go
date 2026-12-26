@@ -36,6 +36,7 @@ func setLanguage(l int) {
 	pDestroyMenu.Call(old)
 	refreshMenuChecks()
 	updateTitle()
+	padDlgReopen()
 	logf("language: %d", l)
 	pInvalidateRect.Call(app.hwnd, 0, 1)
 }
