@@ -4254,8 +4254,8 @@ static void stopLcdUpdate(void) {
         for (int x = 0; x < 160; x++) {
             uint16_t v = g.disp[y * 160 + x];
             int d0 = (v >> 2) & 3;
-            int64_t d = ((int64_t)deq << 16) +
-                        (((int64_t)(d0 - deq) << 16) * (int64_t)f >> 16);
+            int64_t d = (int64_t)deq * 65536 +
+                        ((int64_t)(d0 - deq) * 65536 * (int64_t)f >> 16);
             int shade = clampInt((int)((d + 32768) >> 16), 0, 3); /* round to nearest */
             g.disp[y * 160 + x] = (uint16_t)((d0 << 2) | shade);
         }
@@ -5805,6 +5805,39 @@ static int convertOldState(const uint8_t *buf, uint32_t size, GB *out) {
     return 1;
 }
 
+/* A state file is the raw GB struct, so a damaged file would put any
+   number into it. The ones that pick a memory location or decide how
+   long a loop runs must be possible values; else the state is refused
+   and the running game stays as it is. mean_test breaks states on
+   purpose; it also checks that healthy ones pass. */
+static int in(int64_t v, int64_t lo, int64_t hi) { return v >= lo && v <= hi; }
+static int stateSane(const GB *s) {
+    const int big = 1 << 24; /* counters: more than any real value */
+    if (s->cycles > (1ull << 62) || s->frameTarget > s->cycles + 4 * 70224) return 0;
+    if (s->stopLcdCyc > s->cycles || s->apuOnCyc > s->cycles + 4 * 70224) return 0;
+    if (!in(s->cgb, 0, 1) || !in(s->dbl, 0, 1) || !in(s->vbk, 0, 1) || !in(s->svbk, 0, 7)) return 0;
+    if (!in(s->bootMode, 0, 2) || s->stopLcdRow > 145 || s->tama5_reg > 15) return 0;
+    if (s->lo > sizeof rom - 0x4000 || s->hi > sizeof rom - 0x4000) return 0;
+    if (!in(s->ramSize, 0, s->mbc == MBC_EXT ? big : (int)sizeof s->ram) || !in(s->romBanks, 0, sizeof rom / 0x4000) || !in(s->mbc, 0, 255)) return 0;
+    if (!in(s->bank1, 0, 0x1FF) || !in(s->bank2, 0, 0x1FF) || !in(s->romBank, 0, 0xFFFF) || !in(s->ramBank, 0, 0xFF)) return 0;
+    if (s->ly > 153 || !in(s->mode, 0, 3) || !in(s->dot, 0, 456)) return 0;
+    if (!in(s->lcdX, -big, big) || !in(s->bgH, 0, 8) || !in(s->bgN, 0, 8 - s->bgH) || !in(s->faddr, 0, 0x1FFF)) return 0;
+    if (!in(s->sprN, 0, 10) || !in(s->sprCur, 0, 39) || !in(s->scanIdx, 0, 40)) return 0;
+    for (int i = 0; i < 10; i++) if (!in(s->spr[i], 0, 39)) return 0;
+    if (!in(s->dmaIdx, -1, 160) || !in(s->hdmaRemain, 0, 128)) return 0;
+    if (!in(s->rtcSub, 0, 4194304 * 60) || !in(s->ch4CountDown, 0, big) || !in(s->serialTimer, -big, big)) return 0;
+    if (!in(s->sampleAcc, -big, 1 << 30) || !in(s->accN, 0, big)) return 0;
+    const float f[4] = {s->accL, s->accR, s->capL, s->capR};
+    for (int i = 0; i < 4; i++) if (!(f[i] > -1e9f && f[i] < 1e9f)) return 0; /* NaN too */
+    for (int i = 0; i < 4; i++) {
+        const Chan *c = &s->ch[i];
+        if (!in(c->duty, 0, 3) || !in(c->pendDuty, 0, 3) || !in(c->dutyPos, 0, 7) || !in(c->pos, 0, 31)) return 0;
+        if (!in(c->freq, 0, 2047) || !in(c->timer, -big, big) || !in(c->period, 0, big) || !in(c->vol, 0, 15)) return 0;
+        if (!in(c->volCode, 0, 3) || !in(c->sample, 0, 15) || !in(c->sweepShift, 0, 7) || !in(c->shadow, 0, 0xFFFF)) return 0;
+    }
+    return 1;
+}
+
 EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
     if (!buf || !romLoaded) return 0;
     uint32_t magic, version, hdrSize, hdrRom;
@@ -5814,13 +5847,11 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
     if (magic != STATE_MAGIC || hdrSize != size) return 0;
     if (version < STATE_MIN_VERSION || version > STATE_VERSION) return 0;
     if (hdrRom != romCheck()) return 0;
-    if (size == sizeof(GB)) {
-        memcpy(&g, buf, sizeof(GB));
-    } else {
-        static GB converted;
-        if (!convertOldState(buf, size, &converted)) return 0;
-        memcpy(&g, &converted, sizeof(GB));
-    }
+    static GB loaded;
+    if (size == sizeof(GB)) memcpy(&loaded, buf, sizeof(GB));
+    else if (!convertOldState(buf, size, &loaded)) return 0;
+    if (!stateSane(&loaded)) return 0;
+    memcpy(&g, &loaded, sizeof(GB));
     rt = g.dbl ? 2 : 4;
     cartIrIn = 0; /* incoming light is the outside world, not state */
     cartIrReads = 0; /* the read count is a host signal, not state */
