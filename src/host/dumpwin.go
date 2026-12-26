@@ -506,6 +506,14 @@ func dumpPluginPort(hwnd uintptr, p *dumperPlugin, title string) (string, bool) 
 	return port, true
 }
 
+// dumpCloseWindow closes the dump window and leaves the main window in
+// front. Without the first call Windows may activate the program that
+// was in front before (seen: Explorer came over the game).
+func dumpCloseWindow(hwnd uintptr) {
+	pSetForegroundWindow.Call(app.hwnd)
+	pDestroyWindow.Call(hwnd)
+}
+
 func dumpWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	defer logPanic("dump window")
 	switch msg {
@@ -556,7 +564,7 @@ func dumpWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			dumpCancel()
 			return 0
 		case idDumpCloseBtn:
-			pDestroyWindow.Call(hwnd)
+			dumpCloseWindow(hwnd)
 			return 0
 		}
 	case WM_CLOSE:
@@ -564,7 +572,7 @@ func dumpWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		if dumpSess.snapshot().running {
 			dumpCancel()
 		}
-		pDestroyWindow.Call(hwnd)
+		dumpCloseWindow(hwnd)
 		return 0
 	case WM_DESTROY:
 		if hwnd == app.dumpWin {
