@@ -171,6 +171,14 @@ func startLink() {
 		saveUnreadable(path2, err)
 		return
 	}
+	if !startSave(core, p2SavePath(), save2) {
+		detachCartExt(core)
+		app.p2 = nil
+		core.Release()
+		os.Remove(tmp.Name())
+		p2Lock.Release()
+		return
+	}
 	p2.saveLock = p2Lock
 	logf("link play started: 2P ROM %s (%s)", path, romInfo(data))
 	dbgSyncCore() // UI Phase 8: clear the core BP/WP tables, so a stop in one linked core cannot desync the pair
@@ -178,7 +186,6 @@ func startLink() {
 	core.Call("emu_set_time", uintptr(time.Now().Unix()))
 	applyPalette()
 	applySGBBorderMode()
-	giveSRAM(core, save2)
 	app.core.Call("emu_link_enable", 1)
 	core.Call("emu_link_enable", 1)
 	p2.pend1, p2.pend2 = -1, -1

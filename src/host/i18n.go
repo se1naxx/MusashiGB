@@ -45,6 +45,9 @@ var trEN = map[string]string{
 	// a save in danger (fileutil.go)
 	saveTextUnreadable: "The save file could not be read, so the game was not opened.\nStarting without it would write an empty save over it.\n\nWait a moment, or check other programs (antivirus, OneDrive), then open the game again.\n\n",
 	saveTextUnwritten:  "The game's save could not be written to its file.\nIf you close now, your progress is lost.\n\nLeave the game open and check:\n- Is the disk full?\n- Is MusashiGB in a folder that cannot be written, such as Program Files?\n- Is another program using the file?\n\nMusashiGB tries again by itself.\n\n",
+	saveTextShort:      "The save file is shorter than usual. It may have been cut off half way.\n\nThis game: %s\nThis file: %s\n\nIf you open it as it is, the missing part will be empty.\nBefore opening, the file is kept under another name.\n\nOpen it as it is?\n(\"No\" stops here and changes nothing.)\n\n",
+	saveTextNoCopy:     "The save could not be kept under another name, so the game was not opened.\nThe original file is as it was.\n\nCheck that the disk is not full and that the folder can be written, then open the game again.\n\n",
+	saveTextRefused:    "The save could not be read. The game starts without a save.\n\nThe original file is kept under another name.\n",
 	saveTextClose:      "The game's save is still not written to its file.\nIf you close now, your progress is lost.\n\nClose anyway?",
 	"セーブを書けました":        "The save is written now",
 
@@ -448,4 +451,5 @@ var trEN = map[string]string{
 	"TAMA5・HuC3 カートのセーブ書き戻しは未対応です。\nファームウェアが書き込みにまだ対応していないため、書き戻しはできません（吸い出しはできます）。": "Writing a save back to a TAMA5 or HuC3 cartridge is not supported.\nThe firmware does not support writing yet, so the save cannot be written back (dumping it works).",
 	"カートの現在のセーブデータは上書きされます（書き戻し前に吸い出して .sav.bak に退避します）。\n":                          "The save data now on the cartridge will be overwritten (it is dumped to .sav.bak first).\n",
 	"セーブデータの保存に失敗しました: %v": "Could not save the save data: %v",
+	"バイト": "bytes",
 }
