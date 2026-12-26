@@ -45,6 +45,19 @@ type Player2 struct {
 	buf        []int16
 }
 
+// linkTextNoSGB: fix29, the original SGB has no link port (only SGB2 does).
+const linkTextNoSGB = "SGB では通信できません。SGB にはリンクポートがありません（SGB2 なら通信できます）。"
+
+// reset starts 2P's game again, after 1P's. A byte on its way between the
+// two is gone with it (emu_link_enable forgets it too).
+func (p *Player2) reset() {
+	p.core.Call("emu_reset")
+	app.core.Call("emu_link_enable", 1)
+	p.core.Call("emu_link_enable", 1)
+	p.pend1, p.pend2 = -1, -1
+	p.prev = nil
+}
+
 func p2SavePath() string {
 	p := app.p2
 	if p.sameRom {
@@ -63,7 +76,7 @@ func startLink() {
 	}
 	if app.cfg.Hardware == hwSGB {
 		// fix29: the original SGB has no link port (only SGB2 does).
-		msgBox(app.hwnd, L("SGB では通信できません。SGB にはリンクポートがありません（SGB2 なら通信できます）。"), appName, MB_ICONINFORMATION)
+		msgBox(app.hwnd, L(linkTextNoSGB), appName, MB_ICONINFORMATION)
 		return
 	}
 	if !app.core.Has("emu_run_slice") {
