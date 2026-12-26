@@ -5789,7 +5789,31 @@ EXPORT int emu_sram_load(const uint8_t *buf, uint32_t size) {
 
 EXPORT int emu_sram_dirty(void) { int d = sramDirty; sramDirty = 0; return d; }
 
-#define SGB_STATE_TRAILER 103000
+/* SGB state lives outside GB, so a state carries it in a trailer
+   after the GB struct. The trailer is one struct: its size is the
+   sum the compiler makes of the fields, never a hand-written number
+   that a new field can outgrow. sgbBorderMode is the user's border
+   display setting, not game state, so it is not in here. The menu
+   palette pair is: without sgbGamePal, a state saved while the menu
+   colors were showing would make those colors the game's own. */
+typedef struct {
+    char magic[4]; /* "SGB1" */
+    uint16_t pal[4][4];
+    uint8_t attr[20 * 18];
+    uint8_t borderChr[256 * 32];
+    uint16_t borderMap[32 * 28];
+    uint16_t borderPal[3][16];
+    uint32_t freezeFb[160 * 144];
+    uint8_t pkt[112];
+    uint16_t sysPal[512][4];
+    uint8_t atf[45][90];
+    uint16_t gamePal[4][4];
+    int v[17]; /* mask, mltCount, mltCur, pktLen, pktTotal, pktBit,
+                  pktByte, pktBytes, pktState, lastCmd, cmdCount,
+                  lastPkt, lastData1, iconEn, palPri, menuPal, mltIdOn */
+    uint8_t mltKeys[4];
+} SgbStateTrailer;
+#define SGB_STATE_TRAILER ((uint32_t)sizeof(SgbStateTrailer))
 EXPORT uint32_t emu_state_size(void) { return (uint32_t)sizeof(GB) + SGB_STATE_TRAILER; }
 
 EXPORT int emu_state_save(uint8_t *buf, uint32_t max) {
@@ -5798,19 +5822,75 @@ EXPORT int emu_state_save(uint8_t *buf, uint32_t max) {
        time the game was not running (not the play time again). */
     if (nowSec > 0) g.rtcTime = nowSec;
     memcpy(buf, &g, sizeof(GB));
-    uint8_t *t = buf + sizeof(GB); memset(t, 0, SGB_STATE_TRAILER);
-    memcpy(t, "SGB1", 4); t += 4;
-    memcpy(t, sgbPal, sizeof sgbPal); t += sizeof sgbPal;
-    memcpy(t, sgbAttr, sizeof sgbAttr); t += sizeof sgbAttr;
-    memcpy(t, sgbBorderChr, sizeof sgbBorderChr); t += sizeof sgbBorderChr;
-    memcpy(t, sgbBorderMap, sizeof sgbBorderMap); t += sizeof sgbBorderMap;
-    memcpy(t, sgbBorderPal, sizeof sgbBorderPal); t += sizeof sgbBorderPal;
-    memcpy(t, sgbFreezeFb, sizeof sgbFreezeFb); t += sizeof sgbFreezeFb;
-    memcpy(t, sgbPkt, sizeof sgbPkt); t += sizeof sgbPkt;
-    int v[12] = {sgbMask, sgbBorderMode, sgbMltCount, sgbMltCur, sgbPktLen, sgbPktTotal, sgbPktBit, sgbPktByte, sgbPktBytes, sgbPktState, sgbLastCmd, sgbCmdCount};
-    memcpy(t, v, sizeof v); t += sizeof v;
-    memcpy(t, sgbMltKeys, sizeof sgbMltKeys);
+    SgbStateTrailer *t = (SgbStateTrailer *)(buf + sizeof(GB));
+    memset(t, 0, sizeof *t);
+    memcpy(t->magic, "SGB1", 4);
+    memcpy(t->pal, sgbPal, sizeof t->pal);
+    memcpy(t->attr, sgbAttr, sizeof t->attr);
+    memcpy(t->borderChr, sgbBorderChr, sizeof t->borderChr);
+    memcpy(t->borderMap, sgbBorderMap, sizeof t->borderMap);
+    memcpy(t->borderPal, sgbBorderPal, sizeof t->borderPal);
+    memcpy(t->freezeFb, sgbFreezeFb, sizeof t->freezeFb);
+    memcpy(t->pkt, sgbPkt, sizeof t->pkt);
+    memcpy(t->sysPal, sgbSysPal, sizeof t->sysPal);
+    memcpy(t->atf, sgbAtf, sizeof t->atf);
+    memcpy(t->gamePal, sgbGamePal, sizeof t->gamePal);
+    int v[17] = {sgbMask, sgbMltCount, sgbMltCur, sgbPktLen, sgbPktTotal,
+                 sgbPktBit, sgbPktByte, sgbPktBytes, sgbPktState, sgbLastCmd,
+                 sgbCmdCount, sgbLastPkt, sgbLastData1, sgbIconEn, sgbPalPri,
+                 sgbMenuPal, sgbMltIdOn};
+    memcpy(t->v, v, sizeof v);
+    memcpy(t->mltKeys, sgbMltKeys, sizeof t->mltKeys);
     return 1;
+}
+
+/* A damaged trailer must not put impossible numbers into the packet
+   receiver (a negative sgbPktBit is a negative shift on the next
+   bit). Checked before anything is committed, so a refused state
+   leaves the running game as it is. */
+static int sgbTrailerSane(const SgbStateTrailer *t) {
+    if (t->magic[0] != 'S' || t->magic[1] != 'G' || t->magic[2] != 'B' || t->magic[3] != '1') return 0; /* no memcmp: freestanding */
+    const int *v = t->v;
+    if (v[0] < 0 || v[0] > 3) return 0;                    /* mask */
+    if (v[1] != 1 && v[1] != 2 && v[1] != 4) return 0;    /* mltCount */
+    if (v[2] < 0 || v[2] > 3) return 0;                    /* mltCur (2 with count 1 is the MLT_REQ glitch) */
+    if (v[3] < 0 || v[3] > 112) return 0;                  /* pktLen */
+    if (v[4] < 0 || v[4] > 112 || v[4] % 16 != 0) return 0; /* pktTotal */
+    if (v[3] > v[4]) return 0;
+    if (v[5] < 0 || v[5] > 7) return 0;                    /* pktBit */
+    if (v[6] < 0 || v[6] > 255) return 0;                  /* pktByte */
+    if (v[7] < 0 || v[7] > 16) return 0;                   /* pktBytes */
+    if (v[8] < 0 || v[8] > 2) return 0;                    /* pktState */
+    if (v[9] < 0 || v[9] > 255) return 0;                  /* lastCmd */
+    if (v[10] < 0 || v[10] > 255) return 0;                 /* cmdCount */
+    if (v[11] < 0 || v[11] > 7) return 0;                   /* lastPkt */
+    if (v[12] < 0 || v[12] > 255) return 0;                 /* lastData1 */
+    if (v[13] < 0 || v[13] > 7) return 0;                   /* iconEn */
+    if (v[14] < 0 || v[14] > 1) return 0;                   /* palPri */
+    if (v[15] < 0 || v[15] > 1) return 0;                   /* menuPal */
+    if (v[16] < 0 || v[16] > 1) return 0;                   /* mltIdOn */
+    return 1;
+}
+
+static void sgbTrailerApply(const SgbStateTrailer *t) {
+    memcpy(sgbPal, t->pal, sizeof sgbPal);
+    memcpy(sgbAttr, t->attr, sizeof sgbAttr);
+    memcpy(sgbBorderChr, t->borderChr, sizeof sgbBorderChr);
+    memcpy(sgbBorderMap, t->borderMap, sizeof sgbBorderMap);
+    memcpy(sgbBorderPal, t->borderPal, sizeof sgbBorderPal);
+    memcpy(sgbFreezeFb, t->freezeFb, sizeof sgbFreezeFb);
+    memcpy(sgbPkt, t->pkt, sizeof sgbPkt);
+    memcpy(sgbSysPal, t->sysPal, sizeof sgbSysPal);
+    memcpy(sgbAtf, t->atf, sizeof sgbAtf);
+    memcpy(sgbGamePal, t->gamePal, sizeof sgbGamePal);
+    const int *v = t->v;
+    sgbMask = v[0]; sgbMltCount = v[1]; sgbMltCur = v[2];
+    sgbPktLen = v[3]; sgbPktTotal = v[4]; sgbPktBit = v[5];
+    sgbPktByte = (uint8_t)v[6]; sgbPktBytes = v[7]; sgbPktState = v[8];
+    sgbLastCmd = v[9]; sgbCmdCount = v[10]; sgbLastPkt = v[11];
+    sgbLastData1 = v[12]; sgbIconEn = (uint8_t)v[13]; sgbPalPri = v[14];
+    sgbMenuPal = v[15]; sgbMltIdOn = v[16];
+    memcpy(sgbMltKeys, t->mltKeys, sizeof sgbMltKeys);
 }
 
 /* Old save-state layouts that can be converted to the current one.
@@ -5911,25 +5991,27 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
     else if (size == sizeof(GB)) memcpy(&loaded, buf, sizeof(GB));
     else if (!convertOldState(buf, size, &loaded)) return 0;
     if (!stateSane(&loaded)) return 0;
+    const SgbStateTrailer *trailer = NULL;
+    if (size == sizeof(GB) + SGB_STATE_TRAILER) {
+        trailer = (const SgbStateTrailer *)(buf + sizeof(GB));
+        if (!sgbTrailerSane(trailer)) return 0;
+    }
     /* Every emu_run_frame that a debugger stop ends early moves the target
        one frame on, so a healthy state may be far ahead. It only paces the
        host; start the frame afresh instead of running all of it at once. */
     if (loaded.frameTarget > loaded.cycles + 4 * 70224) loaded.frameTarget = loaded.cycles;
     memcpy(&g, &loaded, sizeof(GB));
-    if (size == sizeof(GB) + SGB_STATE_TRAILER && memcmp(buf + sizeof(GB), "SGB1", 4) == 0) {
-        const uint8_t *t = buf + sizeof(GB) + 4;
-        memcpy(sgbPal, t, sizeof sgbPal); t += sizeof sgbPal;
-        memcpy(sgbAttr, t, sizeof sgbAttr); t += sizeof sgbAttr;
-        memcpy(sgbBorderChr, t, sizeof sgbBorderChr); t += sizeof sgbBorderChr;
-        memcpy(sgbBorderMap, t, sizeof sgbBorderMap); t += sizeof sgbBorderMap;
-        memcpy(sgbBorderPal, t, sizeof sgbBorderPal); t += sizeof sgbBorderPal;
-        memcpy(sgbFreezeFb, t, sizeof sgbFreezeFb); t += sizeof sgbFreezeFb;
-        memcpy(sgbPkt, t, sizeof sgbPkt); t += sizeof sgbPkt;
-        int v[12]; memcpy(v, t, sizeof v); t += sizeof v;
-        sgbMask = v[0] & 3; sgbBorderMode = v[1]; sgbMltCount = (v[2]==2||v[2]==4)?v[2]:1; sgbMltCur = v[3] & 3;
-        sgbPktLen=v[4]; sgbPktTotal=v[5]; sgbPktBit=v[6]; sgbPktByte=v[7]; sgbPktBytes=v[8]; sgbPktState=v[9]; sgbLastCmd=v[10]; sgbCmdCount=v[11];
-        if (sgbPktLen<0||sgbPktLen>112||sgbPktTotal<0||sgbPktTotal>112) sgbPktClear();
-        memcpy(sgbMltKeys, t, sizeof sgbMltKeys);
+    if (trailer) {
+        sgbTrailerApply(trailer);
+    } else {
+        /* A state from before the trailer has no SGB state in it.
+           Colors and border are unknown, so they stay; but a frozen
+           screen, a player count, or a half-received command left
+           over from the running game would be plainly wrong. */
+        sgbMask = 0;
+        sgbMltCount = 1; sgbMltCur = 0; sgbMltIdOn = 0;
+        memset(sgbMltKeys, 0, sizeof sgbMltKeys);
+        sgbPktClear();
     }
     rt = g.dbl ? 2 : 4;
     cartIrIn = 0; /* incoming light is the outside world, not state */
