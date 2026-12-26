@@ -858,8 +858,8 @@ func refreshMenuChecks() {
 		check(idDumpSysBase+i, s == sel)
 	}
 	sgb := sgbSelected()
-	enable(idPad3Settings, sgb && seatMax(app.cfg.SGBPlayers) >= 3)
-	enable(idPad4Settings, sgb && seatMax(app.cfg.SGBPlayers) >= 4)
+	enable(idPad3Settings, sgb)
+	enable(idPad4Settings, sgb)
 	n, _, _ := pGetMenuItemCount.Call(app.menuOp)
 	grey := uintptr(MF_GRAYED)
 	if sgb {
@@ -1507,7 +1507,10 @@ func pollPad() {
 	app.padKeys = padKeysForPlayer(1)
 	app.seatKeys = [3]uint32{}
 	if app.p2 != nil {
-		app.p2.padKeys = padKeysForPlayer(2)
+		app.p2.padKeys = 0
+		if app.cfg.seatFree(2) {
+			app.p2.padKeys = padKeysForPlayer(2)
+		}
 	} else if sgbRunning() {
 		for p := 2; p <= seatMax(app.cfg.SGBPlayers); p++ {
 			if app.cfg.seatFree(p) {
