@@ -64,23 +64,42 @@ func TestTapeKeepsTheSpacing(t *testing.T) {
 	}
 }
 
+func TestTapeCode(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		ready      int32
+		cart, step bool
+		want       int32
+	}{
+		{"color", 0, false, true, 0},
+		{"color, infrared in the cartridge too", 0, true, true, 0},
+		{"no color, infrared in the cartridge", lightNoIR, true, true, 0},
+		{"no color, none in the cartridge", lightNoIR, false, true, lightNoIR},
+		{"a core that cannot play", 0, true, false, lightNoIR},
+		{"the same, no color", lightNoIR, true, false, lightNoIR},
+		{"no game", lightNoGame, false, false, lightNoGame},
+		{"busy", lightBusy, true, true, lightBusy},
+	} {
+		if got := tapeCode(c.ready, c.cart, c.step); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
 func TestTapeTake(t *testing.T) {
 	p, b := &remoteTape{}, []burst{{0, 9000}}
-	if c := p.take(0, b); c != lightNoIR || len(p.in) != 0 {
-		t.Fatalf("a core that cannot play: %d, %d kept", c, len(p.in))
+	for _, code := range []int32{lightNoIR, lightNoGame, lightBusy} {
+		p.code.Store(code)
+		if c := p.take(b); c != code || len(p.in) != 0 {
+			t.Fatalf("%d: %d, %d kept", code, c, len(p.in))
+		}
 	}
-	if c := p.take(lightNoGame, b); c != lightNoGame || len(p.in) != 0 {
-		t.Fatalf("no game: %d, %d kept", c, len(p.in))
-	}
-	p.can.Store(true)
-	if c := p.take(lightBusy, b); c != lightBusy || len(p.in) != 0 {
-		t.Fatalf("busy: %d, %d kept", c, len(p.in))
-	}
-	if c := p.take(0, b); c != 0 || len(p.in) != 1 {
+	p.code.Store(0)
+	if c := p.take(b); c != 0 || len(p.in) != 1 {
 		t.Fatalf("ready: %d, %d kept", c, len(p.in))
 	}
 	for i := 0; i < tapeKeep; i++ { // the oldest goes first
-		p.take(0, []burst{{uint32(i + 1), 1}})
+		p.take([]burst{{uint32(i + 1), 1}})
 	}
 	if len(p.in) != tapeKeep || p.in[0].at != 1 {
 		t.Fatalf("%d kept, the first at %d", len(p.in), p.in[0].at)

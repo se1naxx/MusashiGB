@@ -98,6 +98,11 @@ func lightTick() {
 	lights.tick(lightGame, time.Now())
 }
 
+// remoteBusy: another game or a talk needs the light, or time stands still.
+func remoteBusy() bool {
+	return app.p2 != nil || app.paused || atomic.LoadInt32(lights.busy) != 0
+}
+
 // remoteReady tells whether the running game can take the light of a
 // remote. It needs less from the core than a talk does (lightReady).
 func remoteReady(p *Plugin) int32 {
@@ -106,10 +111,30 @@ func remoteReady(p *Plugin) int32 {
 		return lightNoGame
 	case !p.Has("emu_set_ir") || !p.Has("emu_is_color") || p.Call("emu_is_color") == 0:
 		return lightNoIR
-	case app.p2 != nil || app.paused || atomic.LoadInt32(lights.busy) != 0:
+	case remoteBusy():
 		return lightBusy
 	}
 	return 0
+}
+
+// cartHasIR: the cartridge has its own infrared port (HuC1, HuC3).
+func cartHasIR(p *Plugin) bool {
+	if p == nil || !p.Has("emu_ir_in") || !p.Has("emu_debug_read") {
+		return false
+	}
+	t := byte(p.Call("emu_debug_read", 0x147))
+	return t == 0xFE || t == 0xFF
+}
+
+// tapeStep names the export that runs a part of a frame. Both advance the
+// whole machine; they differ in whose light ends the run early.
+func tapeStep(p *Plugin) string {
+	for _, f := range []string{"emu_cgb_ir_run", "emu_ir_run"} {
+		if p != nil && p.Has(f) {
+			return f
+		}
+	}
+	return ""
 }
 
 // remoteTick runs right after lightTick.
@@ -119,10 +144,28 @@ func remoteTick() {
 		remote.off()
 		tape.clear()
 	}
-	tape.can.Store(app.core != nil && app.core.Has("emu_cgb_ir_run"))
-	if remote.tick(remoteReady(app.core), time.Now(), setIR) {
+	ready, cart := remoteReady(app.core), cartHasIR(app.core)
+	code := tapeCode(ready, cart, tapeStep(app.core) != "")
+	if code == 0 && remoteBusy() {
+		code = lightBusy
+	}
+	tape.code.Store(code)
+	held := remote.tick(ready, time.Now(), setIR)
+	if code != 0 || held && remote.lit {
 		tape.clear() // the held light covers it, or the game cannot take it now
 	}
+	if cart && !remoteBusy() {
+		setCartIR(false) // the tape lights it for a part of a frame, never longer
+	}
+}
+
+// setCartIR shows the light to the cartridge's port.
+func setCartIR(on bool) {
+	v := uintptr(0)
+	if on {
+		v = 1
+	}
+	app.core.Call("emu_ir_in", v)
 }
 
 // tape plays the light of a real remote the way it was seen.
@@ -131,11 +174,27 @@ var tape remoteTape
 // tapeFrame runs one frame in place of emu_run_frame when the tape has
 // a light in it.
 func tapeFrame(p *Plugin) bool {
-	if remote.lit || !tape.can.Load() {
+	step := tapeStep(p)
+	if remote.lit || step == "" || tape.code.Load() != 0 {
 		return false
 	}
-	return tape.frame(setIR, func(maxT int) int {
-		return int(int32(p.Call("emu_cgb_ir_run", uintptr(maxT), ^uintptr(0), 0)))
+	cart := cartHasIR(p)
+	light := false
+	return tape.frame(func(on bool) {
+		light = on
+		setIR(on)
+		if cart {
+			setCartIR(on)
+		}
+	}, func(maxT int) int {
+		in := ^uintptr(0) // the console follows the emu_set_ir blink
+		if step == "emu_ir_run" {
+			in = 0
+			if light {
+				in = 1
+			}
+		}
+		return int(int32(p.Call(step, uintptr(maxT), in, 0)))
 	})
 }
 
@@ -156,7 +215,7 @@ var toolRemoteBursts = sync.OnceValue(func() uintptr {
 			}
 			in[i] = burst{b.at, b.length}
 		}
-		return toolCode(tape.take(remote.code.Load(), in))
+		return toolCode(tape.take(in))
 	})
 })
 

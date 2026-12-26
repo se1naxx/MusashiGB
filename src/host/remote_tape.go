@@ -9,8 +9,13 @@ import (
 // The light of a real remote as a tool measured it
 // (ToolHost.remote_bursts): when each light began on the tool's clock,
 // and how long it lasted. The tape plays them back with the same
-// spacing, a little later, down to a part of a frame. The core adds the
-// 38 kHz blink.
+// spacing, a little later, down to a part of a frame. A real remote
+// shines on the console and on the cartridge alike, so both infrared
+// ports get it: the console's with the core's 38 kHz blink, the
+// cartridge's (HuC1/HuC3) as it is. Only this measured light goes to the
+// cartridge. The R key and remote_light know "on" or "off" and no more,
+// and a cartridge game reads the pattern: it would answer every remote
+// with the same thing.
 //
 // The tool's thread puts bursts in; everything else is the main thread.
 
@@ -29,8 +34,9 @@ type tapeSpan struct{ from, to int64 } // T-cycles of the tape's clock
 type remoteTape struct {
 	mu  sync.Mutex
 	in  []burst
-	bad bool        // the tape was cleared: forget the spacing
-	can atomic.Bool // the core can run a part of a frame (emu_cgb_ir_run)
+	bad bool // the tape was cleared: forget the spacing
+
+	code atomic.Int32 // 0 = the game can take it, or why not (tapeCode)
 
 	// main thread only
 	clock  int64 // T-cycles played so far
@@ -43,16 +49,29 @@ type remoteTape struct {
 
 func usToT(us int64) int64 { return us * lightHz / 1000000 }
 
-// take answers a tool: ready is the answer remote_light would give. A
-// core that has emu_set_ir only can be lit, but not played to.
-func (p *remoteTape) take(ready int32, b []burst) int32 {
-	if ready == 0 && !p.can.Load() {
+// tapeCode tells whether the light has somewhere to go. ready is the
+// answer remote_light gives. They differ in "no infrared" alone: the tape
+// also serves a cartridge port, in any mode, and needs a core that can run
+// a part of a frame (step).
+func tapeCode(ready int32, cart, step bool) int32 {
+	switch {
+	case ready == lightNoGame:
+		return lightNoGame
+	case !step || ready == lightNoIR && !cart:
 		return lightNoIR
-	}
-	if ready == 0 {
-		p.put(b)
+	case ready == lightNoIR:
+		return 0
 	}
 	return ready
+}
+
+// take answers a tool.
+func (p *remoteTape) take(b []burst) int32 {
+	c := p.code.Load()
+	if c == 0 {
+		p.put(b)
+	}
+	return c
 }
 
 // put is called on a thread of the tool.
