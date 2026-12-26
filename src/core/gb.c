@@ -5983,7 +5983,12 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
     if (size < 16) return 0;
     memcpy(&magic, buf, 4); memcpy(&version, buf + 4, 4);
     memcpy(&hdrSize, buf + 8, 4); memcpy(&hdrRom, buf + 12, 4);
-    if (magic != STATE_MAGIC || (hdrSize != size && hdrSize != sizeof(GB))) return 0;
+    /* The header holds sizeof(GB): a plain state is that size, a new
+       state adds the SGB trailer, and an old state is its own size.
+       Anything else (an old size claiming the current header, say)
+       is not a state this core wrote. */
+    if (magic != STATE_MAGIC) return 0;
+    if (hdrSize != size && !(hdrSize == sizeof(GB) && size == sizeof(GB) + SGB_STATE_TRAILER)) return 0;
     if (version < STATE_MIN_VERSION || version > STATE_VERSION) return 0;
     if (hdrRom != romCheck()) return 0;
     static GB loaded;
