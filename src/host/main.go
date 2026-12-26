@@ -1076,6 +1076,11 @@ func loadROM(path string) {
 			logf("%s", note)
 		}
 	}
+	if !startSave(p, newSave, save) {
+		detachCartExt(p)
+		lock.Release()
+		return
+	}
 	app.core = p
 	app.cartExt = attached
 	app.romPath = path
@@ -1103,8 +1108,6 @@ func loadROM(path string) {
 	}
 	applyPalette()
 	applySGBBorderMode()
-	// battery save
-	giveSRAM(p, save)
 	if needsExt {
 		showOSD(fmt.Sprintf(L("このカートリッジ（種類 $%02X）は拡張が必要です"), cartType))
 	} else if p.Has("emu_is_color") && p.Call("emu_is_color") != 0 {
@@ -1151,11 +1154,59 @@ func statePath(slot int) string {
 }
 
 // giveSRAM hands a save from readSave to a core. No save, an empty one,
-// or a cartridge without SRAM is not an error.
-func giveSRAM(p *Plugin, b []byte) {
-	if len(b) > 0 && p.Call("emu_sram_size") > 0 {
-		p.Call("emu_sram_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
+// or a cartridge without SRAM is not an error; false means the core did
+// not take the save.
+func giveSRAM(p *Plugin, b []byte) bool {
+	if len(b) == 0 || p.Call("emu_sram_size") == 0 {
+		return true
 	}
+	return p.Call("emu_sram_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b))) != 0
+}
+
+// startSave hands the save to a core that has just loaded its ROM. A save
+// shorter than the cartridge's RAM may be a file cut off half way: the
+// missing part would be empty, and the game's next save would write over
+// what is left. So ask first, and keep the file under another name before
+// going on. false: do not open the game (the player was told, the file is
+// as it was). Riko chose to ask rather than refuse, 2026-12-26: some short
+// saves are good ones.
+func startSave(p *Plugin, path string, b []byte) bool {
+	need := 0
+	if p.Has("emu_sram_min_size") {
+		need = int(p.Call("emu_sram_min_size"))
+	} else if b != nil {
+		logf("save %s: %d bytes, length not checked (older core)", path, len(b))
+	}
+	kept := ""
+	keep := func() bool {
+		if kept != "" {
+			return true
+		}
+		var err error
+		if kept, err = keepSaveCopy(path, b, time.Now()); err != nil {
+			logf("save %s: no copy, not opening: %v", path, err)
+			msgBox(app.hwnd, L(saveTextNoCopy)+path+"\n"+err.Error(), appName, MB_ICONERROR)
+			return false
+		}
+		logf("save %s: kept a copy as %s", path, kept)
+		return true
+	}
+	if saveIsShort(b, need) {
+		logf("save %s is short: %d bytes of %d", path, len(b), need)
+		text := fmt.Sprintf(L(saveTextShort), saveSizeText(need, L("バイト")), saveSizeText(len(b), L("バイト")))
+		if !msgBoxAskNo(app.hwnd, text+path, appName) || !keep() {
+			return false
+		}
+	}
+	p.Call("emu_set_time", uintptr(time.Now().Unix())) // the question above may have waited; a save with a clock counts from now
+	if !giveSRAM(p, b) {
+		logf("save %s: the core did not take it (%d bytes)", path, len(b))
+		if !keep() {
+			return false
+		}
+		msgBox(app.hwnd, L(saveTextRefused)+kept, appName, MB_ICONERROR)
+	}
+	return true
 }
 
 // saveUnreadable tells that a save exists but could not be read.

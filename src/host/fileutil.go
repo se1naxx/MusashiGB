@@ -1,9 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
+	"time"
 )
 
 // readSave reads a battery save. No file is a new game: nil, nil. A file
@@ -16,6 +21,58 @@ func readSave(path string) ([]byte, error) {
 		return nil, nil
 	}
 	return b, err
+}
+
+// keepSaveCopy writes b, a save that looks cut off, beside path under a new
+// name with the time in it, and reads it back. It never writes over a file.
+func keepSaveCopy(path string, b []byte, now time.Time) (string, error) {
+	base := strings.TrimSuffix(path, filepath.Ext(path)) + ".short-" + now.Format("20060102-150405")
+	for i := 1; i < 100; i++ {
+		name := base + ".sav"
+		if i > 1 {
+			name = fmt.Sprintf("%s-%d.sav", base, i)
+		}
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, err = f.Write(b)
+		if err == nil {
+			err = f.Sync()
+		}
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil {
+			var back []byte
+			if back, err = os.ReadFile(name); err == nil && !bytes.Equal(back, b) {
+				err = errors.New("read back differs")
+			}
+		}
+		if err != nil {
+			os.Remove(name) // this call made it, and it is not a good copy
+			return "", err
+		}
+		return name, nil
+	}
+	return "", fs.ErrExist
+}
+
+// saveIsShort reports whether b, read from a save file, is shorter than the
+// cartridge's RAM. nil is no file (a new game), an empty file is short, and
+// need 0 means the size is not known or there is no battery.
+func saveIsShort(b []byte, need int) bool { return b != nil && len(b) < need }
+
+// saveSizeText writes a size the way a player reads it; bytes is the word
+// for a size that is not a whole number of KB.
+func saveSizeText(n int, bytes string) string {
+	if n >= 1024 && n%1024 == 0 {
+		return fmt.Sprintf("%d KB", n/1024)
+	}
+	return fmt.Sprintf("%d %s", n, bytes)
 }
 
 // writeFileAtomic writes data to path via path+".tmp" then rename,
@@ -58,6 +115,17 @@ const (
 		"・ムサシを Program Files など、書けない場所に置いていないか\n" +
 		"・ほかのソフトがファイルを使っていないか\n\n" +
 		"直れば、ムサシが自動でもう一度書きます。\n\n"
+	// %s: the size the game uses, the size of the file
+	saveTextShort = "セーブのファイルが、いつもより短いです。途中で切れているかもしれません。\n\n" +
+		"このゲーム：%s\nこのファイル：%s\n\n" +
+		"このまま開くと、足りない所は空っぽになります。\n" +
+		"開く時は、今のファイルを別の名前で残します。\n\n" +
+		"このまま開きますか？\n（「いいえ」なら、何も変えずにやめます）\n\n"
+	saveTextNoCopy = "今のセーブを別の名前で残せなかったので、ゲームを開くのをやめました。\n" +
+		"元のファイルは、そのままです。\n\n" +
+		"ディスクがいっぱいではないか、書ける場所にあるかを確かめてから、もう一度開いてください。\n\n"
+	saveTextRefused = "セーブを読みこめませんでした。ゲームは、セーブがない状態で始まります。\n\n" +
+		"元のファイルは、別の名前で残しました。\n"
 	saveTextClose = "ゲームのセーブを、まだファイルに書けていません。\n" +
 		"このまま閉じると、続きが消えます。\n\nそれでも閉じますか？"
 )
