@@ -114,25 +114,34 @@
  *    まだ再生の列に入れていない光は 512 個まで。あふれたら古い順に捨てる（TOOL_OK のまま）。
  *  - 再生する所は、本体に 1 つだけ。**どの道具の光かは見分けない。** 2 つの道具が同時に渡すと混ざるので、同時に使わない。
  *
- * 画面の材料を見る口（look_video、2026-12-26 に後ろへ足した）
- *  - structSize が 88 より小さい本体には、この欄がない。使う前に structSize と NULL を見る。
+ * 画面の材料を見張る口（video_watch と video_next、2026-12-26 に後ろへ足した）
+ *  - structSize が 96 より小さい本体には、この欄がない。使う前に structSize と NULL を見る。
  *  - 渡すのは、画面を作る材料の写しだけ：タイルとマップ（VRAM）、動く絵の表（OAM）、色、画面のレジスタ。
  *    番地は受け取らない。ワーク RAM、セーブ、ROM は、この口からは読めない。書く口はない。
  *  - 渡した写しを道具がどう使うかまでは、この口では止められない。
  *    ゲームの絵の権利は、それぞれの会社のもの。まとめて保存する、配る、には使わない。
+ *  - video_watch(1) で見張りを始め、video_watch(0) でやめる。道具の窓が閉じた時（tool_open が戻った時）も、本体がやめる。
+ *    やめると、本体は持っていた写しを 0 で消す。見張りがいない間は、何も写さない。見張れる道具は 1 つだけ。
+ *  - **本体は、ゲームを 1 コマ動かすたびに、その場で 1 枚記録する。** パソコンが忙しければゲームも一緒に遅れるので、
+ *    動かしたのに記録していないコマは出ない。早送りでも同じ（見張っている間は、速さより取りこぼしなしが先）。
+ *  - video_next は、古い方から 1 枚ずつ渡す。待たない。なければ TOOL_VIDEO_E_EMPTY。left が 0 になるまで続けて呼ぶ。
+ *  - **受け取りが遅れて 60 枚（ふつうの速さで約 1 秒）をこえたら、古い絵から捨てる。変わった所の印は捨てない。**
+ *    捨てたコマの印は次の 1 枚に重ね、lost に捨てた枚数を入れる。印は first から seq までの重ね合わせになる。
+ *    早送り中は、もっと短い時間で 60 枚になる。
+ *  - 印は、本体が 1 コマごとに、前のコマと比べてつける（TOOL_VIDEO_COMPARE）。タイルの絵、マップの番号、マップの属性（カラー）を分ける。
+ *    動く絵の表、色、レジスタには印をつけない（写しを見れば分かる）。
+ *    印は「変わった」というだけで、「こわれた」ではない。
+ *  - **抜けないのは、コマの境目で見える変化まで。1 コマの中で変わって、同じコマの中で元に戻った変化は、まだ拾えない。**
+ *    赤外線の手紙や会話を本体が一気に進めた時は、その全部が 1 コマ分になる。
+ *  - 一時停止とデバッガで止まっている間は、止まった時と、中身が変わった時だけ記録する（TOOL_VIDEO_STOPPED）。
+ *    ブレークポイントで止まった所は、コマの途中のことがある。
+ *  - **2P の通信中でも、写すのは 1P だけ。** そのとき TOOL_VIDEO_LINK が立つ。道具は、窓に「1P の画面」と出す。
+ *  - game は、混ぜてはいけない境目の番号：ゲームを開いた（同じゲームの開き直しも）、リセット、ステートを読んだ。
+ *    2P の側で起きた時も変わる。変わると、本体はまだ渡していない写しも消し、次の 1 枚に TOOL_VIDEO_FIRST を立てる。
  *  - 道具は out->structSize に sizeof(ToolVideo) を入れて呼ぶ。本体は、その大きさをこえて書かない。
  *    TOOL_OK のとき、structSize は本体が書いた大きさになる。TOOL_OK でなければ、out には何も書かない。
  *    ToolVideo は後ろへ足すだけにする。TOOL_VIDEO_SIZE_V1 以上なら、古い道具でも、入る分だけ書く。
  *    新しい道具は、返った structSize を見て、足された欄が書かれたかを確かめる。
- *  - **2P の通信中でも、写すのは 1P だけ。** そのとき TOOL_VIDEO_LINK が立つ。道具は、窓に「1P の画面」と出す。
- *  - 材料は、全部同じ瞬間のもの。ふつうはコマとコマの間。コマの途中で書きかえられた位置や色は、最後の値だけが見える。
- *    一時停止とデバッガで止まっている間は、待たずに、止まった所を写す（TOOL_VIDEO_STOPPED が立つ）。
- *  - game は、つながりが切れるたびに変わる番号：ゲームを開いた（同じゲームの開き直しも）、リセット、ステートを読んだ。
- *    2P の側で起きた時も変わる。前と変わっていたら、前の写しと混ぜない。
- *  - 答えが出るまで戻らない（ふつう 1 コマほど。0.25 秒まで待ち、だめなら取り消す）。続けて呼んでも、1 コマに 1 回までになる。
- *    窓が重くならないように、窓とは別のスレッドか、間をあけて呼ぶ。
- *  - 答え：TOOL_VIDEO_E_PARAM（out が NULL か、structSize が足りない）、TOOL_VIDEO_E_NO_GAME、
- *    TOOL_VIDEO_E_OLD_CORE（コアに emu_video_copy がない）、TOOL_VIDEO_E_TIMEOUT、TOOL_OK。
  */
 #ifndef MUSASHI_TOOL_PLUGIN_H
 #define MUSASHI_TOOL_PLUGIN_H
@@ -222,21 +231,32 @@ typedef struct ToolBurst {
     uint32_t len;            /* 光っていた長さ（us） */
 } ToolBurst;
 
-/* look_video の答え（負の値）。ゲームには触っていない */
-#define TOOL_VIDEO_E_PARAM    -1
+/* video_watch と video_next の答え（負の値）。ゲームには触っていない */
+#define TOOL_VIDEO_E_PARAM    -1   /* out が NULL か、structSize が足りない */
 #define TOOL_VIDEO_E_NO_GAME  -2
-#define TOOL_VIDEO_E_OLD_CORE -3
-#define TOOL_VIDEO_E_TIMEOUT  -7   /* メニューや設定の窓を開いているなど */
+#define TOOL_VIDEO_E_OLD_CORE -3   /* コアに emu_video_copy がない */
+#define TOOL_VIDEO_E_EMPTY    -4   /* 新しいコマは、まだない */
+#define TOOL_VIDEO_E_OFF      -5   /* この道具は見張っていない */
+#define TOOL_VIDEO_E_BUSY     -6   /* 別の道具が見張っている */
 
 #define TOOL_VIDEO_COLOR   1u      /* カラーモード */
 #define TOOL_VIDEO_STOPPED 2u      /* 一時停止かデバッガで止まっている */
 #define TOOL_VIDEO_LINK    4u      /* 2P の通信中（写しは 1P） */
+#define TOOL_VIDEO_FIRST   8u      /* 前とつながらない最初の 1 枚。くらべる相手がない */
+#define TOOL_VIDEO_COMPARE 16u     /* 印は、コマとコマを比べてつけた */
 
 typedef struct ToolVideo {
     uint32_t structSize;     /* 呼ぶ前に = sizeof(ToolVideo) */
     uint32_t flags;          /* TOOL_VIDEO_* */
-    uint32_t game;           /* 開き直し、リセット、ステート読みで変わる番号 */
+    uint32_t game;           /* 混ぜてはいけない境目の番号 */
+    uint32_t seq;            /* このコマの通し番号 */
+    uint32_t first;          /* 印は first から seq までの重ね合わせ。ふつうは seq と同じ */
+    uint32_t lost;           /* この前に、絵を捨てた枚数 */
+    uint32_t left;           /* まだ受け取っていない枚数 */
     uint32_t reserved;       /* 0 */
+    uint8_t  tileMark[96];   /* i 番の印 = tileMark[i/8] >> (i%8) & 1。0-383 = バンク 0、384-767 = バンク 1 */
+    uint8_t  mapMark[256];   /* マップの番号。0-1023 = 9800、1024-2047 = 9C00 */
+    uint8_t  attrMark[256];  /* マップの属性（バンク 1）。ならびは同じ */
     uint8_t  vram[2][0x2000];/* 8000-9FFF。[1] はカラーモードだけ */
     uint8_t  oam[0xA0];      /* FE00-FE9F */
     uint8_t  bgPalette[64];  /* カラーモードの色。8 組 x 4 色 x 2 バイト（下位が先、RGB555） */
@@ -244,7 +264,7 @@ typedef struct ToolVideo {
     uint8_t  lcdc, scy, scx, wy, wx, bgp, obp0, obp1;
     uint8_t  pad[4];         /* 0 */
 } ToolVideo;
-#define TOOL_VIDEO_SIZE_V1 0x413C  /* 最初の ToolVideo の大きさ。変えない */
+#define TOOL_VIDEO_SIZE_V1 0x43AC  /* 最初の ToolVideo の大きさ。変えない */
 
 typedef struct ToolInfo {
     uint32_t    apiVersion;   /* = TOOL_API_VERSION */
@@ -268,7 +288,8 @@ typedef struct ToolHost {
     int32_t   (*list_games)(ToolGame *out, int32_t max, int32_t *more); /* 上の説明 */
     int32_t   (*remote_light)(uint32_t ms);          /* 上の説明。TOOL_OK か TOOL_LIGHT_E_* を返す */
     int32_t   (*remote_bursts)(const ToolBurst *list, uint32_t count); /* 同じ */
-    int32_t   (*look_video)(ToolVideo *out);         /* 上の説明。TOOL_OK か TOOL_VIDEO_E_* を返す */
+    int32_t   (*video_watch)(int32_t on);            /* 上の説明。TOOL_OK か TOOL_VIDEO_E_* を返す */
+    int32_t   (*video_next)(ToolVideo *out);         /* 同じ */
 } ToolHost;
 
 #ifdef __cplusplus

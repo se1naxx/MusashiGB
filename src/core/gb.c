@@ -5928,7 +5928,7 @@ EXPORT uint32_t emu_debug_sgb(void) {
    for the host debugger; it is never called from the CPU path and must
    never touch step()/tick(). */
 EXPORT uint8_t emu_debug_read_raw(uint16_t a) { return rawRead(a); }
-/* The picture's material as one copy, for a viewer (ToolHost.look_video).
+/* The picture's material as one copy, for a viewer (ToolHost.video_watch).
    No address is taken: work RAM, saves and the ROM cannot be reached
    from here. Read-only like the rest of the debug API; not part of the
    CPU path. Returns the bytes written, 0 when out is too small.

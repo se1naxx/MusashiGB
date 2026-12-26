@@ -2416,6 +2416,7 @@ func emulateFrame(fast bool) {
 		if !lights.frame(lightGame, time.Now()) && !tapeFrame(p) { // a tool waits for the game's light, or shows one
 			p.Call("emu_run_frame")
 		}
+		videoFrame()     // a tool that watches the picture gets every frame
 		app.totalFrame++ // "リアル電池" counter: one emulated frame
 		ppuTraceDrain()  // fix8: PPU register writes -> logs/ppu_trace.log (no stop)
 		n := int(p.Call("emu_audio_read", uintptr(unsafe.Pointer(&app.audioBuf[0])), 8192))

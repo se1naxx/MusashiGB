@@ -292,6 +292,7 @@ func emulateLinked(fast bool) {
 		// "リアル電池" counter: one emulated frame per core (the
 		// slice loop above advanced exactly one frame's worth of
 		// T-cycles; link play never calls emu_run_frame).
+		videoFrame() // 1P only
 		app.totalFrame++
 		app.totalFrame2++
 		n1 := int(c1.Call("emu_audio_read", uintptr(unsafe.Pointer(&app.audioBuf[0])), 8192))
