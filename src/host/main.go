@@ -1274,7 +1274,7 @@ func loadState() {
 	ok := p.Call("emu_state_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b))) != 0
 	logf("load state slot %d: ok=%v size=%d", app.cfg.Slot, ok, len(b))
 	if !ok {
-		showOSD(L("このステートは読み込めません（別のROM/バージョン）"))
+		showOSD(L("このステートは読み込めません（別のROM・バージョンか、こわれています）"))
 		return
 	}
 	if converted {
