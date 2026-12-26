@@ -65,11 +65,22 @@ int main(void) {
     check("first run received $11", emu_debug_read(0xC000) == 0x11, emu_debug_read(0xC000));
 
     /* load the mid-transfer state: the host must hear "started" again,
-       with the same byte, before the transfer ends */
+       with the same byte, before the transfer ends. It asks with
+       emu_run_slice(0), which must report without running: when less
+       than one slice is left, running first would let "started" and
+       "done" arrive together, too late for the partner's byte
+       (2026-12-27, Claude's two-core measurement). */
     check("mid-transfer state loads", emu_state_load(state, n), n);
-    f = emu_run_slice(64);
-    check("started is said again after load",
+    check("a negative slice says nothing and keeps the note",
+          emu_run_slice(-1) == 0, emu_run_slice(-1));
+    uint64_t cyclesBefore = g.cycles;
+    f = emu_run_slice(0);
+    check("started is said again after load, at 0 cycles",
           (f & 1) && !(f & 2) && ((f >> 8) & 0xFF) == 0x5A, f);
+    check("asking at 0 cycles runs nothing", g.cycles == cyclesBefore,
+          (long long)(g.cycles - cyclesBefore));
+    f = emu_run_slice(0);
+    check("the note is said only once", (f & 3) == 0, f);
 
     /* the host answers with the partner's byte; the transfer must end
        and deliver it, as if the state had never been loaded */

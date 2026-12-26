@@ -5503,9 +5503,13 @@ EXPORT void emu_set_time(int64_t unixSeconds) {
  */
 EXPORT void emu_link_enable(int on) { linkEnabled = on != 0; linkStarted = linkDone = 0; linkIn = 0xFF; }
 
-/* run about tcycles T-cycles; returns bit0 = transfer started (byte in bits 8-15), bit1 = transfer done */
+/* run about tcycles T-cycles; returns bit0 = transfer started (byte in bits 8-15), bit1 = transfer done.
+   tcycles == 0 runs nothing and only reports a note that is already waiting (and clears it):
+   right after a state load the host asks this way, because when less than one slice of the
+   transfer is left, running first would deliver "started" and "done" together, too late for
+   the partner's byte to be given in time. A negative tcycles reports nothing and keeps the note. */
 EXPORT int emu_run_slice(int tcycles) {
-    if (!romLoaded || tcycles <= 0) return 0;
+    if (!romLoaded || tcycles < 0) return 0;
     /* An instruction cannot stop half way, so a slice ends a few cycles late. Keep that
        overshoot and take it off the next slice; otherwise link play runs too fast.
        Start again from the current time after a reset, a state load or a debugger stop
