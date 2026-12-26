@@ -81,6 +81,7 @@ func (a *Audio) Push(samples []int16, volume int) {
 	for j := 0; j < n; j++ {
 		buf[j] = int16(int(samples[j]) * volume / 100)
 	}
+	ears.sound(buf[:n]) // everything that MusashiGB plays goes through here
 	*h = WAVEHDR{LpData: uintptr(unsafe.Pointer(&buf[0])), DwBufferLength: uint32(n * 2)}
 	pWaveOutPrepareHeader.Call(a.hwo, uintptr(unsafe.Pointer(h)), unsafe.Sizeof(*h))
 	pWaveOutWrite.Call(a.hwo, uintptr(unsafe.Pointer(h)), unsafe.Sizeof(*h))
