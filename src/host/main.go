@@ -2324,6 +2324,7 @@ func run() {
 		letters.tick(letterCarry)
 		lightTick()
 		remoteTick()
+		videoTick()
 		// Tilt calibration readout: live even with no ROM loaded or
 		// while paused (tiltTick also calls it once per emulated frame).
 		tiltCalibFrameTick()

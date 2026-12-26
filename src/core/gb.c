@@ -5928,6 +5928,26 @@ EXPORT uint32_t emu_debug_sgb(void) {
    for the host debugger; it is never called from the CPU path and must
    never touch step()/tick(). */
 EXPORT uint8_t emu_debug_read_raw(uint16_t a) { return rawRead(a); }
+/* The picture's material as one copy, for a viewer (ToolHost.look_video).
+   No address is taken: work RAM, saves and the ROM cannot be reached
+   from here. Read-only like the rest of the debug API; not part of the
+   CPU path. Returns the bytes written, 0 when out is too small.
+   Layout: VRAM (2 banks), OAM, BG palettes, OBJ palettes, then LCDC SCY
+   SCX WY WX BGP OBP0 OBP1, 1 = color mode, three zeros. */
+#ifndef EMU_VIDEO_SIZE
+#define EMU_VIDEO_SIZE 0x412C /* sdk/emu_plugin.h */
+#endif
+EXPORT int emu_video_copy(uint8_t *out, int size) {
+    if (!out || size < EMU_VIDEO_SIZE) return 0;
+    uint8_t *p = out;
+    memcpy(p, g.vram, sizeof g.vram); p += sizeof g.vram;
+    memcpy(p, g.oam, sizeof g.oam); p += sizeof g.oam;
+    memcpy(p, g.bgpal, sizeof g.bgpal); p += sizeof g.bgpal;
+    memcpy(p, g.obpal, sizeof g.obpal); p += sizeof g.obpal;
+    const uint8_t r[12] = { g.lcdc, g.scy, g.scx, g.wy, g.wx, g.bgp, g.obp0, g.obp1, g.cgb ? 1 : 0, 0, 0, 0 };
+    memcpy(p, r, sizeof r); p += sizeof r;
+    return (int)(p - out);
+}
 
 /* UI Phase 8 (core breakpoints + watchpoints). The host syncs its
    BP/WP lists into these tables; the tables live in static globals

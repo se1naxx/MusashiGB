@@ -35,7 +35,7 @@ type toolInfoC struct {
 // structSize(4) + language(4) + window(8) + dumperPort(8) +
 // send_kiss_mail_letter(8) + take_kiss_mail_letter(8) + talk_light(8) +
 // cancel_light(8) + list_games(8) + remote_light(8) +
-// remote_bursts(8) = 80 bytes.
+// remote_bursts(8) + look_video(8) = 88 bytes.
 type toolHostC struct {
 	structSize uint32
 	language   uint32
@@ -48,6 +48,7 @@ type toolHostC struct {
 	listGames  uintptr
 	remote     uintptr
 	bursts     uintptr
+	lookVideo  uintptr
 }
 
 // toolCode is an int32 answer in a C return register.
@@ -142,6 +143,7 @@ func toolOpenWindow(t *toolPlugin) {
 		listGames:  toolListGames(),
 		remote:     toolRemoteLight(),
 		bursts:     toolRemoteBursts(),
+		lookVideo:  toolLookVideo(),
 	}
 	t.host.structSize = uint32(unsafe.Sizeof(*t.host))
 	if app.cfg.Lang == 1 {

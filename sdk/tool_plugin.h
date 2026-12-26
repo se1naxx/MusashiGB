@@ -113,6 +113,23 @@
  *  - まだ再生していない光は、remote_light が消える時と、cancel_light で捨てる。R キーか remote_light で光っている間も捨てる。
  *    まだ再生の列に入れていない光は 512 個まで。あふれたら古い順に捨てる（TOOL_OK のまま）。
  *  - 再生する所は、本体に 1 つだけ。**どの道具の光かは見分けない。** 2 つの道具が同時に渡すと混ざるので、同時に使わない。
+ *
+ * 画面の材料を見る口（look_video、2026-12-26 に後ろへ足した）
+ *  - structSize が 88 より小さい本体には、この欄がない。使う前に structSize と NULL を見る。
+ *  - 渡すのは、画面を作る材料の写しだけ：タイルとマップ（VRAM）、動く絵の表（OAM）、色、画面のレジスタ。
+ *    番地は受け取らない。ワーク RAM、セーブ、ROM は、この口からは読めない。書く口はない。
+ *  - 渡した写しを道具がどう使うかまでは、この口では止められない。
+ *    ゲームの絵の権利は、それぞれの会社のもの。まとめて保存する、配る、には使わない。
+ *  - 道具は out->structSize に sizeof(ToolVideo) を入れて呼ぶ。本体は、その大きさをこえて書かない。
+ *    TOOL_OK のとき、structSize は本体が書いた大きさになる。TOOL_OK でなければ、out には何も書かない。
+ *  - **2P の通信中でも、写すのは 1P だけ。** そのとき TOOL_VIDEO_LINK が立つ。道具は、窓に「1P の画面」と出す。
+ *  - 材料は、全部同じ瞬間のもの。ふつうはコマとコマの間。コマの途中で書きかえられた位置や色は、最後の値だけが見える。
+ *    一時停止とデバッガで止まっている間は、待たずに、止まった所を写す（TOOL_VIDEO_STOPPED が立つ）。
+ *  - game は、別のゲームを開くたびに変わる番号。前と変わっていたら、前の写しと混ぜない。
+ *  - 答えが出るまで戻らない（ふつう 1 コマほど。0.25 秒まで待ち、だめなら取り消す）。続けて呼んでも、1 コマに 1 回までになる。
+ *    窓が重くならないように、窓とは別のスレッドか、間をあけて呼ぶ。
+ *  - 答え：TOOL_VIDEO_E_PARAM（out が NULL か、structSize が足りない）、TOOL_VIDEO_E_NO_GAME、
+ *    TOOL_VIDEO_E_OLD_CORE（コアに emu_video_copy がない）、TOOL_VIDEO_E_TIMEOUT、TOOL_OK。
  */
 #ifndef MUSASHI_TOOL_PLUGIN_H
 #define MUSASHI_TOOL_PLUGIN_H
@@ -202,6 +219,29 @@ typedef struct ToolBurst {
     uint32_t len;            /* 光っていた長さ（us） */
 } ToolBurst;
 
+/* look_video の答え（負の値）。ゲームには触っていない */
+#define TOOL_VIDEO_E_PARAM    -1
+#define TOOL_VIDEO_E_NO_GAME  -2
+#define TOOL_VIDEO_E_OLD_CORE -3
+#define TOOL_VIDEO_E_TIMEOUT  -7   /* メニューや設定の窓を開いているなど */
+
+#define TOOL_VIDEO_COLOR   1u      /* カラーモード */
+#define TOOL_VIDEO_STOPPED 2u      /* 一時停止かデバッガで止まっている */
+#define TOOL_VIDEO_LINK    4u      /* 2P の通信中（写しは 1P） */
+
+typedef struct ToolVideo {
+    uint32_t structSize;     /* 呼ぶ前に = sizeof(ToolVideo) */
+    uint32_t flags;          /* TOOL_VIDEO_* */
+    uint32_t game;           /* 別のゲームを開くと変わる番号 */
+    uint32_t reserved;       /* 0 */
+    uint8_t  vram[2][0x2000];/* 8000-9FFF。[1] はカラーモードだけ */
+    uint8_t  oam[0xA0];      /* FE00-FE9F */
+    uint8_t  bgPalette[64];  /* カラーモードの色。8 組 x 4 色 x 2 バイト（下位が先、RGB555） */
+    uint8_t  objPalette[64];
+    uint8_t  lcdc, scy, scx, wy, wx, bgp, obp0, obp1;
+    uint8_t  pad[4];         /* 0 */
+} ToolVideo;
+
 typedef struct ToolInfo {
     uint32_t    apiVersion;   /* = TOOL_API_VERSION */
     uint32_t    structSize;   /* = sizeof(ToolInfo) */
@@ -224,6 +264,7 @@ typedef struct ToolHost {
     int32_t   (*list_games)(ToolGame *out, int32_t max, int32_t *more); /* 上の説明 */
     int32_t   (*remote_light)(uint32_t ms);          /* 上の説明。TOOL_OK か TOOL_LIGHT_E_* を返す */
     int32_t   (*remote_bursts)(const ToolBurst *list, uint32_t count); /* 同じ */
+    int32_t   (*look_video)(ToolVideo *out);         /* 上の説明。TOOL_OK か TOOL_VIDEO_E_* を返す */
 } ToolHost;
 
 #ifdef __cplusplus
