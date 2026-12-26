@@ -1568,7 +1568,12 @@ static EmuCartCtx extCtx(void) {
 }
 EXPORT uint32_t emu_cart_api_version(void) { return EMU_CART_API_VERSION; }
 static int cartAttach(const EmuCartApi *api, int claimed) {
-    if (!api) { cartExt = 0; cartExtHas = 0; cartClaimed = 0; return 1; }
+    if (!api) {
+        cartExt = 0; cartExtHas = 0; cartClaimed = 0;
+        /* Without the extension the core uses its own save memory again. */
+        if (g.ramSize > (int)sizeof g.ram) g.ramSize = sizeof g.ram;
+        return 1;
+    }
     if (api->apiVersion != EMU_CART_API_VERSION || api->structSize < offsetof(EmuCartApi, ramPeek)) return 0;
     if (!api->init || !api->write || !api->ramRead || !api->ramWrite || !api->sramSize || !api->sramSave || !api->sramLoad) return 0;
     cartExtHas = 0;

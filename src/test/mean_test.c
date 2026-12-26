@@ -119,6 +119,11 @@ int main(int argc, char **argv) {
     memcpy(state + offsetof(GB, mbc), &mbc, sizeof mbc);
     memcpy(state + offsetof(GB, ramSize), &big, sizeof big);
     if (emu_state_load(state, sizeof state)) { fprintf(stderr, "extension state taken without its extension\n"); return 5; }
+    /* The same size with an extension that is taken away again. */
+    g.mbc = MBC_EXT; g.ramSize = big; g.battery = 1;
+    emu_cart_attach(0);
+    if (emu_sram_size() > sizeof g.ram) { fprintf(stderr, "save larger than the save memory\n"); return 6; }
+    emu_sram_save(junk, sizeof junk);
     for (int i = 0; i < rounds; i++) {
         now_ = seed + (uint32_t)i;
         if (getenv("MEAN_VERBOSE")) fprintf(stderr, "seed %u\n", now_);
