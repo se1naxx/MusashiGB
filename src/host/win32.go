@@ -574,6 +574,14 @@ func msgBoxYesNo(hwnd uintptr, text, caption string) bool {
 	return r == IDYES
 }
 
+// msgBoxAskNo is msgBoxYesNo for a question where No is the safe answer:
+// No is the default button.
+func msgBoxAskNo(hwnd uintptr, text, caption string) bool {
+	const warningDefaultNo = 0x30 | 0x100 // MB_ICONWARNING | MB_DEFBUTTON2
+	r, _, _ := pMessageBoxW.Call(hwnd, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16(caption))), MB_YESNO|warningDefaultNo|MB_SETFOREGROUND)
+	return r == IDYES
+}
+
 type INITCOMMONCONTROLSEX struct {
 	DwSize uint32
 	DwICC  uint32

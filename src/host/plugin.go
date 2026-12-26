@@ -23,6 +23,7 @@ var pluginFuncs = []string{
 	"emu_load_rom", "emu_reset", "emu_set_input", "emu_set_time", "emu_run_frame",
 	"emu_set_palette", "emu_framebuffer", "emu_set_audio_rate", "emu_audio_read", "emu_set_sgb_palette",
 	"emu_sram_size", "emu_sram_save", "emu_sram_load", "emu_sram_dirty",
+	"emu_sram_min_size", // a save shorter than this is cut off; optional
 	"emu_state_size", "emu_state_save", "emu_state_load", "emu_rom_title", "emu_set_option", "emu_is_color", "emu_load_bootrom",
 	"emu_core_version", "emu_rumble_active", "emu_link_enable", "emu_run_slice", "emu_link_peek", "emu_link_set_in", "emu_link_receive",
 	"emu_debug_pc", "emu_debug_read", "emu_debug_read_raw", "emu_serial_log",
