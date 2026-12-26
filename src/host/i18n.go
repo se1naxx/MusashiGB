@@ -460,5 +460,8 @@ var trEN = map[string]string{
 	"フィルタープラグイン":           "Filter plugin",
 	"道具プラグイン":              "Tool plugin",
 	"初めて使うファイルは、数秒かかることがあります。\nそのままお待ちください。": "A file used for the first time can take a few seconds.\nPlease wait.",
-	"バイト": "bytes",
+	"バイト":          "bytes",
+	"通信プレイ（2P）を開始": "Start link play (2P)",
+	"バディが尻尾を振ってます（連射機能）": "Buddy is wagging his tail (rapid fire)",
+	"%s を使っています（連射機能）":   "%s is in use (rapid fire)",
 }
