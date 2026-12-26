@@ -125,6 +125,22 @@ int main(int argc, char **argv) {
     emu_cart_attach(0);
     if (emu_sram_size() > sizeof g.ram) { fprintf(stderr, "save larger than the save memory\n"); return 6; }
     emu_sram_save(junk, sizeof junk);
+    /* No ROM banks: the next bank switch would divide by zero (Muse). */
+    emu_load_rom(cart, makeCart());
+    for (int n = 0; n < 2; n++) {
+        emu_state_save(state, sizeof state);
+        memcpy(state + offsetof(GB, romBanks), &n, sizeof n);
+        if (emu_state_load(state, sizeof state)) { fprintf(stderr, "state with %d ROM banks taken\n", n); return 7; }
+    }
+    /* Many frames ended early by a debugger stop: healthy, and the load
+       must not run them all at once. */
+    emu_state_save(state, sizeof state);
+    uint64_t far = g.cycles + 1000ull * 70224;
+    memcpy(state + offsetof(GB, frameTarget), &far, sizeof far);
+    if (!emu_state_load(state, sizeof state)) { fprintf(stderr, "state after debugger stops refused\n"); return 8; }
+    uint64_t was = g.cycles;
+    emu_run_frame();
+    if (g.cycles - was > 5 * 70224) { fprintf(stderr, "a frame that runs too long\n"); return 9; }
     for (int i = 0; i < rounds; i++) {
         now_ = seed + (uint32_t)i;
         if (getenv("MEAN_VERBOSE")) fprintf(stderr, "seed %u\n", now_);

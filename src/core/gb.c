@@ -5859,19 +5859,19 @@ static int convertOldState(const uint8_t *buf, uint32_t size, GB *out) {
 static int in(int64_t v, int64_t lo, int64_t hi) { return v >= lo && v <= hi; }
 static int stateSane(const GB *s) {
     const int big = 1 << 24; /* counters: more than any real value */
-    if (s->cycles > (1ull << 62) || s->frameTarget > s->cycles + 4 * 70224) return 0;
+    if (s->cycles > (1ull << 62)) return 0;
     if (s->stopLcdCyc > s->cycles || s->apuOnCyc > s->cycles + 4 * 70224) return 0;
     if (!in(s->cgb, 0, 1) || !in(s->dbl, 0, 1) || !in(s->vbk, 0, 1) || !in(s->svbk, 0, 7)) return 0;
     if (!in(s->bootMode, 0, 2) || s->stopLcdRow > 145 || s->tama5_reg > 15) return 0;
     if (s->lo > sizeof rom - 0x4000 || s->hi > sizeof rom - 0x4000) return 0;
-    if (!in(s->ramSize, 0, s->mbc == MBC_EXT && cartExt ? big : (int)sizeof s->ram) || !in(s->romBanks, 0, sizeof rom / 0x4000) || !in(s->mbc, 0, 255)) return 0;
+    if (!in(s->ramSize, 0, s->mbc == MBC_EXT && cartExt ? big : (int)sizeof s->ram) || !in(s->romBanks, 2, sizeof rom / 0x4000) || !in(s->mbc, 0, 255)) return 0;
     if (!in(s->bank1, 0, 0x1FF) || !in(s->bank2, 0, 0x1FF) || !in(s->romBank, 0, 0xFFFF) || !in(s->ramBank, 0, 0xFF)) return 0;
     if (s->ly > 153 || !in(s->mode, 0, 3) || !in(s->dot, 0, 456)) return 0;
     if (!in(s->lcdX, -big, big) || !in(s->bgH, 0, 8) || !in(s->bgN, 0, 8 - s->bgH) || !in(s->faddr, 0, 0x3FFF)) return 0;
     if (!in(s->sprN, 0, 10) || !in(s->sprCur, 0, 39) || !in(s->scanIdx, 0, 40)) return 0;
     for (int i = 0; i < 10; i++) if (!in(s->spr[i], 0, 39)) return 0;
     if (!in(s->dmaIdx, -1, 160) || !in(s->hdmaRemain, 0, 128)) return 0;
-    if (!in(s->rtcSub, 0, 4194304 * 60) || !in(s->ch4CountDown, 0, big) || !in(s->serialTimer, -big, big)) return 0;
+    if (!in(s->rtcSub, 0, 4194304 * 60) || !in(s->ch4CountDown, -big, big) || !in(s->serialTimer, -big, big)) return 0;
     if (!in(s->sampleAcc, -big, 1 << 30) || !in(s->accN, 0, big)) return 0;
     const float f[4] = {s->accL, s->accR, s->capL, s->capR};
     for (int i = 0; i < 4; i++) if (!(f[i] > -1e9f && f[i] < 1e9f)) return 0; /* NaN too */
@@ -5897,6 +5897,10 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
     if (size == sizeof(GB)) memcpy(&loaded, buf, sizeof(GB));
     else if (!convertOldState(buf, size, &loaded)) return 0;
     if (!stateSane(&loaded)) return 0;
+    /* Every emu_run_frame that a debugger stop ends early moves the target
+       one frame on, so a healthy state may be far ahead. It only paces the
+       host; start the frame afresh instead of running all of it at once. */
+    if (loaded.frameTarget > loaded.cycles + 4 * 70224) loaded.frameTarget = loaded.cycles;
     memcpy(&g, &loaded, sizeof(GB));
     rt = g.dbl ? 2 : 4;
     cartIrIn = 0; /* incoming light is the outside world, not state */
