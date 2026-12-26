@@ -43,13 +43,17 @@ func setLanguage(l int) {
 
 var trEN = map[string]string{
 	// a save in danger (fileutil.go)
-	saveTextUnreadable: "The save file could not be read, so the game was not opened.\nStarting without it would write an empty save over it.\n\nWait a moment, or check other programs (antivirus, OneDrive), then open the game again.\n\n",
-	saveTextUnwritten:  "The game's save could not be written to its file.\nIf you close now, your progress is lost.\n\nLeave the game open and check:\n- Is the disk full?\n- Is MusashiGB in a folder that cannot be written, such as Program Files?\n- Is another program using the file?\n\nMusashiGB tries again by itself.\n\n",
-	saveTextShort:      "The save file is shorter than usual. It may have been cut off half way.\n\nThis game: %s\nThis file: %s\n\nIf you open it as it is, the missing part will be empty.\nBefore opening, the file is kept under another name.\n\nOpen it as it is?\n(\"No\" stops here and changes nothing.)\n\n",
-	saveTextNoCopy:     "The save could not be kept under another name, so the game was not opened.\nThe original file is as it was.\n\nCheck that the disk is not full and that the folder can be written, then open the game again.\n\n",
-	saveTextRefused:    "The save could not be read. The game starts without a save.\n\nThe original file is kept under another name.\n",
-	saveTextClose:      "The game's save is still not written to its file.\nIf you close now, your progress is lost.\n\nClose anyway?",
-	"セーブを書けました":        "The save is written now",
+	saveTextUnreadable:  "The save file could not be read, so the game was not opened.\nStarting without it would write an empty save over it.\n\nWait a moment, or check other programs (antivirus, OneDrive), then open the game again.\n\n",
+	saveTextUnwritten:   "The game's save could not be written to its file.\nIf you close now, your progress is lost.\n\nLeave the game open and check:\n- Is the disk full?\n- Is MusashiGB in a folder that cannot be written, such as Program Files?\n- Is another program using the file?\n\nMusashiGB tries again by itself.\n\n",
+	saveTextShort:       "The save file is shorter than usual. It may have been cut off half way.\n\nThis game: %s\nThis file: %s\n\nIf you open it as it is, the missing part will be empty.\nBefore opening, the file is kept under another name.\n\nOpen it as it is?\n(\"No\" stops here and changes nothing.)\n\n",
+	saveTextNoCopy:      "The save could not be kept under another name, so the game was not opened.\nThe original file is as it was.\n\nCheck that the disk is not full and that the folder can be written, then open the game again.\n\n",
+	saveTextRefused:     "The save could not be read. The game starts without a save.\n\nThe original file is kept under another name.\n",
+	saveTextClose:       "The game's save is still not written to its file.\nIf you close now, your progress is lost.\n\nClose anyway?",
+	"セーブを書けました":         "The save is written now",
+	saveTextLinkStop:    "2P's save is still not written to its file.\nIf the link play ends now, 2P's progress is lost.\n\nEnd it anyway?",
+	stateTextNo2P:       "This slot has no state for 2P.\nLoading it puts only 1P back in time, and the two games will not match.\n\nLoad 1P alone anyway?",
+	stateTextNoRollback: "The state for 2P could not be loaded, and 1P could not be put back.\nOnly 1P has gone back in time.\n\nDo not play on; open the game again.\nThe save from before the load is here:\n\n",
+	stateTextNoBackup:   "The current save could not be backed up, so the state was not loaded.\nThe game is unchanged.\n\nCheck the free disk space and whether the folder can be written.\n\n",
 
 	// letters from tools (Hotaru)
 	"赤外線の手紙をゲームに渡しました":       "Handed the infrared letter to the game",
@@ -433,7 +437,8 @@ var trEN = map[string]string{
 	// State load guard (cart API v1): a state saved with an extension.
 	"このステートはカートリッジ拡張を使って保存されています。\n対応する cart_*.dll を plugins フォルダに置いてください。": "This state was saved with a cartridge extension.\nPlace the matching cart_*.dll in the plugins folder.",
 	"ステートの読み込み": "State load",
-	"スロット%d をロードしました（2P側のステートは拡張が必要です）": "Slot %d loaded (the 2P state needs an extension)",
+	"2P側のステートは拡張が必要なので、どちらも読み込みませんでした": "The 2P state needs an extension, so neither was loaded",
+	"2P側のステートを読み込めないので、どちらも読み込みませんでした": "The 2P state cannot be loaded, so neither was loaded",
 	// Extension needed (cart API v1): a non-built-in type with no handling DLL.
 	"このカートリッジ（種類 $%02X）は拡張が必要です": "This cartridge (type $%02X) needs an extension",
 	// Gaps found 2026-12-22: cart-write confirmations first, then

@@ -4,7 +4,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -40,9 +39,8 @@ type Player2 struct {
 	work       Image
 	shown      *Image
 	padKeys    uint32
-	pend1      int // byte player 1 is sending
-	pend2      int // byte player 2 is sending
-	buf        []int16
+	linkWire
+	buf []int16
 }
 
 func p2SavePath() string {
@@ -211,6 +209,16 @@ func startLink() {
 	updateTitle()
 }
 
+// linkSafeToStop asks before the link play ends with a 2P save that
+// cannot be written: 2P's game is gone after that.
+func linkSafeToStop() bool {
+	if app.p2 == nil {
+		return true
+	}
+	writeSRAM2()
+	return !saveFailed[p2SavePath()] || msgBoxYesNo(app.hwnd, L(saveTextLinkStop), appName)
+}
+
 func stopLink() {
 	p := app.p2
 	if p == nil {
@@ -218,6 +226,7 @@ func stopLink() {
 	}
 	writeSRAM2()
 	delete(saveFailed, p2SavePath())
+	delete(loadedSRAM, p2SavePath())
 	detachCartExt(p.core)          // the extension's sram_save ran above; now detach
 	p.filterSess.filterSessClose() // filter plugin: free the 2P screen's session
 	if p.saveLock != nil {
@@ -272,56 +281,7 @@ func emulateLinked(fast bool) {
 		for t := 0; t < 70224; t += linkSlice {
 			f1 := int(c1.Call("emu_run_slice", linkSlice))
 			f2 := int(c2.Call("emu_run_slice", linkSlice))
-			// Completion-time re-check: a transfer already in progress (started in an
-			// earlier slice; pend >= 0) is re-sampled every slice. The partner may have
-			// armed (SC=$80) after the transfer started; adopting its SB now updates
-			// linkIn before the core latches the received byte at completion, widening
-			// the master's tolerance from ~0T to about one transfer time (STD ~4096T,
-			// FAST ~2048T). A check at done-time alone would be too late: the core
-			// already latched g.sb = linkIn when the serial timer expired, and the ROM
-			// reads SB (~20-50T later) before the host sees linkDone (~65-128T later).
-			// Only update linkIn when the partner IS waiting; never overwrite a
-			// previously caught byte with 0xFF when the partner is not waiting.
-			// Skipped in the start slice (pend is still -1; the start handling below
-			// already peeks) and in the completion slice (f&2 set; already latched).
-			if p.pend1 >= 0 && f1&2 == 0 {
-				pk := int(c2.Call("emu_link_peek"))
-				if pk&0x100 != 0 {
-					c1.Call("emu_link_set_in", uintptr(pk&0xFF))
-				}
-			}
-			if p.pend2 >= 0 && f2&2 == 0 {
-				pk := int(c1.Call("emu_link_peek"))
-				if pk&0x100 != 0 {
-					c2.Call("emu_link_set_in", uintptr(pk&0xFF))
-				}
-			}
-			if f1&1 != 0 { // P1 started a transfer: it receives P2's byte if P2 is waiting
-				pk := int(c2.Call("emu_link_peek"))
-				in := 0xFF
-				if pk&0x100 != 0 {
-					in = pk & 0xFF
-				}
-				c1.Call("emu_link_set_in", uintptr(in))
-				p.pend1 = (f1 >> 8) & 0xFF
-			}
-			if f2&1 != 0 {
-				pk := int(c1.Call("emu_link_peek"))
-				in := 0xFF
-				if pk&0x100 != 0 {
-					in = pk & 0xFF
-				}
-				c2.Call("emu_link_set_in", uintptr(in))
-				p.pend2 = (f2 >> 8) & 0xFF
-			}
-			if f1&2 != 0 && p.pend1 >= 0 {
-				c2.Call("emu_link_receive", uintptr(p.pend1))
-				p.pend1 = -1
-			}
-			if f2&2 != 0 && p.pend2 >= 0 {
-				c1.Call("emu_link_receive", uintptr(p.pend2))
-				p.pend2 = -1
-			}
+			p.exchange(c1, c2, f1, f2)
 		}
 		// "リアル電池" counter: one emulated frame per core (the
 		// slice loop above advanced exactly one frame's worth of
@@ -378,36 +338,6 @@ func emulateLinked(fast bool) {
 	}
 	// MBC5 rumble -> 1P DS4 vibration (USB only, v0.7.9); 1P is c1.
 	rumbleTick()
-}
-
-func linkStateSuffix() string { return ".2p" }
-
-func saveState2(slot int) error {
-	buf, fail := coreStateBytes(app.p2.core)
-	if fail != "" {
-		return fmt.Errorf("%s", fail)
-	}
-	return os.WriteFile(statePath(slot)+linkStateSuffix(), buf, 0644)
-}
-
-func loadState2(slot int) (loaded, refused, converted bool) {
-	p := app.p2
-	b, err := os.ReadFile(statePath(slot) + linkStateSuffix())
-	if err != nil || len(b) == 0 {
-		return false, false, false
-	}
-	// Same guard as loadState (1P): a state saved with a cartridge
-	// extension cannot be loaded without it. Known older formats are
-	// converted by the core, as on the 1P side.
-	size := p.core.Call("emu_state_size")
-	if mbc, ok := stateMBC(b, size); ok && mbc == cartMBCExternal && p.cartExt == nil {
-		logf("load state 2P slot %d refused: state needs a cartridge extension (mbc=7), none attached", slot)
-		return false, true, false
-	}
-	if p.core.Call("emu_state_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b))) == 0 {
-		return false, false, false
-	}
-	return true, false, len(b) != int(size) && isOldStateSize(len(b))
 }
 
 // pickROM shows the open dialog and returns the chosen path ("" if cancelled).

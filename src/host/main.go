@@ -1279,6 +1279,7 @@ func closeROM() {
 	stopLink()
 	writeSRAM()
 	clear(saveFailed)
+	clear(loadedSRAM)
 	detachCartExt(app.core) // the extension's sram_save ran above; now detach
 	app.cartExt = nil
 	filterCloseAll() // plugin filters: free the sessions for this game
@@ -1307,7 +1308,15 @@ func saveState() {
 		showOSD(L("ステートセーブに失敗しました"))
 		return
 	}
-	err := os.WriteFile(statePath(app.cfg.Slot), buf, 0644)
+	var buf2 []byte
+	if app.p2 != nil {
+		if buf2, fail = coreStateBytes(app.p2.core); fail != "" {
+			logf("save state slot %d: 2P %s", app.cfg.Slot, fail)
+			showOSD(L("2P側のステートセーブに失敗しました"))
+			return
+		}
+	}
+	err := writeStates(statePath(app.cfg.Slot), buf, buf2)
 	logf("save state slot %d: %v", app.cfg.Slot, err)
 	if err != nil {
 		showOSD(L("書き込みに失敗: ") + err.Error())
@@ -1315,10 +1324,6 @@ func saveState() {
 	}
 	writeSRAM()
 	if app.p2 != nil {
-		if err := saveState2(app.cfg.Slot); err != nil {
-			showOSD(L("2P側のステートセーブに失敗しました"))
-			return
-		}
 		writeSRAM2()
 		showOSD(fmt.Sprintf(L("スロット%d に 1P・2P をセーブしました"), app.cfg.Slot))
 		return
@@ -1358,13 +1363,50 @@ func loadState() {
 		msgBox(app.hwnd, L("このステートはカートリッジ拡張を使って保存されています。\n対応する cart_*.dll を plugins フォルダに置いてください。"), L("ステートの読み込み"), MB_ICONERROR)
 		return
 	}
-	// a state also contains battery RAM: back up the current .sav before it gets overwritten
-	if cur, err := os.ReadFile(savePath()); err == nil && len(cur) > 0 {
-		os.WriteFile(savePath()+".bak", cur, 0644)
+	sides := []stateSide{coreStateSide(p, savePath(), b)}
+	converted2 := false
+	if app.p2 != nil {
+		b2, err := os.ReadFile(statePath(app.cfg.Slot) + linkStateSuffix)
+		if err != nil || len(b2) == 0 {
+			// 1P alone would go back in time and 2P would not.
+			logf("load state slot %d: no 2P state (%v)", app.cfg.Slot, err)
+			if !msgBoxYesNo(app.hwnd, L(stateTextNo2P), L("ステートの読み込み")) {
+				return
+			}
+		} else {
+			if mbc, ok := stateMBC(b2, app.p2.core.Call("emu_state_size")); ok && mbc == cartMBCExternal && app.p2.cartExt == nil {
+				logf("load state 2P slot %d refused: state needs a cartridge extension (mbc=7), none attached", app.cfg.Slot)
+				showOSD(L("2P側のステートは拡張が必要なので、どちらも読み込みませんでした"))
+				return
+			}
+			sides = append(sides, coreStateSide(app.p2.core, p2SavePath(), b2))
+			converted2 = len(b2) != want && isOldStateSize(len(b2)) // both players run the same core
+		}
 	}
-	ok := p.Call("emu_state_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b))) != 0
-	logf("load state slot %d: ok=%v size=%d", app.cfg.Slot, ok, len(b))
-	if !ok {
+	if app.p2 != nil {
+		// A loaded game says itself what it is sending; a byte of the
+		// game before the load must not reach the other one.
+		sides[0].loaded = func() { app.p2.pend1 = -1 }
+		if len(sides) == 2 {
+			sides[1].loaded = func() { app.p2.pend2 = -1 }
+		}
+	}
+	at, err := loadStates(sides)
+	if app.p2 != nil {
+		app.p2.resume(p, app.p2.core)
+	}
+	logf("load state slot %d: %d side(s), size=%d: %v", app.cfg.Slot, len(sides), len(b), err)
+	switch {
+	case errors.Is(err, errStateBackup):
+		msgBox(app.hwnd, L(stateTextNoBackup)+sides[at].sav+".bak", L("ステートの読み込み"), MB_ICONERROR)
+		return
+	case errors.Is(err, errStateRollback):
+		msgBox(app.hwnd, L(stateTextNoRollback)+sides[at].sav+".bak", L("ステートの読み込み"), MB_ICONERROR)
+		return
+	case errors.Is(err, errStateRefused) && at == 1:
+		showOSD(L("2P側のステートを読み込めないので、どちらも読み込みませんでした"))
+		return
+	case err != nil:
 		showOSD(L("このステートは読み込めません（別のROM・バージョンか、こわれています）"))
 		return
 	}
@@ -1376,23 +1418,49 @@ func loadState() {
 	filterResetAll()     // plugin filters: forget the pre-load screen
 	dbgInvalidateMem()   // new state: no false "changed" bytes in the debugger
 	audioLogInvalidate() // new state: no false changes in the audio log
-	if app.p2 != nil {
-		loaded2, refused2, converted2 := loadState2(app.cfg.Slot)
-		if loaded2 {
-			app.p2.prev = nil
-			if converted2 {
-				showOSD(fmt.Sprintf(L("スロット%d の 1P・2P をロードしました（旧形式を変換）"), app.cfg.Slot))
-			} else {
-				showOSD(fmt.Sprintf(L("スロット%d の 1P・2P をロードしました"), app.cfg.Slot))
-			}
-		} else if refused2 {
-			showOSD(fmt.Sprintf(L("スロット%d をロードしました（2P側のステートは拡張が必要です）"), app.cfg.Slot))
+	if len(sides) == 2 {
+		app.p2.prev = nil
+		if converted2 {
+			showOSD(fmt.Sprintf(L("スロット%d の 1P・2P をロードしました（旧形式を変換）"), app.cfg.Slot))
 		} else {
-			showOSD(fmt.Sprintf(L("スロット%d をロードしました（2P側のステートなし）"), app.cfg.Slot))
+			showOSD(fmt.Sprintf(L("スロット%d の 1P・2P をロードしました"), app.cfg.Slot))
 		}
 		return
 	}
+	if app.p2 != nil {
+		showOSD(fmt.Sprintf(L("スロット%d をロードしました（2P側のステートなし）"), app.cfg.Slot))
+		return
+	}
 	showOSD(fmt.Sprintf(L("スロット%d をロードしました"), app.cfg.Slot))
+}
+
+// coreStateSide is a running core for loadStates.
+func coreStateSide(p *Plugin, sav string, state []byte) stateSide {
+	return stateSide{
+		state: state,
+		sav:   sav,
+		snap: func() ([]byte, error) {
+			b, fail := coreStateBytes(p)
+			if fail != "" {
+				return nil, errors.New(fail)
+			}
+			return b, nil
+		},
+		load: func(b []byte) bool {
+			return p.Call("emu_state_load", uintptr(unsafe.Pointer(&b[0])), uintptr(len(b))) != 0
+		},
+		sram: func() ([]byte, error) {
+			n := p.Call("emu_sram_size")
+			if n == 0 {
+				return nil, nil
+			}
+			b := make([]byte, n)
+			if p.Call("emu_sram_save", uintptr(unsafe.Pointer(&b[0])), n) == 0 {
+				return nil, errors.New("emu_sram_save failed")
+			}
+			return b, nil
+		},
+	}
 }
 
 // loadBootROMs passes the user's own boot ROM dumps (if any) from the bios folder to the core.
@@ -1929,8 +1997,10 @@ func command(id int) {
 	case id == idLinkStart:
 		startLink()
 	case id == idLinkStop:
-		stopLink()
-		showOSD(L("通信プレイを終了しました"))
+		if linkSafeToStop() {
+			stopLink()
+			showOSD(L("通信プレイを終了しました"))
+		}
 	case id == idClose:
 		if saveSafeToClose() {
 			closeROM()
