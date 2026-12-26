@@ -58,6 +58,9 @@ const (
 	idTiltCalib        = 363 // tilt calibration dialog (cart API v1, 0.8.1)
 	idSGBBorderBase    = 364 // +0..1 (SGB frame source: game's border / original border; fix25, 0.8.7.2)
 	idLinkAudioBase    = 360 // +0..2
+	idPad3Settings     = 376 // 3P / 4P (SGB multiplayer, seats.go)
+	idPad4Settings     = 377
+	idSeatsBase        = 380 // +0..2 (seatsChoices)
 	idLangJa           = 370
 	idLangEn           = 371
 	idPause            = 400
@@ -107,6 +110,7 @@ type App struct {
 	savedStyle uintptr
 	keys       uint32
 	padKeys    uint32
+	seatKeys   [3]uint32 // 2P-4P of one SGB game (seats.go)
 	frame      Image
 	prev       []uint32
 	work       Image
@@ -238,13 +242,12 @@ type App struct {
 	// modeless unified input settings window (padselect.go, 0.8.7)
 	padWin         uintptr
 	padDevCombo    uintptr
-	padFuncButtons [8]uintptr
-	padP1Label     uintptr
-	padP2Label     uintptr
+	padFuncButtons [12]uintptr // 8 Game Boy functions, then L, R, X, Y
+	padSeatLabel   uintptr
 	padHint        uintptr
 	padStatusLabel uintptr
 	padComboDevs   []padDevice
-	padDlgPlayer   int // player the dialog is configuring (1 or 2)
+	padDlgPlayer   int // player the dialog is configuring (1 to 4)
 	// DirectInput pad button capture (padselect.go, 0.8.7):
 	// padBindIdx is the bit being remapped (-1 when idle).
 	// padBindKind is which input API the capture reads from
@@ -258,6 +261,8 @@ type App struct {
 	padBindXInput      int // XInput user index being remapped (fix37)
 	padBindDS4Slot     int // DS4 slot being remapped (fix37)
 	padBindBackup      [8]int
+	padBindBackupX     [4]int
+	padBindPad         padDevice
 	padBindPrevButtons uint32
 	padBindPrevPOV     int
 	padBindPrevX       int
@@ -672,6 +677,16 @@ func buildMenu() uintptr {
 	op := popup()
 	addItem(op, idPad1Settings, L("1P操作設定"))
 	addItem(op, idPad2Settings, L("2P操作設定"))
+	// Always listed, grey unless the machine is an SGB / SGB2 (リコ,
+	// 2026-12-26), so the menu tells what they are for.
+	addSep(op)
+	addItem(op, idPad3Settings, L("3P操作設定（SGB・SGB2 専用）"))
+	addItem(op, idPad4Settings, L("4P操作設定（SGB・SGB2 専用）"))
+	seats := popup()
+	for i, n := range []string{"ゲームに合わせる（4P まで）", "2P まで", "使わない（1P だけ）"} {
+		addItem(seats, idSeatsBase+i, L(n))
+	}
+	addSub(op, seats, L("SGB マルチプレイ（SGB・SGB2 専用）"))
 	addSub(bar, op, L("操作(&O)"))
 
 	pl := popup()
@@ -839,6 +854,14 @@ func refreshMenuChecks() {
 	for i, s := range dumpAvailableSystems() {
 		check(idDumpSysBase+i, s == sel)
 	}
+	sgb := sgbSelected()
+	enable(idPad3Settings, sgb && seatMax(app.cfg.SGBPlayers) >= 3)
+	enable(idPad4Settings, sgb && seatMax(app.cfg.SGBPlayers) >= 4)
+	for i, m := range seatsChoices {
+		check(idSeatsBase+i, app.cfg.SGBPlayers == m)
+		enable(idSeatsBase+i, sgb)
+	}
+	padUpdateFuncCombos() // L, R, X, Y follow the machine
 	check(idBootAnim, app.cfg.BootAnim)
 	check(idLangJa, app.cfg.Lang == 0)
 	check(idLangEn, app.cfg.Lang == 1)
@@ -1455,14 +1478,33 @@ func altDown() bool {
 	return int16(r) < 0
 }
 
+// sgbRunning: the game is running on a Super Game Boy now. The core's
+// picture is 256 wide only there.
+func sgbRunning() bool { return app.core != nil && app.core.Call("emu_width") == 256 }
+
+// sgbSelected: running there, or that is the machine that was chosen.
+func sgbSelected() bool {
+	return app.cfg.Hardware == hwSGB || app.cfg.Hardware == hwSGB2 || sgbRunning()
+}
+
+// gameKeys is what the game in this window sees (not link play).
+func gameKeys() uint32 { return seatKeys(app.keys|app.padKeys, app.seatKeys, app.cfg.SGBPlayers) }
+
 func pollPad() {
 	// Unified input settings (0.8.7): each player reads from the
 	// device assigned to them by name (DirectInput, XInput or
 	// DualShock 4). An unassigned or disconnected device reads as 0;
 	// the keyboard still drives the player (app.keys).
 	app.padKeys = padKeysForPlayer(1)
+	app.seatKeys = [3]uint32{}
 	if app.p2 != nil {
 		app.p2.padKeys = padKeysForPlayer(2)
+	} else if sgbRunning() {
+		for p := 2; p <= seatMax(app.cfg.SGBPlayers); p++ {
+			if app.cfg.seatFree(p) {
+				app.seatKeys[p-2] = padKeysForPlayer(p)
+			}
+		}
 	}
 	ps4Tick()
 	// Pad button capture (0.8.7 DirectInput, fix37 XInput/DS4):
@@ -1931,6 +1973,14 @@ func command(id int) {
 		openPadSettingsWindow(1)
 	case id == idPad2Settings:
 		openPadSettingsWindow(2)
+	case id == idPad3Settings:
+		openPadSettingsWindow(3)
+	case id == idPad4Settings:
+		openPadSettingsWindow(4)
+	case id >= idSeatsBase && id < idSeatsBase+len(seatsChoices):
+		app.cfg.SGBPlayers = seatsChoices[id-idSeatsBase]
+		saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
+		refreshMenuChecks()
 	case id == idTiltCalib:
 		tiltCalibOpen()
 	case id == idVolDialog:
@@ -2408,7 +2458,7 @@ func emulateFrame(fast bool) {
 	if fast {
 		frames = 4
 	}
-	p.Call("emu_set_input", uintptr(app.keys|app.padKeys))
+	p.Call("emu_set_input", uintptr(gameKeys()))
 	p.Call("emu_set_time", uintptr(time.Now().Unix()))
 	for i := 0; i < frames; i++ {
 		tiltTick()                                // extension carts: one tilt input per emulated frame

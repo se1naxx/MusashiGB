@@ -783,7 +783,7 @@ func dbgDoFrame() {
 	dbgEnsurePaused()
 	dbgClearStop()
 	p := app.core
-	p.Call("emu_set_input", uintptr(app.keys|app.padKeys))
+	p.Call("emu_set_input", uintptr(gameKeys()))
 	p.Call("emu_set_time", uintptr(time.Now().Unix()))
 	if stop := dbgStepPastBP(); stop != 0 {
 		dbgOnStop(stop)

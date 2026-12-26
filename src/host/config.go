@@ -9,25 +9,28 @@ import (
 )
 
 type Config struct {
-	Scale           int
-	Filter          int    // built-in filter index (0..FilterCount-1)
-	FilterPlugin    string // plugin filter selection ("<dll-base>:<variant>", e.g. "filter_lcd:0"); "" = built-in
-	Palette         int
-	SGBBorder       int // SGB frame source (fix25, 0.8.7.2): 0 = game's border (default, real hardware), 1 = original MusashiGB border
-	Ghost           int // 0 off, 1 two-frame blend, 2 LCD-like
-	Slot            int
-	Volume          int // 0..100
-	ColorCorrection bool
-	PopReduction    bool
-	ForceDMG        bool
-	RomSidebar      bool // ROM list sidebar docked on the left of the main window (0.8.7 fix14); default shown
-	Hardware        int  // emulated hardware model: 0 auto, 1 DMG0, 2 DMG, 3 MGB, 4 SGB, 5 SGB2, 6 CGB (Core Phase 7)
-	BootAnim        bool
-	LinkAudio       int    // 0 active console, 1 always 1P, 2 mix
-	Lang            int    // -1 auto, 0 Japanese, 1 English
-	Pad1, Pad2      string // controller device identity for 1P / 2P (see padid.go; "" = none, keyboard only)
-	Pad1Name        string // remembered display name for 1P's device (shown when it is disconnected)
-	Pad2Name        string // remembered display name for 2P's device
+	Scale              int
+	Filter             int    // built-in filter index (0..FilterCount-1)
+	FilterPlugin       string // plugin filter selection ("<dll-base>:<variant>", e.g. "filter_lcd:0"); "" = built-in
+	Palette            int
+	SGBBorder          int // SGB frame source (fix25, 0.8.7.2): 0 = game's border (default, real hardware), 1 = original MusashiGB border
+	Ghost              int // 0 off, 1 two-frame blend, 2 LCD-like
+	Slot               int
+	Volume             int // 0..100
+	ColorCorrection    bool
+	PopReduction       bool
+	ForceDMG           bool
+	RomSidebar         bool // ROM list sidebar docked on the left of the main window (0.8.7 fix14); default shown
+	Hardware           int  // emulated hardware model: 0 auto, 1 DMG0, 2 DMG, 3 MGB, 4 SGB, 5 SGB2, 6 CGB (Core Phase 7)
+	BootAnim           bool
+	LinkAudio          int    // 0 active console, 1 always 1P, 2 mix
+	Lang               int    // -1 auto, 0 Japanese, 1 English
+	Pad1, Pad2         string // controller device identity for 1P / 2P (see padid.go; "" = none, keyboard only)
+	Pad1Name           string // remembered display name for 1P's device (shown when it is disconnected)
+	Pad2Name           string // remembered display name for 2P's device
+	Pad3, Pad4         string // the same for 3P / 4P (SGB multiplayer, seats.go)
+	Pad3Name, Pad4Name string
+	SGBPlayers         int // SGB multiplayer: seatsAuto, seatsOff, seats2
 	// PadMaps holds the per-device button mapping (0.8.7
 	// DirectInput, fix37 XInput/DS4): device identity -> the source
 	// for each of the 8 Game Boy functions (bit order Right, Left,
@@ -36,7 +39,11 @@ type Config struct {
 	// mapping (readPad / ps4Bits); the dialog shows the per-kind
 	// default as the base for editing. Saved as one
 	// padmap=<id>,<8 ints> line per device.
-	PadMaps  map[string][8]int
+	PadMaps map[string][8]int
+	// PadMapsX is the same for L, R, X, Y, the buttons a Super
+	// Famicom controller has on top (SGB / SGB2 only). Saved as
+	// padmapx=<id>,<4 ints>.
+	PadMapsX map[string][4]int
 	DumpPort string // remembered COM port for the ROM dumper (UI Phase 7)
 	// DumpSystem is the target system for ROM dumps (gb, gbc, fc,
 	// sfc, md, msx, ...), chosen in the dump menu's "機種" submenu.
@@ -63,7 +70,7 @@ type Config struct {
 
 func defaultConfig() Config {
 	return Config{Scale: 4, Filter: FilterNearest, Palette: 0, Slot: 1, Volume: 50, ColorCorrection: true, PopReduction: true, AudioBuffers: 4, BootAnim: true, Bios: true, Lang: -1, RomSidebar: true, legacyPad1: -1, legacyPad2: -1,
-		Tilt: defaultTiltConfig(), PadMaps: make(map[string][8]int),
+		Tilt: defaultTiltConfig(), PadMaps: make(map[string][8]int), PadMapsX: make(map[string][4]int),
 		Keys: [8]int{0x27, 0x25, 0x26, 0x28, 'X', 'Z', 0x08, 0x0D}}
 }
 
@@ -241,6 +248,46 @@ func loadConfig(path string) Config {
 					c.PadMaps[strings.TrimSpace(id)] = m
 				}
 			}
+		case "padmapx":
+			// Per-device L/R/X/Y mapping: same shape as
+			// padmap= but 4 values for L, R, X, Y (same source
+			// encoding; -1 = unassigned). The last 4 fields are
+			// the mapping values; everything before them is the
+			// device id (it may contain commas).
+			parts := strings.Split(v, ",")
+			if len(parts) >= 5 {
+				var m [4]int
+				ok := true
+				for i := 0; i < 4; i++ {
+					x, err := strconv.Atoi(strings.TrimSpace(parts[len(parts)-4+i]))
+					if err != nil || !padSrcValid(x) {
+						ok = false
+						break
+					}
+					m[i] = x
+				}
+				if ok {
+					if c.PadMapsX == nil {
+						c.PadMapsX = make(map[string][4]int)
+					}
+					id := strings.Join(parts[:len(parts)-4], ",")
+					c.PadMapsX[strings.TrimSpace(id)] = m
+				}
+			}
+		case "pad3", "pad4":
+			if _, _, ok := parsePadID(v); ok {
+				id, _ := c.padSeat(int(k[3] - '0'))
+				*id = v
+			}
+		case "pad3name", "pad4name":
+			_, name := c.padSeat(int(k[3] - '0'))
+			*name = v
+		case "sgbplayers":
+			for _, m := range seatsChoices {
+				if n == m {
+					c.SGBPlayers = n
+				}
+			}
 		case "lang":
 			if n == 0 || n == 1 {
 				c.Lang = n
@@ -363,6 +410,11 @@ func saveConfig(path string, c Config) {
 	b.WriteString("pad1name=" + c.Pad1Name + " # remembered display name for 1P's controller\n")
 	b.WriteString("pad2=" + c.Pad2 + " # controller for 2P: device identity, empty = none\n")
 	b.WriteString("pad2name=" + c.Pad2Name + " # remembered display name for 2P's controller\n")
+	b.WriteString("pad3=" + c.Pad3 + " # controller for 3P (SGB multiplayer), empty = none\n")
+	b.WriteString("pad3name=" + c.Pad3Name + " # remembered display name for 3P's controller\n")
+	b.WriteString("pad4=" + c.Pad4 + " # controller for 4P (SGB multiplayer), empty = none\n")
+	b.WriteString("pad4name=" + c.Pad4Name + " # remembered display name for 4P's controller\n")
+	b.WriteString("sgbplayers=" + strconv.Itoa(c.SGBPlayers) + " # SGB multiplayer: 0 = as the game asks (up to 4P), 1 = 1P only, 2 = up to 2P\n")
 	// Per-device pad button mappings (0.8.7 DirectInput, fix37
 	// XInput/DS4), one line per device, sorted by identity for
 	// stable output.
@@ -379,6 +431,22 @@ func saveConfig(path string, c Config) {
 				vs[i] = strconv.Itoa(v)
 			}
 			b.WriteString("padmap=" + id + "," + strings.Join(vs, ",") + " # pad button mapping: right,left,up,down,A,B,select,start (-1 = unassigned, 0-31 = DirectInput button, 100-103 = D-pad, 200-203 = left stick, 300-331 = XInput, 400-413 = DS4 button)\n")
+		}
+	}
+	// Per-device L/R/X/Y mappings, same sorted order.
+	if len(c.PadMapsX) > 0 {
+		ids := make([]string, 0, len(c.PadMapsX))
+		for id := range c.PadMapsX {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			m := c.PadMapsX[id]
+			vs := make([]string, 4)
+			for i, v := range m {
+				vs[i] = strconv.Itoa(v)
+			}
+			b.WriteString("padmapx=" + id + "," + strings.Join(vs, ",") + " # pad L/R/X/Y mapping: L,R,X,Y (-1 = unassigned, 0-31 = DirectInput button, 100-103 = D-pad, 200-203 = left stick, 300-331 = XInput, 400-413 = DS4 button)\n")
 		}
 	}
 	b.WriteString("lang=" + strconv.Itoa(c.Lang) + " # 0 = Japanese, 1 = English\n")
