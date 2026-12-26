@@ -157,6 +157,17 @@ func startLink() {
 		logf("save lock %s: %v (continuing unlocked)", p2SavePath(), err)
 		p2Lock = nil
 	}
+	save2, err := readSave(p2SavePath())
+	if err != nil {
+		path2 := p2SavePath()
+		detachCartExt(core)
+		app.p2 = nil
+		core.Release()
+		os.Remove(tmp.Name())
+		p2Lock.Release()
+		saveUnreadable(path2, err)
+		return
+	}
 	p2.saveLock = p2Lock
 	logf("link play started: 2P ROM %s (%s)", path, romInfo(data))
 	dbgSyncCore() // UI Phase 8: clear the core BP/WP tables, so a stop in one linked core cannot desync the pair
@@ -164,7 +175,7 @@ func startLink() {
 	core.Call("emu_set_time", uintptr(time.Now().Unix()))
 	applyPalette()
 	applySGBBorderMode()
-	loadSRAMFrom(core, p2SavePath())
+	giveSRAM(core, save2)
 	app.core.Call("emu_link_enable", 1)
 	core.Call("emu_link_enable", 1)
 	p2.pend1, p2.pend2 = -1, -1
@@ -185,6 +196,7 @@ func stopLink() {
 		return
 	}
 	writeSRAM2()
+	delete(app.saveFailed, p2SavePath())
 	detachCartExt(p.core)          // the extension's sram_save ran above; now detach
 	p.filterSess.filterSessClose() // filter plugin: free the 2P screen's session
 	if p.saveLock != nil {
@@ -334,10 +346,10 @@ func emulateLinked(fast bool) {
 	draw()
 	if time.Since(app.sramTimer) > 3*time.Second {
 		app.sramTimer = time.Now()
-		if c1.Call("emu_sram_dirty") != 0 {
+		if c1.Call("emu_sram_dirty") != 0 || app.saveFailed[savePath()] {
 			writeSRAM()
 		}
-		if c2.Call("emu_sram_dirty") != 0 {
+		if c2.Call("emu_sram_dirty") != 0 || app.saveFailed[p2SavePath()] {
 			writeSRAM2()
 		}
 	}
