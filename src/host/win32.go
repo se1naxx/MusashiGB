@@ -98,6 +98,7 @@ var (
 	pSetTextColor          = gdi32.NewProc("SetTextColor")
 	pTextOutW              = gdi32.NewProc("TextOutW")
 	pGetStockObject        = gdi32.NewProc("GetStockObject")
+	pPolygon               = gdi32.NewProc("Polygon")
 	pRoundRect             = gdi32.NewProc("RoundRect")
 	pCreatePen             = gdi32.NewProc("CreatePen")
 	pCreateSolidBrush      = gdi32.NewProc("CreateSolidBrush")

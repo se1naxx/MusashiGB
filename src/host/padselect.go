@@ -816,22 +816,19 @@ func openPadSettingsWindow(player int) {
 	app.padDevCombo = makeCtl(hwnd, "COMBOBOX", nil, WS_CHILD|WS_VISIBLE|WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL, 86, 34, 380, 150, idPadDevCombo)
 	makeCtl(hwnd, "BUTTON", u16(L("更新")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 476, 34, 72, 24, idPadRefresh)
 	app.padHint = makeCtl(hwnd, "STATIC", u16(L("機器を選ぶとこのプレイヤーに割り当てられます")), WS_CHILD|WS_VISIBLE, 12, 64, 536, 16, 0)
-	// The picture of the controller is painted by padPaint above the
-	// rows. Its buttons do the same as the buttons of the rows.
+	// The picture is painted by padPaint left of the rows. Its buttons
+	// do the same as the buttons of the rows.
 	for r := range app.padFuncButtons {
-		x, y := 12, 264+r%6*32
-		if r >= 6 {
-			x = 288
-		}
-		makeCtl(hwnd, "STATIC", u16(padRowName(r)), WS_CHILD|WS_VISIBLE, x, y+4, 66, 16, 0)
+		x, y := 266, padPicY+r*31
+		makeCtl(hwnd, "STATIC", u16(padRowName(r)), WS_CHILD|WS_VISIBLE, x, y+4, 60, 16, 0)
 		// A button (not a select box): its text is the assigned
 		// source, and clicking it starts waiting for a pad button
 		// press. A select box would show a dropdown arrow and
 		// technical names ("ボタン 2") that say nothing about which
 		// physical button that is.
-		app.padFuncButtons[r] = makeCtl(hwnd, "BUTTON", nil, WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, x+68, y, 192, 26, idPadFuncBase+r)
+		app.padFuncButtons[r] = makeCtl(hwnd, "BUTTON", nil, WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, x+62, y, 220, 26, idPadFuncBase+r)
 	}
-	makeCtl(hwnd, "STATIC", u16(L("L・R・X・Y は SGB・SGB2 専用です")), WS_CHILD|WS_VISIBLE, 288, 460, 260, 16, 0)
+	makeCtl(hwnd, "STATIC", u16(L("L・R・X・Y は SGB・SGB2 専用です")), WS_CHILD|WS_VISIBLE, 266, 464, 282, 16, 0)
 	app.padStatusLabel = makeCtl(hwnd, "STATIC", u16(""), WS_CHILD|WS_VISIBLE, 12, 490, 536, 16, 0)
 	makeCtl(hwnd, "BUTTON", u16(L("キーボード設定...")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 12, 526, 150, 26, idPadKeyBind)
 	makeCtl(hwnd, "BUTTON", u16(L("閉じる")), WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON, 476, 526, 72, 26, IDCANCEL)

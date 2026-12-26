@@ -3,18 +3,23 @@
 package main
 
 import (
+	"fmt"
+	"math"
 	"syscall"
 	"unsafe"
 )
 
-// The picture of the controller in the input settings dialog. The
-// drawing is our own: no maker's shape, name or colors. Brown and white
+// The picture in the input settings dialog: a small handheld with one
+// round corner (リコ, 2026-12-26) and a paw. The drawing is our own, with
+// no maker's name on it. Brown and white
 // buttons reach the game; the grey ones (L, R, X, Y) belong to the SGB.
 
 const (
 	padDlgW  = 560
 	padPicX  = 12
 	padPicY  = 88
+	padPicW  = 236
+	padPicH  = 372
 	padBrown = 0x3A5C96 // BGR
 )
 
@@ -25,10 +30,10 @@ type padSpot struct {
 }
 
 var padSpots = []padSpot{
-	{8, 74, 0, 116, 26, 12}, {9, 346, 0, 116, 26, 12},
-	{0, 88, 42, 46, 30, 6}, {1, 88, 110, 46, 30, 6}, {2, 40, 76, 46, 30, 6}, {3, 136, 76, 46, 30, 6},
-	{7, 206, 102, 60, 24, 10}, {6, 274, 102, 60, 24, 10},
-	{10, 408, 36, 36, 36, 36}, {11, 370, 73, 36, 36, 36}, {4, 446, 73, 36, 36, 36}, {5, 408, 110, 36, 36, 36},
+	{8, 20, 0, 72, 32, 12}, {9, 144, 0, 72, 32, 12},
+	{0, 55, 188, 30, 30, 6}, {1, 55, 248, 30, 30, 6}, {2, 25, 218, 30, 30, 6}, {3, 85, 218, 30, 30, 6},
+	{7, 40, 300, 58, 22, 12}, {6, 106, 300, 58, 22, 12},
+	{10, 168, 158, 30, 30, 30}, {11, 126, 176, 30, 30, 30}, {4, 180, 204, 36, 36, 36}, {5, 137, 222, 36, 36, 36},
 }
 
 // padRowBit: rows 0-7 are the Game Boy functions, 8-11 L, R, X, Y.
@@ -47,7 +52,7 @@ func padRowName(row int) string {
 }
 
 func padPictureRect() RECT {
-	return RECT{padPicX, padPicY, padDlgW - 12, padPicY + 164}
+	return RECT{padPicX, padPicY, padPicX + padPicW, padPicY + padPicH}
 }
 
 func padPictureChanged() {
@@ -87,13 +92,46 @@ func padPaint(hwnd uintptr) {
 		pDeleteObject.Call(br)
 		pDeleteObject.Call(pen)
 	}
+	// body: a polygon, because only the lower right corner is wide.
+	body := func(l, t, r, b, small, wide float64, fill, line int) {
+		var pts []int32
+		for i, c := range [4][3]float64{{r - small, t + small, small}, {r - wide, b - wide, wide}, {l + small, b - small, small}, {l + small, t + small, small}} {
+			for k := 0; k <= 16; k++ {
+				a := (float64(i-1) + float64(k)/16) * math.Pi / 2
+				pts = append(pts, int32(padPicX+c[0]+c[2]*math.Cos(a)+0.5), int32(padPicY+c[1]+c[2]*math.Sin(a)+0.5))
+			}
+		}
+		br, _, _ := pCreateSolidBrush.Call(uintptr(fill))
+		pen, _, _ := pCreatePen.Call(0, 1, uintptr(line))
+		ob, _, _ := pSelectObject.Call(dc, br)
+		op, _, _ := pSelectObject.Call(dc, pen)
+		pPolygon.Call(dc, uintptr(unsafe.Pointer(&pts[0])), uintptr(len(pts)/2))
+		pSelectObject.Call(dc, ob)
+		pSelectObject.Call(dc, op)
+		pDeleteObject.Call(br)
+		pDeleteObject.Call(pen)
+	}
+	label := func(s string, x, y, w, h, color int) {
+		t := syscall.StringToUTF16(s)
+		var size struct{ cx, cy int32 }
+		pGetTextExtentPoint32W.Call(dc, uintptr(unsafe.Pointer(&t[0])), uintptr(len(t)-1), uintptr(unsafe.Pointer(&size)))
+		pSetTextColor.Call(dc, uintptr(color))
+		pTextOutW.Call(dc, uintptr(padPicX+x+(w-int(size.cx))/2), uintptr(padPicY+y+(h-int(size.cy))/2), uintptr(unsafe.Pointer(&t[0])), uintptr(len(t)-1))
+	}
 	_, ok := padSelectedDevice()
 	sgb := sgbSelected()
 	const line, dim = 0xA09696, 0xD8D8D8
-	body := func() { shape(14, 23, 508, 136, 130, 0xE8E2E2, line, 1) }
 	for i, s := range padSpots {
 		if i == 2 {
-			body() // over the lower edge of L and R
+			// Over the lower edge of L and R.
+			body(8, 24, 228, 370, 12, 58, 0xE8E2E2, line)
+			shape(34, 36, 168, 108, 14, 0x74686A, 0x74686A, 1)
+			shape(54, 44, 128, 92, 4, 0xB4CCC2, 0x8EA69C, 1)
+			label(fmt.Sprintf("%dP", app.padDlgPlayer), 54, 44, 128, 92, 0x4A5A50)
+			const paw = 0xCCC2C2
+			for _, p := range [][4]int{{178, 338, 20, 16}, {172, 330, 8, 10}, {180, 324, 8, 10}, {189, 324, 8, 10}, {197, 330, 8, 10}} {
+				shape(p[0], p[1], p[2], p[3], 16, paw, paw, 1)
+			}
 		}
 		on := ok && (s.row < 8 || sgb)
 		fill, text := 0xFCFAFA, 0x1C1818
@@ -113,10 +151,10 @@ func padPaint(hwnd uintptr) {
 			edge, width = 0x1478E2, 3
 		}
 		shape(s.x, s.y, s.w, s.h, s.round, fill, edge, width)
-		t := syscall.StringToUTF16(padRowName(s.row))
-		var size struct{ cx, cy int32 }
-		pGetTextExtentPoint32W.Call(dc, uintptr(unsafe.Pointer(&t[0])), uintptr(len(t)-1), uintptr(unsafe.Pointer(&size)))
-		pSetTextColor.Call(dc, uintptr(text))
-		pTextOutW.Call(dc, uintptr(padPicX+s.x+(s.w-int(size.cx))/2), uintptr(padPicY+s.y+(s.h-int(size.cy))/2), uintptr(unsafe.Pointer(&t[0])), uintptr(len(t)-1))
+		h := s.h
+		if s.row == 8 || s.row == 9 {
+			h = 24 // the rest is behind the body
+		}
+		label(padRowName(s.row), s.x, s.y, s.w, h, text)
 	}
 }
