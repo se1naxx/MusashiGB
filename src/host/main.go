@@ -1555,7 +1555,6 @@ func pollPad() {
 			}
 		}
 	}
-	ps4Tick()
 	sgbMenuPoll()
 	// Pad button capture (0.8.7 DirectInput, fix37 XInput/DS4):
 	// while the unified input settings dialog waits for a button
