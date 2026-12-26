@@ -880,7 +880,7 @@ func refreshMenuChecks() {
 	check(idBootAnim, app.cfg.BootAnim)
 	check(idLangJa, app.cfg.Lang == 0)
 	check(idLangEn, app.cfg.Lang == 1)
-	enable(idLinkStart, app.core != nil && app.p2 == nil && app.cfg.Hardware != hwSGB) // fix29: no link port on SGB
+	linkMenuItem()
 	enable(idLinkStop, app.p2 != nil)
 	checkRadio(idLinkAudioBase, app.cfg.LinkAudio, 3)
 	enable(idForceDMG, app.core == nil || app.dualGame)
@@ -2438,6 +2438,7 @@ func run() {
 		lightTick()
 		remoteTick()
 		videoTick()
+		turboTick()
 		// Tilt calibration readout: live even with no ROM loaded or
 		// while paused (tiltTick also calls it once per emulated frame).
 		tiltCalibFrameTick()
@@ -2522,9 +2523,10 @@ func emulateFrame(fast bool) {
 	if fast {
 		frames = 4
 	}
-	p.Call("emu_set_input", uintptr(gameKeys()))
+	keys := gameKeys()
 	p.Call("emu_set_time", uintptr(time.Now().Unix()))
 	for i := 0; i < frames; i++ {
+		p.Call("emu_set_input", uintptr(turbo.frame(keys)))        // rapid fire changes from frame to frame, in fast-forward too
 		tiltTick()                                                 // extension carts: one tilt input per emulated frame
 		if !lights.frame(lightGame, time.Now()) && !tapeFrame(p) { // a tool waits for the game's light, or shows one
 			p.Call("emu_run_frame")

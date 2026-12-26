@@ -19,6 +19,7 @@ type toolSys struct {
 	port      []byte        // NUL-terminated dumperPort behind host
 
 	videoWatch, videoNext uintptr // callbacks, made once (videoCallbacks)
+	turboSet, turboState  uintptr // likewise (turboCallbacks)
 }
 
 // toolInfoC is the C ToolInfo layout (sdk/tool_plugin.h):
@@ -37,7 +38,8 @@ type toolInfoC struct {
 // structSize(4) + language(4) + window(8) + dumperPort(8) +
 // send_kiss_mail_letter(8) + take_kiss_mail_letter(8) + talk_light(8) +
 // cancel_light(8) + list_games(8) + remote_light(8) +
-// remote_bursts(8) + video_watch(8) + video_next(8) = 96 bytes.
+// remote_bursts(8) + video_watch(8) + video_next(8) + set_turbo(8) +
+// turbo_state(8) = 112 bytes.
 type toolHostC struct {
 	structSize uint32
 	language   uint32
@@ -52,6 +54,8 @@ type toolHostC struct {
 	bursts     uintptr
 	videoWatch uintptr
 	videoNext  uintptr
+	setTurbo   uintptr
+	turboState uintptr
 }
 
 // toolCode is an int32 answer in a C return register.
@@ -148,6 +152,7 @@ func toolOpenWindow(t *toolPlugin) {
 		bursts:     toolRemoteBursts(),
 	}
 	t.host.videoWatch, t.host.videoNext = t.videoCallbacks()
+	t.host.setTurbo, t.host.turboState = t.turboCallbacks()
 	t.host.structSize = uint32(unsafe.Sizeof(*t.host))
 	if app.cfg.Lang == 1 {
 		t.host.language = 1
@@ -162,6 +167,7 @@ func toolOpenWindow(t *toolPlugin) {
 		lights.cancel() // a window that is gone must not hold the game
 		remote.off()
 		tape.clear()
+		turbo.stop(t)
 		videos.stop(t) // and nothing of the picture stays behind
 		logf("tool: %s closed (%d)", t.name, int32(r))
 	}()
