@@ -432,6 +432,7 @@ func main() {
 		}
 		msgBox(app.hwnd, msg, appName, MB_ICONERROR)
 	}
+	toolWake() // before the game: its first sound is already guarded
 	if len(os.Args) > 1 {
 		loadROM(os.Args[1])
 	} else if entries := collectROMs(); len(entries) == 1 {

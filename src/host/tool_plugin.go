@@ -56,6 +56,14 @@ const (
 	toolMenuMax    = 40
 )
 
+// toolMayWake says whether a tool may open its window by itself when
+// MusashiGB starts (tool_wants_open). Only Rosie, who guards the ears and
+// is of no use when forgotten; no other tool should show a window or open
+// a port unasked. A longer list is Riko's decision (2026-12-27).
+func toolMayWake(file string) bool {
+	return strings.EqualFold(file, "tool_rosie.dll")
+}
+
 // dispName is the tool's name in the given language (cfg.Lang == 1 is
 // English). A missing name falls back to the other language, then to
 // the file name, so a menu line is never empty.

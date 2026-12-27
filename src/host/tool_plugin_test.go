@@ -78,3 +78,15 @@ func TestToolMenuIDs(t *testing.T) {
 		t.Error("plugin info must be the first item")
 	}
 }
+
+// Only Rosie may open by herself when MusashiGB starts.
+func TestToolMayWake(t *testing.T) {
+	for file, want := range map[string]bool{
+		"tool_rosie.dll": true, "Tool_Rosie.DLL": true,
+		"tool_buddy.dll": false, "tool_hotaru.dll": false, "tool_rosie2.dll": false, "rosie.dll": false, "": false,
+	} {
+		if toolMayWake(file) != want {
+			t.Errorf("%q: %v", file, !want)
+		}
+	}
+}
