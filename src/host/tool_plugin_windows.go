@@ -15,6 +15,7 @@ import (
 type toolSys struct {
 	openProc  *syscall.Proc
 	closeProc *syscall.Proc // optional tool_request_close; nil when the DLL has none
+	wakeProc  *syscall.Proc // optional tool_wants_open, only for a tool that toolMayWake
 	host      *toolHostC    // heap memory the DLL sees while its window is open
 	port      []byte        // NUL-terminated dumperPort behind host
 
@@ -130,6 +131,9 @@ func loadToolPluginDLL(path string) (*toolPlugin, error) {
 	if p, err := dll.FindProc("tool_request_close"); err == nil {
 		t.closeProc = p
 	}
+	if p, err := dll.FindProc("tool_wants_open"); err == nil && toolMayWake(t.name) {
+		t.wakeProc = p
+	}
 	return t, nil
 }
 
@@ -176,6 +180,20 @@ func toolOpenWindow(t *toolPlugin) {
 		videos.stop(t) // and nothing of the picture stays behind
 		logf("tool: %s closed (%d)", t.name, int32(r))
 	}()
+}
+
+// toolWake opens the tools that were on when MusashiGB was closed, once,
+// after the window is up. The same way in as the menu.
+func toolWake() {
+	for _, t := range app.tools {
+		if t.wakeProc == nil {
+			continue
+		}
+		if r, _, _ := t.wakeProc.Call(); int32(r) == 1 {
+			logf("tool: %s asked to be opened at startup", t.name)
+			toolOpenWindow(t)
+		}
+	}
 }
 
 // toolCloseWait is how long the host waits at exit for tools to clean
