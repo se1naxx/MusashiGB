@@ -429,7 +429,7 @@ func main() {
 		}
 		msgBox(app.hwnd, msg, appName, MB_ICONERROR)
 	}
-	toolWake() // before the game: its first sound is already guarded
+	toolWake() // before the game, but on their own threads: the very first sound may still come before Rosie
 	if len(os.Args) > 1 {
 		loadROM(os.Args[1])
 	} else if entries := collectROMs(); len(entries) == 1 {
