@@ -1680,7 +1680,7 @@ func readPad(index int) uint32 {
 	}
 	// The fixed mapping lives in xinputmap.go (xinputLegacyKeys)
 	// so the Linux test run can exercise it.
-	k, ff := xinputLegacyKeys(st)
+	k, ff := xinputLegacyKeys(st, sgbMenuCan())
 	if ff {
 		app.fastHold = true
 	}
@@ -1930,7 +1930,7 @@ func command(id int) {
 			app.core.Call("emu_reset")
 			if app.p2 != nil {
 				writeSRAM2()
-				app.p2.core.Call("emu_reset")
+				app.p2.reset()
 			}
 			tiltReset(1) // extension carts: re-take the level (neutral)
 			if app.p2 != nil {
@@ -2024,6 +2024,11 @@ func command(id int) {
 			writeSRAM()
 			setOption(app.core, "force_dmg", app.cfg.ForceDMG)
 			app.core.Call("emu_reset")
+			if app.p2 != nil { // both start again, or the two are out of step
+				writeSRAM2()
+				setOption(app.p2.core, "force_dmg", app.cfg.ForceDMG)
+				app.p2.reset()
+			}
 			filterResetAll() // plugin filters: forget the previous screen
 			applyPaletteMenu()
 			app.prev = nil
@@ -2037,6 +2042,10 @@ func command(id int) {
 		// Core Phase 7: hardware model selection. Unlike force_dmg this
 		// affects every ROM (JOYP/DIV/NR52 initial values), so a loaded
 		// game restarts on the newly selected model.
+		if app.p2 != nil && id-idHwBase == hwSGB {
+			msgBox(app.hwnd, L(linkTextNoSGB), appName, MB_ICONINFORMATION)
+			return
+		}
 		app.cfg.Hardware = id - idHwBase
 		saveConfig(filepath.Join(app.exeDir, "config.ini"), app.cfg)
 		if app.core != nil {
@@ -2046,7 +2055,7 @@ func command(id int) {
 			if app.p2 != nil {
 				writeSRAM2()
 				setOptionInt(app.p2.core, "hardware", app.cfg.Hardware)
-				app.p2.core.Call("emu_reset")
+				app.p2.reset()
 			}
 			filterResetAll() // plugin filters: forget the previous screen
 			applyPaletteMenu()
