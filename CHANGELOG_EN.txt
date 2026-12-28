@@ -13,7 +13,8 @@ CHANGES IN THE NEXT VERSION
   - SGB menu. In an SGB or SGB2 game, press L and R together (A and S
     on the keyboard) to change the colors, the frame, or swap A and B.
     X (D on the keyboard) switches between the game's colors and yours.
-  - Support for new plugins, which are installed separately:
+  - Two new dogs have joined the plugin family (etc_Plug-in, installed
+    separately):
     - Buddy: rapid fire while you hold A or B.
     - Rosie: turns the volume down when the sound would go over a line
       you set.
