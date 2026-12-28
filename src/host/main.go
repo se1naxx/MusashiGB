@@ -2147,7 +2147,7 @@ func command(id int) {
 			tools = append(tools, strings.TrimSpace(t.name+"  "+t.dispName(app.cfg.Lang == 1)+" "+t.version))
 		}
 		refused = append(refused, app.toolErrs...)
-		info += toolInfoText(L("道具"), L("道具（読み込まなかったもの）"), tools, refused)
+		info += toolInfoText(L("仲間"), L("仲間（読み込まなかったもの）"), tools, refused)
 		msgBox(app.hwnd, info, L("プラグイン情報"), MB_ICONINFORMATION)
 	case id == idKeys:
 		msgBox(app.hwnd, keysHelp(), L("操作方法"), MB_ICONINFORMATION)

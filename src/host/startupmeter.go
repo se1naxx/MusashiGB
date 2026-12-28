@@ -33,7 +33,7 @@ func startupMeterKind(file string) string {
 	case strings.HasPrefix(n, "filter_"):
 		return "フィルタープラグイン"
 	case strings.HasPrefix(n, "tool_"):
-		return "道具プラグイン"
+		return "仲間のプラグイン"
 	case strings.HasPrefix(n, "muppi"):
 		return "ムッピー"
 	}
