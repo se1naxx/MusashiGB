@@ -456,7 +456,7 @@ func dumpValidateRestore() (dumpRestoreParams, bool) {
 		b.WriteString(L("MBC7 のカートでは、書き込み前に EEPROM 全体が消去されます。\n"))
 	}
 	b.WriteString(L("書き戻し中はカートリッジを抜いたり、電源を切ったりしないでください。\n\n書き戻しますか？"))
-	if !msgBoxYesNo(app.hwnd, b.String(), L("セーブデータの書き戻し")) {
+	if !msgBoxLose(app.hwnd, b.String(), L("セーブデータの書き戻し")) {
 		return out, false
 	}
 	// Save lock, held for the whole restore (see dumpPluginRun): another

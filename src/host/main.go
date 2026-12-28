@@ -1173,7 +1173,7 @@ func saveSafeToClose() bool {
 	}
 	writeSRAM()
 	writeSRAM2()
-	return len(saveFailed) == 0 || msgBoxYesNo(app.hwnd, L(saveTextClose), appName)
+	return len(saveFailed) == 0 || msgBoxLose(app.hwnd, L(saveTextClose), appName)
 }
 
 // saveFailed: the saves whose last write failed (main thread only).
@@ -1320,7 +1320,7 @@ func loadState() {
 		if err != nil || len(b2) == 0 {
 			// 1P alone would go back in time and 2P would not.
 			logf("load state slot %d: no 2P state (%v)", app.cfg.Slot, err)
-			if !msgBoxYesNo(app.hwnd, L(stateTextNo2P), L("ステートの読み込み")) {
+			if !msgBoxLose(app.hwnd, L(stateTextNo2P), L("ステートの読み込み")) {
 				return
 			}
 		} else {

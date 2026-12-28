@@ -567,10 +567,18 @@ func msgBox(hwnd uintptr, text, caption string, flags uintptr) {
 }
 
 // msgBoxYesNo shows a Yes/No confirmation dialog and reports whether
-// the user pressed Yes (used before destructive actions such as a
-// save restore, which overwrites the cartridge's save).
+// the user pressed Yes.
 func msgBoxYesNo(hwnd uintptr, text, caption string) bool {
 	r, _, _ := pMessageBoxW.Call(hwnd, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16(caption))), MB_YESNO|MB_ICONQUESTION|MB_SETFOREGROUND)
+	return r == IDYES
+}
+
+// msgBoxLose is msgBoxYesNo for a question where Yes throws away or
+// overwrites a save: a warning, and No is chosen already, so that Enter
+// alone never loses anything.
+func msgBoxLose(hwnd uintptr, text, caption string) bool {
+	const warnDefaultNo = 0x30 | 0x100 // MB_ICONWARNING | MB_DEFBUTTON2
+	r, _, _ := pMessageBoxW.Call(hwnd, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16(caption))), MB_YESNO|warnDefaultNo|MB_SETFOREGROUND)
 	return r == IDYES
 }
 
