@@ -2545,7 +2545,7 @@ func run() {
 			time.Sleep(15 * time.Millisecond)
 			next = now
 			dbgRefresh() // the debugger stays live while paused
-			audioLogRefresh()
+			audioLogRefresh(0)
 			continue
 		}
 		if now.Before(next) {
@@ -2567,7 +2567,7 @@ func run() {
 				ran++
 			}
 			dbgRefresh()
-			audioLogRefresh()
+			audioLogRefresh(ran)
 			if ran == 0 {
 				time.Sleep(time.Millisecond)
 			}
@@ -2580,7 +2580,7 @@ func run() {
 		}
 		emulateFrame(fast)
 		dbgRefresh()
-		audioLogRefresh()
+		audioLogRefresh(1)
 		next = next.Add(time.Duration(float64(time.Second) / fps))
 		if now.Sub(next) > 100*time.Millisecond {
 			next = now
