@@ -70,7 +70,7 @@ func muppiRestoreStart() {
 		}
 		text := fmt.Sprintf(L("GB メモリカートリッジを、控えの中身にまるごと戻します。\n\n戻す控え：%s\n%s\n\nカートを一度まるごと消してから、控えを全部書き戻します。地図もお店で書いたときの記録のまま戻します。\nチビはいっぱい頑張るので、数分かかります。終わるまでケーブルを抜かないでください。\nセーブ（SRAM）には触りません。\n\n戻しますか？"),
 			filepath.Base(path), nowLine)
-		if !msgBoxYesNo(app.hwnd, text, title) {
+		if !msgBoxLose(app.hwnd, text, title) {
 			return
 		}
 		err := muppiRun(func(call dumperCaller, p *dumperPlugin, sess dumperSession, host *dumperHost) error {

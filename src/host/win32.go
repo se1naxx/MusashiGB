@@ -574,8 +574,8 @@ func msgBoxYesNo(hwnd uintptr, text, caption string) bool {
 }
 
 // msgBoxLose is msgBoxYesNo for a question where Yes throws away or
-// overwrites a save: a warning, and No is chosen already, so that Enter
-// alone never loses anything.
+// overwrites a save or a cartridge: a warning, and No is chosen already,
+// so that Enter alone never loses anything.
 func msgBoxLose(hwnd uintptr, text, caption string) bool {
 	const warnDefaultNo = 0x30 | 0x100 // MB_ICONWARNING | MB_DEFBUTTON2
 	r, _, _ := pMessageBoxW.Call(hwnd, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16(caption))), MB_YESNO|warnDefaultNo|MB_SETFOREGROUND)
