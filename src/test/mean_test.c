@@ -65,7 +65,7 @@ static uint32_t makeCart(void) {
 }
 
 static uint8_t junk[0x40000];
-static uint8_t state[sizeof(GB)];
+static uint8_t state[sizeof(GB) + SGB_STATE_TRAILER]; /* what emu_state_size says */
 
 static void hostDoes(int what) {
     uint32_t n;
@@ -88,6 +88,7 @@ static void hostDoes(int what) {
                 {16, offsetof(GB, vram)}, {offsetof(GB, cgb), offsetof(GB, ram)}, {offsetof(GB, power), sizeof(GB)}};
             const size_t *z = zone[rnd() % 3];
             for (int k = (int)(1 + rnd() % 12); k--;) state[z[0] + rnd() % (z[1] - z[0])] = (uint8_t)rnd();
+            if (one(3)) for (int k = (int)(1 + rnd() % 64); k--;) state[sizeof(GB) + rnd() % SGB_STATE_TRAILER] = (uint8_t)rnd(); /* the SGB part too */
         }
         if (emu_state_load(state, one(6) ? rnd() % sizeof state : sizeof state) && breaks) damaged = 1;
         break;
@@ -115,7 +116,7 @@ int main(int argc, char **argv) {
        memory, and no extension attached (found by Muse). */
     rs = 1;
     emu_load_rom(cart, makeCart());
-    emu_state_save(state, sizeof state);
+    if (!emu_state_save(state, sizeof state)) { fprintf(stderr, "state not saved\n"); return 9; } /* or nothing below is tested */
     int mbc = MBC_EXT, big = 0x40000;
     memcpy(state + offsetof(GB, mbc), &mbc, sizeof mbc);
     memcpy(state + offsetof(GB, ramSize), &big, sizeof big);
