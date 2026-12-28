@@ -49,7 +49,6 @@ CHANGES IN v0.9.1 (SGB menu, safer saves, Buddy and Rosie)
   - The "F" number in the audio log now counts frames.
 
   Not yet checked on a real PC
-  - The message when a save cannot be written (a full disk, for example).
   - The Y button of an Xbox-type controller without its own mapping.
 
   Already in the v0.9.0a download replaced on 2026-12-24
