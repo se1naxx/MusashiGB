@@ -59,8 +59,8 @@ var trEN = map[string]string{
 
 	"ムッピー（GB メモリの書き込み）...": "Muppi (GB Memory writer)...",
 	"ムッピー": "Muppi",
-	"道具":   "Tools",
-	"道具（読み込まなかったもの）":     "Tools (not loaded)",
+	"仲間":   "Pals",
+	"仲間（読み込まなかったもの）":     "Pals (not loaded)",
 	"GB メモリを控えから戻す...":   "Restore GB Memory from a backup...",
 	"GB メモリを控えから戻す":      "Restore GB Memory from a backup",
 	"戻す控えを選ぶ":            "Choose the backup to restore",
@@ -463,6 +463,6 @@ var trEN = map[string]string{
 	"カートリッジ拡張":             "Cartridge extension",
 	"吸い出しプラグイン":            "Dumper plugin",
 	"フィルタープラグイン":           "Filter plugin",
-	"道具プラグイン":              "Tool plugin",
+	"仲間のプラグイン":             "Pal plugin",
 	"初めて使うファイルは、数秒かかることがあります。\nそのままお待ちください。": "A file used for the first time can take a few seconds.\nPlease wait.",
 }
