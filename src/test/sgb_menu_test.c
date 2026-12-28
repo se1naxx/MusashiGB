@@ -98,6 +98,37 @@ int main(void) {
     emu_set_option("hardware", 5);
     emu_reset();
     CHECK(emu_sgb_hw() == 2, "SGB2");
+    /* The logo ends: a menu palette stays, and the game's colors behind it
+       are the default ones, not the logo's. Without the logo (as 2P in link
+       play) the result is the same. */
+    uint16_t def[4][4], want[4][4];
+    for (int p = 0; p < 4; p++) {
+        memcpy(def[p], sgbDefaultPal, sizeof def[p]);
+        for (int i = 0; i < 4; i++) want[p][i] = rgb555(menu[i]);
+    }
+    for (int hw = 4; hw <= 5; hw++) for (int logo = 0; logo < 2; logo++) for (int late = 0; late < 2; late++) {
+        emu_set_option("hardware", hw);
+        emu_set_option("boot_anim", logo);
+        emu_reset();
+        CHECK((g.bootMode == 2) == logo, "logo as asked");
+        if (late) for (int i = 0; i < 30; i++) emu_run_frame();
+        emu_set_sgb_palette(menu);
+        int n = 0;
+        while (g.bootMode && n++ < 1000) emu_run_frame();
+        CHECK(!g.bootMode, "logo ended");
+        for (int i = 0; i < 3; i++) emu_run_frame();
+        CHECK(emu_sgb_menu_palette() && !memcmp(sgbPal, want, sizeof want), "menu palette stays after the logo");
+        packet(0, c, 14); /* PAL01: 2 and 3 are not touched */
+        CHECK(!emu_sgb_menu_palette() && !memcmp(&sgbPal[2][1], &def[2][1], 6) && !memcmp(&sgbPal[3][1], &def[3][1], 6), "game wins, no logo colors");
+        emu_reset();
+        emu_set_sgb_palette(menu);
+        for (n = 0; g.bootMode && n < 1000; n++) emu_run_frame();
+        emu_sgb_restore_game_palette();
+        CHECK(!emu_sgb_menu_palette() && !memcmp(sgbPal, def, sizeof def), "game palette is the default one");
+        emu_reset();
+        for (n = 0; g.bootMode && n < 1000; n++) emu_run_frame();
+        CHECK(!emu_sgb_menu_palette() && !memcmp(sgbPal, def, sizeof def), "nothing picked: default palette");
+    }
     printf("sgb_menu_test: %d checks, %d NG\n", checks, fails);
     return fails != 0;
 }
