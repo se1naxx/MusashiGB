@@ -25,7 +25,8 @@ CHANGES IN v0.9.1 (SGB menu, safer saves, Buddy and Rosie)
   Saves and states
   - A save that cannot be written or read is no longer passed over in
     silence: a message says why and what to check. An unreadable save is
-    never overwritten with an empty one.
+    never overwritten with an empty one. Questions that could lose a
+    save have No chosen first.
   - A damaged save state is refused with a message, and the running game
     goes on.
   - States of SGB games now include the border and the colors.
