@@ -1,11 +1,62 @@
 MusashiGB Change Log
 ====================
 
-CHANGES IN THE NEXT VERSION
-  - REMOVED: turbo on Triangle and Square of a PS4 controller. On a
-    controller without its own mapping, Triangle was turbo A and Square
-    was turbo B. They are now X and Y of a Super Famicom controller in
-    SGB games, so that one button does one job.
+CHANGES IN v0.9.1 (SGB menu, safer saves, Buddy and Rosie)
+
+  Removed
+  - Turbo on Triangle and Square of a PS4 controller. On a controller
+    without its own mapping, Triangle was turbo A and Square was turbo
+    B. They are now X and Y of a Super Famicom controller in SGB games.
+    For rapid fire, use the Buddy plugin.
+
+  New
+  - SGB menu. In an SGB or SGB2 game, press L and R together (A and S
+    on the keyboard) to change the colors, the frame, or swap A and B.
+    X (D on the keyboard) switches between the game's colors and yours.
+  - Two new dogs have joined the plugin family (etc_Plug-in, installed
+    separately):
+    - Buddy: rapid fire while you hold A or B.
+    - Rosie: turns the volume down when the sound would go over a line
+      you set.
+  - The light of a real remote control can be passed, through Hachi and
+    Hotaru, to the infrared port of the Game Boy Color and of cartridges.
+  - A slow start shows a meter with the name of the plugin being read.
+
+  Saves and states
+  - A save that cannot be written or read is no longer passed over in
+    silence: a message says why and what to check. An unreadable save is
+    never overwritten with an empty one. Questions that could lose a
+    save, and those before Muppi writes to a cartridge, have No chosen
+    first.
+  - A damaged save state is refused with a message, and the running game
+    goes on.
+  - States of SGB games now include the border and the colors.
+  - In link play a state is loaded for both 1P and 2P or for neither,
+    and both saves are backed up first.
+  - NOTE: this version opens older states, but older versions cannot
+    open states made with this one.
+
+  Link play
+  - Choosing SGB during link play used to cut the link without a word.
+    It is now refused with the reason (the SGB has no link port).
+  - Switching the monochrome mode now restarts 2P together with 1P.
+
+  Other fixes
+  - On SGB and SGB2, the colors you picked no longer disappear after the
+    boot logo.
+  - On an Xbox-type controller without its own mapping, X also pressed B
+    and Y also pressed A in SGB games.
+  - The window no longer drops behind others after the question before a
+    dump.
+  - The "F" number in the audio log now counts frames.
+
+  Not yet checked on a real PC
+  - The Y button of an Xbox-type controller without its own mapping.
+
+  Already in the v0.9.0a download replaced on 2026-12-24
+  - Fixed a white line, one dot wide, that could appear at the left edge.
+  - Fixed games running slightly fast in link play only.
+  - Plugins with their own window (such as Hotaru) are supported.
 
 CHANGES IN v0.9.0a (HuC-3 / TAMA5 clock dumping)
   - Dumping a HuC-3 (Robot Poncots) or TAMA5 (Tamagotchi 3) save now
