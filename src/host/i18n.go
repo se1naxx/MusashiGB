@@ -44,7 +44,7 @@ func setLanguage(l int) {
 var trEN = map[string]string{
 	// a save in danger (fileutil.go)
 	saveTextUnreadable:  "The save file could not be read, so the game was not opened.\nStarting without it would write an empty save over it.\n\nWait a moment, or check other programs (antivirus, OneDrive), then open the game again.\n\n",
-	saveTextUnwritten:   "The game's save could not be written to its file.\nIf you close now, your progress is lost.\n\nLeave the game open and check:\n- Is the disk full?\n- Is MusashiGB in a folder that cannot be written, such as Program Files?\n- Is another program using the file?\n\nMusashiGB tries again by itself.\n\n",
+	saveTextUnwritten:   "The game's save could not be written to its file.\nIf you close now, your progress is lost.\n\nLeave the game open and check:\n- Is the disk full?\n- Is MusashiGB in a folder that cannot be written, such as Program Files?\n- Is the save file set to read-only?\n- Is another program using the file?\n\nMusashiGB tries again by itself.\n\n",
 	saveTextLinkStop:    "2P's save is still not written to its file.\nIf the link play ends now, 2P's progress is lost.\n\nEnd it anyway?",
 	stateTextNo2P:       "This slot has no state for 2P.\nLoading it puts only 1P back in time, and the two games will not match.\n\nLoad 1P alone anyway?",
 	stateTextNoRollback: "The state for 2P could not be loaded, and 1P could not be put back.\nOnly 1P has gone back in time.\n\nDo not play on; open the game again.\nThe save from before the load is here:\n\n",

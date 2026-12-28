@@ -222,7 +222,7 @@ func linkSafeToStop() bool {
 		return true
 	}
 	writeSRAM2()
-	return !saveFailed[p2SavePath()] || msgBoxYesNo(app.hwnd, L(saveTextLinkStop), appName)
+	return !saveFailed[p2SavePath()] || msgBoxLose(app.hwnd, L(saveTextLinkStop), appName)
 }
 
 func stopLink() {
