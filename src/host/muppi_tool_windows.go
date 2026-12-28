@@ -391,7 +391,7 @@ func muppiCbSubmit(user, planPtr, msg, mcap uintptr) uintptr {
 	// Owner: Muppi's active window on this (Muppi's) thread, so the
 	// question comes up in front of Muppi.
 	owner, _, _ := pMuppiGetActiveWindow.Call()
-	if !msgBoxYesNo(owner, text, L("GB メモリに書く — ムッピー")) {
+	if !msgBoxLose(owner, text, L("GB メモリに書く — ムッピー")) {
 		return muppiFail(msg, mcap, errors.New("書き込みを取りやめました。何も書いていません"))
 	}
 	expect, _, e := muppiLoadBackup(prep)
@@ -438,7 +438,7 @@ func muppiCbSubmitW2W3(plan *muppiWritePlan, msg, mcap uintptr) uintptr {
 	text := fmt.Sprintf(L("ムッピーの計画で、GB メモリカートリッジのメニューに登録します。\n\nゲーム：%s（ブロック %d から %d ブロック）\n登録先：名前一覧の欄 %d と地図の項目 %d（どちらも空いている所だけ）\n\n控え（rom・sav・mapの3点セット）を保存しました：\n%s\nセーブの控え：%s\n%s\n\n消すことはしません。空きでなければ何も書かずに止めます。書いたあと読み直して確かめ、欄と項目の外が変わっていれば止めます。\n\n登録しますか？"),
 		plan.title, plan.firstBlock, plan.blockCount, plan.dirSlot, plan.mapIndex, prep.backupROM, prep.backupSav, mapLine)
 	owner, _, _ := pMuppiGetActiveWindow.Call()
-	if !msgBoxYesNo(owner, text, L("メニューに登録する — ムッピー")) {
+	if !msgBoxLose(owner, text, L("メニューに登録する — ムッピー")) {
 		return muppiFail(msg, mcap, errors.New("登録を取りやめました。何も書いていません"))
 	}
 	expect, expectMap, e := muppiLoadBackup(prep)
@@ -496,7 +496,7 @@ func muppiCbSubmitRewrite(sub *muppiWritePlan, msg, mcap uintptr) uintptr {
 	text := fmt.Sprintf(L("ムッピーの計画で、GB メモリカートリッジをまるごと消して書き直します。\n\nすること：%s\n\n控え（rom・sav・mapの3点セット）を保存しました：\n%s\nセーブの控え：%s\n地図の控え：%s\n\nカートを一度まるごと消してから、全部を書き直します。\nチビはいっぱい頑張るので、数分かかります。終わるまでケーブルを抜かないでください。\nセーブ（SRAM）には触りません。\n\n書き直しますか？"),
 		what, prep.backupROM, prep.backupSav, prep.backupMap)
 	owner, _, _ := pMuppiGetActiveWindow.Call()
-	if !msgBoxYesNo(owner, text, L("まるごと書き直す — ムッピー")) {
+	if !msgBoxLose(owner, text, L("まるごと書き直す — ムッピー")) {
 		return muppiFail(msg, mcap, errors.New("書き直しを取りやめました。何も消していません"))
 	}
 	muppiSetStage(L("まるごと消して書き直しています（数分かかります）"))
@@ -552,7 +552,7 @@ func muppiCbSubmitCustomMenu(sub *muppiWritePlan, msg, mcap uintptr) uintptr {
 	text := fmt.Sprintf(L("ムッピーの計画で、メニューがない GB メモリカートリッジに自作のメニューを書きます。\n\nすること：%s\n\n控え（rom・sav・mapの3点セット）を保存しました：\n%s\nセーブの控え：%s\n地図の控え：%s\n\nカートを一度まるごと消してから、自作のメニューとゲームを全部書き直します。今の中身は消えます（控えから戻せます）。\nチビはいっぱい頑張るので、数分かかります。終わるまでケーブルを抜かないでください。\nセーブ（SRAM）には触りません。\n\n書き直しますか？"),
 		what, prep.backupROM, prep.backupSav, prep.backupMap)
 	owner, _, _ := pMuppiGetActiveWindow.Call()
-	if !msgBoxYesNo(owner, text, L("自作のメニューを書く — ムッピー")) {
+	if !msgBoxLose(owner, text, L("自作のメニューを書く — ムッピー")) {
 		return muppiFail(msg, mcap, errors.New("書き直しを取りやめました。何も消していません"))
 	}
 	muppiSetStage(L("まるごと消して書き直しています（数分かかります）"))
