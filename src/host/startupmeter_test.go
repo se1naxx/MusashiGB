@@ -18,7 +18,7 @@ func TestStartupMeterKind(t *testing.T) {
 	for f, want := range map[string]string{
 		"gb.dll": "エミュレーションプラグイン", "plugins/CART_X.DLL": "カートリッジ拡張",
 		"dumper_a.dll": "吸い出しプラグイン", "filter_a.dll": "フィルタープラグイン",
-		"tool_a.dll": "道具プラグイン", "muppi.dll": "ムッピー",
+		"tool_a.dll": "仲間のプラグイン", "muppi.dll": "ムッピー",
 	} {
 		if got := startupMeterKind(f); got != want {
 			t.Errorf("%s: %s, want %s", f, got, want)
