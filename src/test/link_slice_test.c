@@ -69,6 +69,20 @@ int main(void) {
     got = slices(1, 64);
     check("first slice after normal frames", got >= 64 && got < 128, got);
 
+    /* 0 cycles is a question only: the note is told once, and neither a
+       debugger stop nor the pace of the slices is touched */
+    uint64_t now = g.cycles, target = sliceTarget;
+    dbgStop = 1; linkStarted = 1; linkOut = 0x5A;
+    int r = emu_run_slice(0), again = emu_run_slice(0);
+    check("0 cycles tells the note", (r & 3) == 1 && (r >> 8) == 0x5A, r);
+    check("0 cycles tells it once", (again & 3) == 0, again);
+    check("0 cycles leaves a debugger stop", dbgStop == 1, dbgStop);
+    check("0 cycles leaves clock and pace", g.cycles == now && sliceTarget == target, (long long)(sliceTarget - target));
+    sliceTarget = g.cycles - 100000; target = sliceTarget;
+    emu_run_slice(0);
+    check("0 cycles leaves an old pace too", sliceTarget == target, (long long)(sliceTarget - target));
+    dbgStop = 0;
+
     printf(fails ? "%d FAILED\n" : "ALL PASS\n", fails);
     return fails != 0;
 }

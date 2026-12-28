@@ -5503,6 +5503,13 @@ EXPORT void emu_set_time(int64_t unixSeconds) {
  */
 EXPORT void emu_link_enable(int on) { linkEnabled = on != 0; linkStarted = linkDone = 0; linkIn = 0xFF; }
 
+/* the waiting note for the host, told once */
+static int linkNote(void) {
+    int r = (linkStarted ? 1 : 0) | (linkDone ? 2 : 0) | (linkOut << 8);
+    linkStarted = linkDone = 0;
+    return r;
+}
+
 /* run about tcycles T-cycles; returns bit0 = transfer started (byte in bits 8-15), bit1 = transfer done.
    tcycles == 0 runs nothing and only reports a note that is already waiting (and clears it):
    right after a state load the host asks this way, because when less than one slice of the
@@ -5510,6 +5517,7 @@ EXPORT void emu_link_enable(int on) { linkEnabled = on != 0; linkStarted = linkD
    the partner's byte to be given in time. A negative tcycles reports nothing and keeps the note. */
 EXPORT int emu_run_slice(int tcycles) {
     if (!romLoaded || tcycles < 0) return 0;
+    if (tcycles == 0) return linkNote();
     /* An instruction cannot stop half way, so a slice ends a few cycles late. Keep that
        overshoot and take it off the next slice; otherwise link play runs too fast.
        Start again from the current time after a reset, a state load or a debugger stop
@@ -5518,9 +5526,7 @@ EXPORT int emu_run_slice(int tcycles) {
     sliceTarget += (uint64_t)tcycles;
     dbgStop = 0; /* a stop latched by a previous call must not end this one */
     while (g.cycles < sliceTarget && !dbgStop) step();
-    int r = (linkStarted ? 1 : 0) | (linkDone ? 2 : 0) | (linkOut << 8);
-    linkStarted = linkDone = 0;
-    return r;
+    return linkNote();
 }
 
 /* bit8 set when this core waits for an external-clock transfer; low byte = SB */
@@ -6015,9 +6021,12 @@ EXPORT int emu_state_load(const uint8_t *buf, uint32_t size) {
     } else {
         /* A state from before the trailer has no SGB state in it.
            Colors and border are unknown, so they stay; but a frozen
-           screen, a player count, or a half-received command left
-           over from the running game would be plainly wrong. */
+           screen, a player count, a half-received command, or the
+           marks of ICON_EN, PAL_PRI and the menu palette left over
+           from the running game would be plainly wrong. */
         sgbMask = 0;
+        sgbIconEn = 0; sgbPalPri = 0; sgbMenuPal = 0;
+        sgbLastCmd = 0xFF; sgbLastPkt = 0; sgbCmdCount = 0; sgbLastData1 = 0;
         sgbMltCount = 1; sgbMltCur = 0; sgbMltIdOn = 0;
         memset(sgbMltKeys, 0, sizeof sgbMltKeys);
         sgbPktClear();
