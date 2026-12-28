@@ -5,7 +5,7 @@ English below.
 **性格悪く、正確に。**
 *Honest to the hardware's quirks.*
 
-**最新版：v0.9.0a** — [リリースノート](https://github.com/se1naxx/MusashiGB/releases) / [変更履歴](CHANGELOG.txt)
+**最新版：v0.9.1** — [リリースノート](https://github.com/se1naxx/MusashiGB/releases) / [変更履歴](CHANGELOG.txt)
 
 <p align="center"><img src="docs/musashi-icon.jpg" alt="MusashiGB のマスコット、愛犬ムサシ" width="240"></p>
 
@@ -13,11 +13,11 @@ English below.
 
 ### 遊ぶだけなら、zip はこの 2 つ
 
-1. [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から **`musashigb-v0.9.0a.zip`** を落として、展開します。
+1. [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から **`musashigb-v0.9.1.zip`** を落として、展開します。
 2. [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases) から **`etc_Plug-in-v1.2.0a.zip`** を落として、中の `plugins` フォルダを MusashiGB のフォルダに上書きします（MBC7・MMM01・GB メモリカートリッジを遊ぶときや、吸い出し・書き込みをするときに要ります）。
 3. 自分で吸い出した ROM を `roms` フォルダに入れて、`MusashiGB.exe` を起動します。
 
-合わせる番号は、**本体 v0.9.0a と etc_Plug-in v1.2.0a** の 2 つだけです。チビ 0.8.3 やムッピー 0.5.4 などは部品ごとの番号なので、気にしなくて大丈夫です。
+合わせる番号は、**本体 v0.9.1 と etc_Plug-in v1.4.0** の 2 つだけです。チビ 0.8.3 やムッピー 0.5.4 などは部品ごとの番号なので、気にしなくて大丈夫です。
 
 ### 名前の一覧
 
@@ -80,6 +80,16 @@ The copyright holder does not consent to, and does not authorize, using the cont
 - 吸い出し機プラグイン：`dumper_*.dll` でカートリッジのROM・セーブを吸い出せます
 - 画面フィルター：内蔵5種＋プラグイン（`filter_*.dll`）
 
+## 更新履歴（v0.9.1）
+
+- プラグイン集（[etc_Plug-in](https://github.com/se1naxx/etc_Plug-in)）に、新しい子を二匹お迎えしました。**バディ**（A・B の連射）と **ロージー**（大きすぎる音をおさえる）です。どちらも、MusashiGB とは別に入れます。
+- **SGB メニュー**を足しました。SGB・SGB2 のゲーム中に L と R を一緒に押すと、色・枠・A と B の入れ替えを変えられます。
+- セーブが書けない時や読めない時に、だまって進まないで、理由をお知らせします。
+- こわれたステートは読まずにお知らせします。SGB の枠と色も、ステートに入ります。
+- 通信プレイのステートは、1P と 2P の両方を読むか、どちらも読まないかになりました。
+- **なくなる機能**：PS4 コントローラーの△・□の連打。連射はバディでできます。
+- **ご注意**：今までのステートはこの版で読めます。この版で作ったステートは、前の版では読めません。
+
 ## 更新履歴（v0.9.0a）
 
 - HuC-3（ロボットポンコッツなど）と TAMA5（たまごっち3）のセーブ吸い出しで、時計も吸い出して .sav の後ろに付けるようになりました（HuC-3 は264バイト、TAMA5 は80バイトのトレーラー）。対応する吸い出し機プラグイン（チビ・ムサシダンパー）が必要です。時計が読めないときは、これまでどおりセーブだけを保存します。
@@ -128,7 +138,7 @@ MusashiGB v0.8.9cでは、自前のテストマニフェスト163本を使用し
 **どの版の数字か**
 
 - 下の表は、**v0.8.9c** で測ったものです。
-- コア（`gb.dll`）は v0.9.0 で変わりました（GB メモリカートリッジ、MMM01、STOP 命令、MBC3 の時計など）。v0.9.0a のコアは v0.9.0 と同じです。
+- コア（`gb.dll`）は v0.9.0 で変わりました（GB メモリカートリッジ、MMM01、STOP 命令、MBC3 の時計など）。v0.9.0a のコアは v0.9.0 と同じです。v0.9.1 ではコアも変わりましたが、この表はまだ測り直していません。
 - Shootout は 2026-12-22 に、**v0.9.0a を土台に重複を整理した開発中のコード**（[PR #89](https://github.com/se1naxx/MusashiGB/pull/89)）で測りました。公式ハーネスそのものではなく、公式判定を再現したヘッドレスの測定です。結果は Official 248/264、Strict 245/261 で、v0.9.0a の結果と264行すべて一致しました。
 - 自前の163本などは、v0.9.0 以降ではまだ測り直していません。
 
@@ -291,7 +301,7 @@ HuC1専用テストは外部ROMを必要とせず、`src/test/huc1_test.c` と `
 
 ## ダウンロード
 
-- 本体： [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新のzipをダウンロードして展開してください。最新版は v0.9.0a です。プラグインは etc_Plug-in v1.2.0a（MusashiGB 0.9.0a 用）の zip から入れてください。
+- 本体： [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新のzipをダウンロードして展開してください。最新版は v0.9.1 です。プラグインは etc_Plug-in v1.4.0（MusashiGB 0.9.1 用）の zip から入れてください。
 - プラグイン： [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases) からzipをダウンロードし、`plugins` フォルダをMusashiGBのフォルダに上書きしてください。
 
 ROMは同梱されていません。自分で吸い出したROMを `roms` フォルダに入れて遊んでください。
@@ -370,17 +380,17 @@ Donating is completely optional, and every feature of MusashiGB is free. Donatio
 
 **Honest to the hardware's quirks.**
 
-**Latest: v0.9.0a** — [Release notes](https://github.com/se1naxx/MusashiGB/releases) / [Changelog](CHANGELOG.txt)
+**Latest: v0.9.1** — [Release notes](https://github.com/se1naxx/MusashiGB/releases) / [Changelog](CHANGELOG.txt)
 
 ## New here?
 
 ### Just want to play? You need two zips
 
-1. Download **`musashigb-v0.9.0a.zip`** from [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases) and extract it.
+1. Download **`musashigb-v0.9.1.zip`** from [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases) and extract it.
 2. Download **`etc_Plug-in-v1.2.0a.zip`** from [etc_Plug-in Releases](https://github.com/se1naxx/etc_Plug-in/releases) and copy its `plugins` folder over the one in your MusashiGB folder. You need this to play MBC7, MMM01, and GB Memory cartridges, and to dump or write cartridges.
 3. Put ROMs you dumped yourself in the `roms` folder and start `MusashiGB.exe`.
 
-Only two version numbers have to match: **MusashiGB v0.9.0a and etc_Plug-in v1.2.0a**. Numbers such as Chibi 0.8.3 or Muppi 0.5.4 belong to individual parts, and you can ignore them.
+Only two version numbers have to match: **MusashiGB v0.9.1 and etc_Plug-in v1.4.0**. Numbers such as Chibi 0.8.3 or Muppi 0.5.4 belong to individual parts, and you can ignore them.
 
 ### Who's who
 
@@ -431,6 +441,16 @@ The copyright holder does not consent to, and does not authorize, using the cont
 - Dumper plugins: `dumper_*.dll` dump cartridge ROM and saves
 - Screen filters: 5 built-in + plugins (`filter_*.dll`)
 
+## Changelog (v0.9.1)
+
+- Two new dogs have joined the plugin family ([etc_Plug-in](https://github.com/se1naxx/etc_Plug-in)): **Buddy** (rapid fire on A and B) and **Rosie** (turns down sound that would be too loud). Both are installed separately from MusashiGB.
+- New **SGB menu**: press L and R together in an SGB or SGB2 game to change the colors, the frame, or swap A and B.
+- A save that cannot be written or read is no longer passed over in silence; a message says why.
+- Damaged save states are refused with a message. States of SGB games now include the border and the colors.
+- In link play, a state is loaded for both 1P and 2P or for neither.
+- **Removed**: turbo on Triangle and Square of a PS4 controller. Use Buddy for rapid fire.
+- **Note**: this version opens older states, but older versions cannot open states made with this one.
+
 ## Changelog (v0.9.0)
 
 - **Distribution split changed.** The MusashiGB zip contains only the main program (exe) and core (gb.dll). Cartridge, dumper, Muppi, and filter plugins come from the [etc_Plug-in](https://github.com/se1naxx/etc_Plug-in/releases) v1.2.0 (for MusashiGB 0.9.0) zip. GB Memory Cartridge and MMM01 (e.g. Momotaro Collection 2) need etc_Plug-in plugins. DLLs inside etc_Plug-in keep their own development version numbers (etc_Plug-in distribution version is v1.2.0).
@@ -473,7 +493,7 @@ Measured with **MusashiGB v0.8.9c** (not v0.9.0): an in-house manifest of 163 te
 **Which version do these numbers describe?**
 
 - The table below was measured with **v0.8.9c**.
-- The core (`gb.dll`) changed in v0.9.0 (GB Memory cartridges, MMM01, the STOP instruction, the MBC3 clock, and more). The v0.9.0a core is the same as v0.9.0.
+- The core (`gb.dll`) changed in v0.9.0 (GB Memory cartridges, MMM01, the STOP instruction, the MBC3 clock, and more). The v0.9.0a core is the same as v0.9.0. The core changed again in v0.9.1, and this table has not been measured again yet.
 - On December 22, 2026, the Shootout was measured with **development code based on v0.9.0a, with duplicate code cleaned up** ([PR #89](https://github.com/se1naxx/MusashiGB/pull/89)). This was a headless run that reproduces the official verdict, not the official harness itself. The result was Official 248/264, Strict 245/261, and all 264 rows matched the v0.9.0a results.
 - The 163 in-house tests and the other suites have not been measured again since v0.9.0.
 
@@ -557,7 +577,7 @@ cc -O2 -o run run_testrom.c
 
 ## Download
 
-- Main: download and extract the latest zip from [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases). Latest is v0.9.0a. Plugins come from the etc_Plug-in v1.2.0a (for MusashiGB 0.9.0a) zip.
+- Main: download and extract the latest zip from [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases). Latest is v0.9.1. Plugins come from the etc_Plug-in v1.4.0 (for MusashiGB 0.9.1) zip.
 - Plugins: download from [etc_Plug-in Releases](https://github.com/se1naxx/etc_Plug-in/releases) and overwrite the `plugins` folder in the MusashiGB folder.
 
 No ROMs are bundled; put ROMs you dumped yourself in the `roms` folder. No boot ROM is bundled; if you use one, put your own in the `bios` folder. See README.txt (Japanese) / README_EN.txt (English) in the zip.

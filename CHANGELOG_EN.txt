@@ -1,7 +1,7 @@
 MusashiGB Change Log
 ====================
 
-CHANGES IN THE NEXT VERSION
+CHANGES IN v0.9.1 (SGB menu, safer saves, Buddy and Rosie)
 
   Removed
   - Turbo on Triangle and Square of a PS4 controller. On a controller
