@@ -382,7 +382,18 @@ typedef struct {
        0 here, i.e. LED off. The incoming light is not state: it lives
        in cartIrIn outside g and returns to 0 on reset/state load. */
     uint8_t huc3_ir_tx;
-    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 16];
+    /* OPRI ($FF6C, 2026-12-28): CGB object priority mode, bit 0 only.
+       Real-hardware observation on Riko's CGB-D (rom2-readback C1,
+       2026-12-28): write $00 reads back $FE, write $01 reads back
+       $FF, i.e. bit 0 is retained and bits 1-7 read 1. Before this
+       the register read $FF and dropped writes. Carved from
+       reserved[] (1 byte) so sizeof(GB) is unchanged; old states
+       hold 0 here, i.e. OPRI mode 0. Compat-mode behaviour is
+       unmeasured, so only the CGB-native path touches this field.
+       Falsification: a hardware record showing $FF6C reads $FF
+       after writing $00 in CGB mode. */
+    uint8_t opri;
+    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 16 - 1];
 } GB;
 
 /* The host reads g.mbc out of save states at a fixed offset (cart.go
@@ -3387,7 +3398,17 @@ static uint8_t ioRead(uint16_t a) {
     switch (a) {
     case 0xFF00: return joypRead();
     case 0xFF01: return g.sb;
-    case 0xFF02: return g.sc | 0x7E; /* SC bit 1 reads 1 in CGB too (Mooneye hwio-C, hw-verified) */
+    case 0xFF02:
+        /* SC readback (2026-12-28, Riko's DMG 1 unit + CGB-D 1 unit,
+           rom2-readback): on DMG bit 1 reads 1 (write $00 -> $7E,
+           $01 -> $7F, $02 -> $7E); in CGB-native mode bit 1 is
+           retained (write $00 -> $7C, $01 -> $7D, $02 -> $7E,
+           $03 -> $7F). Bits 2-6 read 1 on both. This replaces the
+           old "| 0x7E everywhere" (Mooneye hwio-C expectation),
+           which the CGB-D observation contradicts for bit 1.
+           CGB-D DMG-compat mode is unmeasured and follows the DMG
+           mask here (g.cgb is native mode only). */
+        return (uint8_t)(g.sc | (g.cgb ? 0x7C : 0x7E));
     case 0xFF04: return (uint8_t)(g.divc >> 8);
     case 0xFF05: {
         return g.tima;
@@ -3458,6 +3479,7 @@ static uint8_t ioRead(uint16_t a) {
         }
         case 0xFF69: return g.bgpal[g.bgpi & 0x3F];
         case 0xFF6B: return g.obpal[g.obpi & 0x3F];
+        case 0xFF6C: return (uint8_t)(0xFE | g.opri); /* OPRI: see field comment (CGB-D, 2026-12-28) */
         case 0xFF70: return (uint8_t)(0xF8 | g.svbk);
         case 0xFF74: return g.cgb74; /* CGB mode only; compat reads $FF (see field) */
         }
@@ -3670,6 +3692,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
         case 0xFF69: palDataWrite(g.bgpal, &g.bgpi, v); return;
         case 0xFF6A: g.obpi = v & 0xBF; return;
         case 0xFF6B: palDataWrite(g.obpal, &g.obpi, v); return;
+        case 0xFF6C: g.opri = v & 1; return; /* OPRI bit 0 (CGB-D, 2026-12-28) */
         case 0xFF70: g.svbk = v & 7; return;
         case 0xFF74: g.cgb74 = v; return; /* CGB mode only; compat drops writes */
         }
@@ -3849,6 +3872,15 @@ static int mode3Blocked(int isWrite) {
 }
 
 static int blocked(uint16_t a, int isWrite) {
+    /* BCPD ($FF69) read during mode 3 returns $FF (2026-12-28,
+       Riko's CGB-D, rom2-readback item 2E: stored $5A read back
+       $FF in mode 3, witness STAT $83 right after; outside mode 3
+       the same index reads $5A). CPU reads only: the debugger peek
+       path does not come through blocked(), so looking at palette
+       RAM still shows the stored byte. Writes during mode 3 and
+       OCPD ($FF6B) reads are unmeasured and stay unblocked. */
+    if (a == 0xFF69 && !isWrite && g.cgb && (g.lcdc & 0x80) && g.ly < 144)
+        return mode3Blocked(0);
     if (a >= 0xFE00 && a < 0xFEA0) {
         if (g.dmaActive && (g.dmaIdx != 0 || g.dmaRestart)) return 1;
         if (!(g.lcdc & 0x80) || g.ly >= 144) return 0;
