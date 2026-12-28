@@ -3613,9 +3613,15 @@ static void ioWrite(uint16_t a, uint8_t v) {
                 } else if (sgbActive()) {
                     /* SGB/SGB2 icon logo (fix26): restore the default
                        SGB palettes (same as sgbReset), so the game
-                       starts with the standard DMG shades. */
-                    sgbFillPalettes(sgbDefaultPal);
-                    sgbMenuPal = 0;
+                       starts with the standard DMG shades. A menu
+                       palette picked before or during the logo stays;
+                       only the game's own colors behind it, which are
+                       the logo's until now, become the default. */
+                    if (sgbMenuPal) {
+                        for (int p = 0; p < 4; p++) memcpy(sgbGamePal[p], sgbDefaultPal, sizeof sgbDefaultPal);
+                    } else {
+                        sgbFillPalettes(sgbDefaultPal);
+                    }
                 }
                 hwPostBootRegs();
                 g.sp = 0xFFFE; g.pc = 0x0100;
