@@ -89,7 +89,8 @@ func gbaConfirmDialog(owner uintptr) (yes, dontShow bool) {
 	lay := gbaCalcLayout(dpi, fontH, lines, checkW, yesW, noW)
 	// Modal: disable the owner windows while the dialog is up (like
 	// MessageBoxW), so no other app window can be used meanwhile.
-	// Re-enabled when the dialog closes (defer).
+	// gbaCloseDialog enables them again; the defers are for the ways
+	// out that do not go through it.
 	if app.dumpWin != 0 {
 		pEnableWindow.Call(app.dumpWin, 0)
 		defer pEnableWindow.Call(app.dumpWin, 1)
@@ -238,6 +239,18 @@ func gbaCalcLayout(dpi, fontH int, lines [3]int, checkW, yesW, noW int) gbaLayou
 	return lay
 }
 
+// gbaCloseDialog enables the owner windows BEFORE the dialog goes
+// away. If they are still disabled at that moment, Windows cannot
+// activate them and brings another program's window to the front:
+// MusashiGB went behind it just as the dump started.
+func gbaCloseDialog(hwnd uintptr) {
+	pEnableWindow.Call(app.hwnd, 1)
+	if app.dumpWin != 0 {
+		pEnableWindow.Call(app.dumpWin, 1)
+	}
+	pDestroyWindow.Call(hwnd)
+}
+
 func gbaCheckWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	defer logPanic("GBA check dialog")
 	switch msg {
@@ -249,14 +262,14 @@ func gbaCheckWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			gbaDlg.yes = true
 			gbaDlg.dont = sendMsg(gbaDlg.check, BM_GETCHECK, 0, 0) == BST_CHECKED
 			gbaDlg.done = true
-			pDestroyWindow.Call(hwnd)
+			gbaCloseDialog(hwnd)
 			return 0
 		}
 		if id == IDCANCEL {
 			gbaDlg.yes = false
 			gbaDlg.dont = false
 			gbaDlg.done = true
-			pDestroyWindow.Call(hwnd)
+			gbaCloseDialog(hwnd)
 			return 0
 		}
 	case WM_CLOSE:
@@ -264,7 +277,7 @@ func gbaCheckWndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		gbaDlg.yes = false
 		gbaDlg.dont = false
 		gbaDlg.done = true
-		pDestroyWindow.Call(hwnd)
+		gbaCloseDialog(hwnd)
 		return 0
 	case WM_DESTROY:
 		if hwnd == gbaDlg.hwnd {
