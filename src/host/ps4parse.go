@@ -121,18 +121,17 @@ func parseDS4Report(data []byte) (ps4State, bool) {
 }
 
 // ps4Bits converts a parsed DS4 state to Game Boy button bits.
-// Mapping (gb-from-scratch): Cross=A, Circle=B, Triangle=Turbo A,
-// Square=Turbo B, Share=Select, Options=Start, D-pad/left stick=D-pad,
-// R2=fast-forward. Turbo is 3 frames on / 3 frames off; a held steady
-// A/B wins over turbo. turboTick is incremented once per poll (ps4Tick
-// in ps4.go). The second return value reports R2 fast-forward.
-func ps4Bits(s ps4State, turboTick uint32) (uint32, bool) {
+// Mapping (gb-from-scratch): Cross=A, Circle=B,
+// Share=Select, Options=Start, D-pad/left stick=D-pad,
+// R2=fast-forward. Triangle and Square are X and Y of a Super Famicom
+// controller (defaultDS4MapX), used on SGB only; they were turbo A / B
+// until 2026-12-26 (Riko: one button, one job). The second return value reports R2 fast-forward.
+func ps4Bits(s ps4State) (uint32, bool) {
 	var k uint32
-	turboOn := turboTick%6 < 3
-	if s.cross || (s.triangle && turboOn) {
+	if s.cross {
 		k |= ps4BitA
 	}
-	if s.circle || (s.square && turboOn) {
+	if s.circle {
 		k |= ps4BitB
 	}
 	if s.share {

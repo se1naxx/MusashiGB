@@ -28,7 +28,7 @@
 // ps4HandleDeviceChange. The unified controller selection (padselect.go,
 // v0.7.0) assigns a DS4 to a player by HID path; pollPad reads that
 // player's DS4 through ps4PadKeysForPath (slot 0 -> 1P, slot 1 -> 2P was
-// the old fixed mapping). Turbo is host-side (see ps4parse.go); the
+// the old fixed mapping). The
 // core is untouched.
 //
 // Detection has two independent paths, so a failure in one does not
@@ -76,9 +76,8 @@ type ps4Device struct {
 }
 
 type ps4Manager struct {
-	devs      [ps4MaxPads]ps4Device
-	turboTick uint32
-	known     map[uintptr]int // hDevice -> slot index, or -1 = not a DS4
+	devs  [ps4MaxPads]ps4Device
+	known map[uintptr]int // hDevice -> slot index, or -1 = not a DS4
 	// Diagnostics for the input path (v0.7.2, all one-time per key so
 	// the 250 Hz report stream and the 60 Hz poll cannot spam the log):
 	lookupLogged map[string]bool  // paths already logged by ps4PadKeysForPath (success or failure)
@@ -603,13 +602,6 @@ func ps4HandleDeviceChange(wParam, lParam uintptr) {
 	padRefreshDialogNoScan()
 }
 
-// ps4Tick advances the turbo counter. Call once per pollPad (once per
-// frame), matching gb-from-scratch's once-per-poll increment, so turbo
-// toggles at ~10 Hz at 60 fps.
-func ps4Tick() {
-	ps4mgr.turboTick++
-}
-
 // ps4SlotByPath returns the adopted slot for a DS4 HID path, or -1
 // when that device has not reported (and been adopted) yet. Slots are
 // assigned in first-report order by ps4Adopt; the path is the stable
@@ -752,8 +744,8 @@ func ps4LiveState(slot int) (ps4State, bool) {
 // ps4PadKeysMapped returns the Game Boy button bits for the DS4 with
 // the given HID path through its stored remap when one exists, else
 // the legacy fixed mapping (ps4PadKeysForPath). A device with no
-// stored mapping behaves exactly as before fix37 (including turbo
-// A/B and R2 fast-forward).
+// stored mapping behaves exactly as before fix37 (including
+// R2 fast-forward).
 func ps4PadKeysMapped(path string) uint32 {
 	slot := ps4SlotByPath(path)
 	if slot < 0 {
@@ -788,7 +780,7 @@ func ps4PadKeys(slot int) uint32 {
 	if time.Since(d.lastSeen) > ps4StaleAfter {
 		return 0
 	}
-	bits, ff := ps4Bits(d.state, ps4mgr.turboTick)
+	bits, ff := ps4Bits(d.state)
 	if ff {
 		app.fastHold = true
 	}

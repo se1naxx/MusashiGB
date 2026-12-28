@@ -10,3 +10,5 @@ func loadToolPlugins(dir string) ([]*toolPlugin, []string) {
 }
 
 func toolCloseAll() {}
+
+func toolWake() {}

@@ -208,10 +208,9 @@ func defaultXInputMap() [8]int {
 // defaultDS4Map is the mapping the dialog shows for a DualShock 4
 // with no stored remap (fix37): the hat for directions,
 // Cross = A, Circle = B, Share = Select, Options = Start — the
-// primary (non-turbo) part of the legacy fixed mapping in ps4Bits.
-// The legacy mapping also lets Triangle act as turbo A, Square as
-// turbo B, and the left stick drive directions; those stay live
-// until the user remaps anything, at which point the stored map
+// primary part of the legacy fixed mapping in ps4Bits.
+// The legacy mapping also lets the left stick drive directions; that
+// stays live until the user remaps anything, at which point the stored map
 // (based on this default) takes over — see padKeysForPlayer.
 func defaultDS4Map() [8]int {
 	return [8]int{
@@ -266,9 +265,9 @@ func defaultXInputMapX() [4]int {
 }
 
 func defaultDS4MapX() [4]int {
-	// Triangle and square are the turbo A / B of an unmapped DS4, so X
-	// and Y start empty.
-	return [4]int{padSrcDS4L1, padSrcDS4R1, -1, -1}
+	// X is the top button of a Super Famicom controller and Y the left
+	// one, as Triangle and Square are here.
+	return [4]int{padSrcDS4L1, padSrcDS4R1, padSrcDS4Triangle, padSrcDS4Square}
 }
 
 // padMapXDefaultForID returns the default L/R/X/Y mapping for a

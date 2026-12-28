@@ -431,6 +431,7 @@ func main() {
 		}
 		msgBox(app.hwnd, msg, appName, MB_ICONERROR)
 	}
+	toolWake() // before the game, but on their own threads: the very first sound may still come before Rosie
 	if len(os.Args) > 1 {
 		loadROM(os.Args[1])
 	} else if entries := collectROMs(); len(entries) == 1 {
@@ -882,7 +883,7 @@ func refreshMenuChecks() {
 	check(idBootAnim, app.cfg.BootAnim)
 	check(idLangJa, app.cfg.Lang == 0)
 	check(idLangEn, app.cfg.Lang == 1)
-	enable(idLinkStart, app.core != nil && app.p2 == nil && app.cfg.Hardware != hwSGB) // fix29: no link port on SGB
+	linkMenuItem()
 	enable(idLinkStop, app.p2 != nil)
 	checkRadio(idLinkAudioBase, app.cfg.LinkAudio, 3)
 	enable(idForceDMG, app.core == nil || app.dualGame)
@@ -1557,7 +1558,6 @@ func pollPad() {
 			}
 		}
 	}
-	ps4Tick()
 	sgbMenuPoll()
 	// Pad button capture (0.8.7 DirectInput, fix37 XInput/DS4):
 	// while the unified input settings dialog waits for a button
@@ -2441,6 +2441,7 @@ func run() {
 		lightTick()
 		remoteTick()
 		videoTick()
+		turboTick()
 		// Tilt calibration readout: live even with no ROM loaded or
 		// while paused (tiltTick also calls it once per emulated frame).
 		tiltCalibFrameTick()
@@ -2525,9 +2526,10 @@ func emulateFrame(fast bool) {
 	if fast {
 		frames = 4
 	}
-	p.Call("emu_set_input", uintptr(gameKeys()))
+	keys := gameKeys()
 	p.Call("emu_set_time", uintptr(time.Now().Unix()))
 	for i := 0; i < frames; i++ {
+		p.Call("emu_set_input", uintptr(turbo.frame(keys)))        // rapid fire changes from frame to frame, in fast-forward too
 		tiltTick()                                                 // extension carts: one tilt input per emulated frame
 		if !lights.frame(lightGame, time.Now()) && !tapeFrame(p) { // a tool waits for the game's light, or shows one
 			p.Call("emu_run_frame")

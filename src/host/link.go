@@ -70,6 +70,17 @@ func startLink() {
 		msgBox(app.hwnd, L("このプラグインは通信プレイに対応していません。"), appName, MB_ICONERROR)
 		return
 	}
+	// Rapid fire and link play never run together (Riko, 2026-12-26). The
+	// claim keeps a tool from turning it on while the dialog is open.
+	if !turbo.beginLink() {
+		msgBox(app.hwnd, turboWhy(), appName, MB_ICONINFORMATION)
+		return
+	}
+	defer func() {
+		if app.p2 == nil { // not started after all
+			turbo.endLink()
+		}
+	}()
 	path := pickROM(L("2P側のROMを選んでください（同じROMでも可）"))
 	if path == "" {
 		return
@@ -213,6 +224,7 @@ func stopLink() {
 	p.core.Release()
 	os.Remove(p.tmpPath)
 	app.p2 = nil
+	turbo.endLink()
 	app.active = 0
 	dbgSyncCore() // UI Phase 8: re-arm the core BP/WP tables from the host lists now that link play is off
 	if app.core != nil {

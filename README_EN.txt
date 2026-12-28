@@ -93,8 +93,10 @@ CONTROLS (defaults, change them in Emulation > Key bindings...)
   D-pad: arrow keys   A: X   B: Z   START: Enter   SELECT: Backspace
   Xbox-style controllers (XInput); right trigger = fast forward
   PS4 controllers (DualShock 4):
-  cross = A, circle = B, square = turbo B, triangle = turbo A,
+  cross = A, circle = B,
   Share = SELECT, Options = START, R2 = fast forward; D-pad and left stick act as the D-pad
+  Triangle and square are X and Y of a Super Famicom controller in SGB games
+  (they were turbo A and B in earlier versions; turbo has been removed)
   Detected controllers are listed by name in Emulation > Controller settings...;
   click one to assign it to player 1 or player 2 (link play). There is no
   limit on the number of controllers. Assignments are saved by device name,
