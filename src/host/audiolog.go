@@ -33,10 +33,9 @@ import (
 // writes (NRx4 bit 7) and writes to write-only bits do not change
 // the read-back values, so they do not appear as log lines; their
 // effects (NR52 channel-on bits, the channel frequency) appear in
-// the state view instead. The frame number is the host's frame
-// counter, incremented once per main-loop iteration while the game
-// runs (approximate during fast-forward, when up to 4 frames run
-// per iteration).
+// the state view instead. The frame number counts the frames run
+// while the window is open (approximate during fast-forward, when up
+// to 4 frames run per main-loop iteration).
 
 const alogMaxLines = 500
 
@@ -265,17 +264,17 @@ func nrDiffLines(snap, cur []byte, frame uint64) []string {
 }
 
 // audioLogRefresh updates the live display (called once per main-loop
-// iteration while the window is open). On the first refresh after
+// iteration while the window is open). frames is how many frames ran
+// since the last call: the loop also turns while it waits for the
+// audio, and those turns are not frames. On the first refresh after
 // opening (or after a ROM/state change) the snapshot is seeded and
 // no log lines are produced, so reopening never shows a burst of
 // false changes.
-func audioLogRefresh() {
+func audioLogRefresh(frames int) {
 	if alog.hwnd == 0 || app.core == nil {
 		return
 	}
-	if !app.paused {
-		alog.frame++
-	}
+	alog.frame += uint64(frames)
 	cur := make([]byte, len(alogNRAddrs))
 	alogPoll(cur)
 	if !alog.seeded || len(alog.snap) != len(cur) {
@@ -301,7 +300,7 @@ func audioLogRefreshForce() {
 		return
 	}
 	alog.stateText = ""
-	audioLogRefresh()
+	audioLogRefresh(0)
 }
 
 // audioLogInvalidate re-seeds the NR snapshot after a ROM load,

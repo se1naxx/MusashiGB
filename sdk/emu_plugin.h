@@ -59,7 +59,8 @@ EMU_API int      emu_state_load(const uint8_t *buf, uint32_t size); /* 1 = ok, 0
 
 /* ---- optional: link cable (host runs two instances in lockstep) ---- */
 EMU_API void     emu_link_enable(int on);
-EMU_API int      emu_run_slice(int tcycles);   /* bit0 transfer started (byte in bits 8-15), bit1 transfer done */
+EMU_API int      emu_run_slice(int tcycles);   /* bit0 transfer started (byte in bits 8-15), bit1 transfer done;
+                                                  tcycles == 0 runs nothing, only reports (and clears) a waiting note */
 EMU_API int      emu_link_peek(void);          /* SB | 0x100 if waiting on the external clock */
 EMU_API void     emu_link_set_in(int byte);    /* byte this instance receives for its current transfer */
 EMU_API void     emu_link_receive(int byte);   /* partner finished sending: deliver to this instance */

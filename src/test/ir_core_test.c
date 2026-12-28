@@ -90,7 +90,7 @@ int main(void) {
     CHECK(busRead(0xA000) == 0x32, "HuC3 IR write leaked into RAM: %02X", busRead(0xA000));
 
     /* state: size unchanged, LED survives, incoming light does not */
-    CHECK(emu_state_size() == 274904, "state size %u (want 274904)", emu_state_size());
+    CHECK(emu_state_size() == 385904, "state size %u (want 385904)", emu_state_size());
     busWrite(0x0000, 0x0E); emu_ir_in(1);
     uint32_t n = emu_state_size();
     CHECK(n <= sizeof state && emu_state_save(state, n), "state save");
@@ -176,7 +176,7 @@ int main(void) {
     busWrite(0xFF56, 0xC1);
     CHECK(emu_cgb_ir_out() == 1, "CGB LED out with bit 0 set: %d", emu_cgb_ir_out());
     /* state: size unchanged, bit 0 survives, raw light does not */
-    CHECK(emu_state_size() == 274904, "state size %u (want 274904)", emu_state_size());
+    CHECK(emu_state_size() == 385904, "state size %u (want 385904)", emu_state_size());
     n = emu_state_size();
     CHECK(n <= sizeof state && emu_state_save(state, n), "CGB state save");
     emu_cgb_ir_in(1);

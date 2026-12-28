@@ -69,8 +69,13 @@ func xinputStickBits(x, y int16) (up, right, down, left bool) {
 // with the pre-fix37 fixed mapping (readPad, unchanged): the D-pad
 // or the left stick drives directions, B/Y act as A, A/X act as B,
 // Start = Start, Back = Select, RT = fast-forward (second return).
-func xinputLegacyKeys(st xinputState) (uint32, bool) {
+// In an SGB game X and Y are the X and Y of a Super Famicom controller
+// (X changes the colors), so sfc keeps them from being B and A as well.
+func xinputLegacyKeys(st xinputState, sfc bool) (uint32, bool) {
 	b := st.Buttons
+	if sfc {
+		b &^= 0x4000 | 0x8000 // X, Y
+	}
 	var k uint32
 	if b&0x1 != 0 || st.LY > 16000 {
 		k |= xinputBitUp

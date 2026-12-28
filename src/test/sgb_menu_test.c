@@ -73,6 +73,28 @@ int main(void) {
     emu_reset();
     CHECK(emu_sgb_icon_en() == 0 && !emu_sgb_pal_pri() && !emu_sgb_menu_palette(), "reset");
 
+    /* A state from before the SGB part is the GB struct alone. What the
+       running game left in the menu's marks must not outlive the load. */
+    static uint8_t state[1 << 20];
+    CHECK(emu_state_size() <= sizeof state && emu_state_save(state, sizeof state), "state save");
+    emu_set_sgb_palette(menu);
+    one(0x19, 1);
+    emu_set_sgb_palette(menu);
+    one(0x0E, 7);
+    CHECK(emu_sgb_icon_en() == 7 && emu_sgb_pal_pri(), "marks of the running game");
+    CHECK(emu_state_load(state, sizeof(GB)), "old state loads");
+    CHECK(emu_sgb_icon_en() == 0 && !emu_sgb_pal_pri(), "old state: ICON_EN and PAL_PRI gone");
+    CHECK(emu_debug_sgb() == 0xFF, "old state: no last command");
+    one(0x0E, 1);
+    CHECK(emu_sgb_icon_en() == 1, "old state: packets are heard again");
+    one(0x0E, 0);
+    emu_set_sgb_palette(menu);
+    CHECK(emu_sgb_menu_palette() && emu_state_load(state, sizeof(GB)), "old state under a menu palette");
+    memcpy(before, sgbPal, sizeof before);
+    CHECK(!emu_sgb_menu_palette(), "old state: menu palette mark gone");
+    packet(0, c, 14);
+    CHECK(!memcmp(&before[2][1], &sgbPal[2][1], 6), "old state: no colors of the game before");
+
     emu_set_option("hardware", 5);
     emu_reset();
     CHECK(emu_sgb_hw() == 2, "SGB2");

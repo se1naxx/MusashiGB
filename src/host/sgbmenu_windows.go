@@ -2,7 +2,10 @@
 
 package main
 
-import "path/filepath"
+import (
+	"path/filepath"
+	"time"
+)
 
 // What the SGB menu does. The core tells what is true (the palette, what
 // the game forbids); nothing of it is remembered here.
@@ -106,6 +109,7 @@ func sgbMenuPoll() {
 	if !sgbMenuCan() || app.padBindIdx >= 0 || app.bindIdx >= 0 {
 		app.sgbMenu = sgbMenu{}
 		app.sgbPrevExtra = 0
+		app.sgbTune = sgbTune{}
 		return
 	}
 	if change := app.sgbMenu.step(app.keys | app.padKeys); change != 0 {
@@ -115,6 +119,12 @@ func sgbMenuPoll() {
 	const lr = sgbL | sgbR
 	if extra&lr == lr && app.sgbPrevExtra&lr != lr {
 		sgbMenuToggle()
+		app.sgbTune.keys = nil
+	} else if k := extra &^ app.sgbPrevExtra & lr; k != 0 && !app.sgbMenu.open {
+		if app.sgbTune.press(map[uint32]byte{sgbL: 'L', sgbR: 'R'}[k], time.Now()) {
+			app.sgbTune.start()
+			showOSD(L("♪ G線上のアリア"))
+		}
 	}
 	if extra&^app.sgbPrevExtra&sgbX != 0 && !app.sgbMenu.open {
 		// X, as on the SGB: the game's colors or the player's.

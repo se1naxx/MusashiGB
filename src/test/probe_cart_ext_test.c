@@ -67,12 +67,12 @@ int main(int argc, char **argv) {
     /* Run to the halfway point and save the state there. */
     int half = frames / 2;
     for (int i = 0; i < half; i++) emu_run_frame();
-    uint8_t *stateBuf = (uint8_t *)malloc(sizeof(GB));
+    uint8_t *stateBuf = (uint8_t *)malloc(emu_state_size());
     if (!stateBuf) { printf("no memory for state\n"); return 1; }
-    if (emu_state_save(stateBuf, (uint32_t)sizeof(GB)) != 1) {
+    if (emu_state_save(stateBuf, emu_state_size()) != 1) {
         printf("FAIL: state save at frame %d\n", half); fails++;
     } else {
-        printf("state saved at frame %d (%zu bytes)\n", half, sizeof(GB));
+        printf("state saved at frame %d (%zu bytes)\n", half, (size_t)emu_state_size());
     }
 
     /* Run to the end and capture the screen (for the PPM baseline) and
@@ -110,7 +110,7 @@ int main(int argc, char **argv) {
                           extension's 64-byte state (else $FF or other).
          0x4010 == 0x45 : ROM bank 5 restored (else 0x41 from bank 1).
        Then run to 60 again and confirm the screen is identical. */
-    if (emu_state_load(stateBuf, (uint32_t)sizeof(GB)) != 1) {
+    if (emu_state_load(stateBuf, emu_state_size()) != 1) {
         printf("FAIL: state load\n"); fails++;
     } else {
         uint8_t vA = emu_debug_read(0xA123);
