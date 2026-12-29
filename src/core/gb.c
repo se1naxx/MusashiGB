@@ -406,7 +406,13 @@ typedef struct {
        unchanged; old states hold 0 here, i.e. no pending delay, and
        the last bytes of reserved[] keep their offsets. */
     uint8_t hdmaDelay;
-    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 16 - 1 - 1];
+    /* DMG OBJ-enable delay (2026-12-29, Riko's DMG ROM13): dots
+       until a rising LCDC.1 reaches the sprite fetcher (see ioWrite
+       $FF40). Carved from reserved[] (1 byte) so sizeof(GB) is
+       unchanged; old states hold 0 here, i.e. no pending delay, and
+       the last bytes of reserved[] keep their offsets. */
+    uint8_t objEnDelay;
+    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 16 - 1 - 2];
 } GB;
 
 /* The host reads g.mbc out of save states at a fixed offset (cart.go
@@ -2597,7 +2603,7 @@ static void mode3Dot(void) {
            match value is 0, so X=0 objects are fetched too (they cost time but show nothing).
            An object whose X has been passed (e.g. OBJ display was off on DMG) is skipped. */
         int m = pos + 8 < 0 ? 0 : pos + 8;
-        int en = (g.lcdc & 2) || cgbHw();
+        int en = ((g.lcdc & 2) && !g.objEnDelay) || cgbHw();
         for (int k = 0; k < g.sprN; k++) {
             if (g.sprDone & (1 << k)) continue;
             int x = g.oam[g.spr[k] * 4 + 1];
@@ -2629,7 +2635,7 @@ static int objFetching(void) { return g.mode == 3 && (g.sprWait > 0 || g.sprFetc
    off-screen (x>=168) are not pending; with sprites disabled the
    trigger never fires, so there is nothing to wait for. */
 static int spritePending(void) {
-    int en = (g.lcdc & 2) || cgbHw();
+    int en = ((g.lcdc & 2) && !g.objEnDelay) || cgbHw();
     if (!en) return 0;
     int m = curPos() + 8;
     if (m < 0) m = 0;
@@ -2660,6 +2666,7 @@ static void ppuDot(void) {
     }
     if (g.lycCoincRegHold > 0) g.lycCoincRegHold--;
     if (g.hdmaDelay > 0 && --g.hdmaDelay == 0 && g.hdmaActive && g.mode == 0 && g.ly < 144) hdmaBlock();
+    if (g.objEnDelay > 0) g.objEnDelay--;
     int wxJustPrev = g.wxJust;
     if (g.ly < 144 && g.dot <= 80 && !cgbHw()) {
         if (g.dot == 1) { g.sprN = 0; g.scanIdx = 0; g.scanLine = g.ly + 1; }
@@ -3654,6 +3661,17 @@ static void ioWrite(uint16_t a, uint8_t v) {
     case 0xFF0F: g.IF = v & 0x1F; return;
     case 0xFF40: {
         int was = g.lcdc & 0x80;
+        /* Riko's DMG (ROM13 v3 cond06, 2026-12-29): the OBJ-enable
+           fetch-stall boundary sits one sweep unit (4T) earlier than
+           the live-register model -- an enable write at delay 11 is
+           already too late to stall, where the core still stalls.
+           The sprite fetcher sees a rising LCDC.1 4 dots late on
+           DMG hardware; the register readback and pixel output keep
+           the live value, and disabling stays immediate (cond07).
+           Delays 4-6 all reproduce cond06; 4 (1 M-cycle) is the
+           smallest that does, so the exact value is a blank. */
+        if (!cgbHw() && !(g.lcdc & 2) && (v & 2)) g.objEnDelay = 4;
+        if (!(v & 2)) g.objEnDelay = 0;
         if ((g.lcdc & 0x20) && !(v & 0x20) && g.winFetching) g.noWinGlitch = 1;
         if (!cgbHw() && (g.lcdc & 2) && !(v & 2) && objFetching()) {
             /* DMG: switching objects off mid-fetch abandons the object; the PPU resumes at once */
