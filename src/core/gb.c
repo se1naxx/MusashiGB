@@ -254,7 +254,10 @@ typedef struct {
     uint16_t dmaPendSrc; /* Phase 2 (T9): pending OAM DMA restart source */
     int dmaPend; /* Phase 2 (T9): M-cycles until the pending restart takes effect (0 = none) */
     int chSupp; /* Phase 5: square channels 0/1 trigger-suppressed (bit i), output held at 0
-                   until the first duty step after the trigger (SameBoy sample_surpressed) */
+                   until the first duty step after the trigger (SameBoy sample_surpressed).
+                   Bit i+2: E2b first-expiry dutyPos hold. Bit i+4: DAC was
+                   turned off, so the duty timer stops while the channel is
+                   off even in double speed (see apuTick). */
     /* CH4 counter model (accuracy_ch4 Phase A/B): SameBoy 14-bit free-running
        counter clocking the LFSR on rising edges of counter bit `shift`.
        Counts are apu_cycles (2 T); apuTick advances them by rt/2 per M-cycle.
@@ -3147,7 +3150,7 @@ static void apuWrite(uint16_t a, uint8_t v) {
             g.ch4DidStep = 0; g.ch4StartedDacDis = 0;
             /* H3 (0.8.9): record APU enable time for the trigger-delay
                phase (see apuOnCyc). */
-            g.apuOnCyc = g.cycles; g.ch[2].sample = 0;
+            g.apuOnCyc = g.cycles; g.ch[2].sample = 0; g.chSupp &= ~0x30;
         }
         g.power = p;
         return;
@@ -3180,6 +3183,7 @@ static void apuWrite(uint16_t a, uint8_t v) {
         c->dac = (v & 0xF8) != 0;
         if (!c->dac) {
             c->on = 0;
+            if (a != 0xFF21) g.chSupp |= (1 << ((a == 0xFF12 ? 0 : 1) + 4));
             /* CH4: DAC off stops the counter (SameBoy GB_IO_NR42). */
             if (a == 0xFF21) { g.ch4CntActive = 0; g.ch4BgActive = 0; }
         } else if (c->on) {
@@ -3316,7 +3320,16 @@ static void apuTick(void) {
     if (g.power) {
         for (int i = 0; i < 2; i++) {
             Chan *c = &g.ch[i];
-            if (!c->on && !g.dbl) continue;
+            /* Riko's CGB-D (ROM12 cond0F, 2026-12-29): in double
+               speed a wasOff trigger after a DAC-off gap exposes the
+               duty sample frozen at the DAC-off point (bitmap
+               FFFF0000, exposure poll $2B), where a free-running
+               duty timer gives a phase pattern (99990000, poll 0).
+               The timer still free-runs before the first DAC-off
+               (SameSuite align/duty depend on it), so only a DAC-off
+               stops it; APU power-on clears the stop. Whether a
+               length/sweep expiry stop behaves the same is a blank. */
+            if (!c->on && (!g.dbl || (g.chSupp & (1 << (i + 4))))) continue;
             c->timer -= rt;
             while (c->timer <= 0) {
                 c->timer += (2048 - c->freq) * 4;
@@ -4615,7 +4628,7 @@ static void exec(uint8_t op) {
         if (cond((op >> 3) & 3)) { g.pc = pop(); tick(); }
         return;
     case 0xC9: g.pc = pop(); tick(); return;
-    case 0xD9: g.pc = pop(); tick(); g.ime = 1; if (g.haltBugDefer) { g.haltBugDefer = 0; g.haltBug = 1; } return;
+    case 0xD9: g.pc = pop(); tick(); g.ime = 1; return;
     case 0xC1: case 0xD1: case 0xE1: setRR((op >> 4) & 3, pop()); return;
     case 0xF1: { uint16_t v = pop(); g.a = (uint8_t)(v >> 8); g.f = (uint8_t)(v & 0xF0); return; }
     case 0xC5: case 0xD5: case 0xE5: tick(); push(getRR((op >> 4) & 3)); return;
@@ -4658,13 +4671,19 @@ static void exec(uint8_t op) {
 
 static void dispatch(void) {
     g.ime = 0;
-    /* Phase 3 (HLT): if the HALT bug is pending, the double-fetch belongs to
-       the instruction the interrupt returns to, NOT to the handler's first
-       opcode. Defer it across the dispatch; RETI restores it. Without this,
-       the handler's first fetch consumes haltBug, the PC is not incremented,
-       and a multi-byte opcode (e.g. JP at $0040) reads its operand one byte
-       early and jumps to garbage ($B3C3 instead of $03B3). */
-    if (g.haltBug) { g.haltBug = 0; g.haltBugDefer = 1; }
+    /* HALT bug across a dispatch (trial 2026-12-29, reaudit ROM9 C2):
+       the pending double-fetch is NOT deferred to the return address;
+       the handler's first opcode fetch consumes it (PC not incremented),
+       so a 1-byte first opcode runs twice and the return instruction
+       runs once. Riko's CGB-D measured D=3 with the return pattern
+       running once (EI;HALT, handler INC D;RETI, plus the rescue-timer
+       entry); the deferred form gave D=2 with the pattern doubled.
+       The breakdown of D=3 (which entries the count includes) is not
+       separated by that measurement, so this is a sensitivity result,
+       not a mechanism proof. haltBugDefer stays in the state layout
+       unused. Falsification: a handler whose first opcode is multi-byte
+       (e.g. JP at the vector) measured on hardware returning to run the
+       return instruction twice instead. */
     tick(); tick();
     g.sp--; wr(g.sp, (uint8_t)(g.pc >> 8));
     uint8_t pend = g.IE & g.IF & 0x1F;
