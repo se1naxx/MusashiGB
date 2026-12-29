@@ -14,6 +14,14 @@
  *  - Cartridge extension API (cart API v1, 0.8.1): a cartridge type
  *    the core does not handle can be provided by an external DLL
  *    (sdk/emu_cart.h); the core only exposes the generic interface.
+ *
+ * Provenance note (2026-12-29): several current forms above are
+ * supported by Riko's DMG/CGB-D discrimination-ROM measurements
+ * (ROM9-ROM14). "Supported" means the current form matched those
+ * observations under those conditions; it is not proof of the
+ * underlying mechanism. See
+ * tests/real_hardware_provenance_2026-12-29.md for the supported
+ * list and the blanks that remain blank.
  */
 #include <stdint.h>
 #include <stddef.h>
@@ -229,7 +237,12 @@ typedef struct {
        state size never changes and older 1.x states keep loading (missing fields read as 0). */
     int sprWait; /* object fetch: BG fetcher steps still to run before the 5-dot OAM/VRAM read */
     int faddr;   /* BG/window fetcher: VRAM address latched in the first dot of each 2-dot step */
-    uint8_t spare0;
+    uint8_t lycCoincRegHold; /* CGB hardware: dots the STAT bit-2 read view stays set
+                   after LY leaves LYC. The IRQ latch (lycCoinc) clears at
+                   once; only the register view lags (see ppuDot).
+                   (This is the old spare0 byte; hdmaDelay/objEnDelay are
+                   carved from reserved[] below instead, so the three
+                   2026-12-29 fields do not share one byte.) */
     uint8_t noWinGlitch; /* DMG: window switched off while its first tile was being fetched */
     uint8_t sprLo, sprHi;
     int scanIdx, scanLine; /* OAM scan progress (mode 2 checks one object every 2 dots) */
@@ -395,7 +408,19 @@ typedef struct {
        Falsification: a hardware record showing $FF6C reads $FF
        after writing $00 in CGB mode. */
     uint8_t opri;
-    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 16 - 1];
+    /* HBlank DMA delay (2026-12-29, Riko's CGB-D ROM11): dots until
+       the HBlank DMA block fires after the mode 3->0 transition (see
+       ppuDot). Carved from reserved[] (1 byte) so sizeof(GB) is
+       unchanged; old states hold 0 here, i.e. no pending delay, and
+       the last bytes of reserved[] keep their offsets. */
+    uint8_t hdmaDelay;
+    /* DMG OBJ-enable delay (2026-12-29, Riko's DMG ROM13): dots
+       until a rising LCDC.1 reaches the sprite fetcher (see ioWrite
+       $FF40). Carved from reserved[] (1 byte) so sizeof(GB) is
+       unchanged; old states hold 0 here, i.e. no pending delay, and
+       the last bytes of reserved[] keep their offsets. */
+    uint8_t objEnDelay;
+    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 16 - 1 - 2];
 } GB;
 
 /* The host reads g.mbc out of save states at a fixed offset (cart.go
@@ -2586,7 +2611,7 @@ static void mode3Dot(void) {
            match value is 0, so X=0 objects are fetched too (they cost time but show nothing).
            An object whose X has been passed (e.g. OBJ display was off on DMG) is skipped. */
         int m = pos + 8 < 0 ? 0 : pos + 8;
-        int en = (g.lcdc & 2) || cgbHw();
+        int en = ((g.lcdc & 2) && !g.objEnDelay) || cgbHw();
         for (int k = 0; k < g.sprN; k++) {
             if (g.sprDone & (1 << k)) continue;
             int x = g.oam[g.spr[k] * 4 + 1];
@@ -2618,7 +2643,7 @@ static int objFetching(void) { return g.mode == 3 && (g.sprWait > 0 || g.sprFetc
    off-screen (x>=168) are not pending; with sprites disabled the
    trigger never fires, so there is nothing to wait for. */
 static int spritePending(void) {
-    int en = (g.lcdc & 2) || cgbHw();
+    int en = ((g.lcdc & 2) && !g.objEnDelay) || cgbHw();
     if (!en) return 0;
     int m = curPos() + 8;
     if (m < 0) m = 0;
@@ -2647,6 +2672,9 @@ static void ppuDot(void) {
         g.lycCoinc = g.lycCoincNext;
         updateStat();
     }
+    if (g.lycCoincRegHold > 0) g.lycCoincRegHold--;
+    if (g.hdmaDelay > 0 && --g.hdmaDelay == 0 && g.hdmaActive && g.mode == 0 && g.ly < 144) hdmaBlock();
+    if (g.objEnDelay > 0) g.objEnDelay--;
     int wxJustPrev = g.wxJust;
     if (g.ly < 144 && g.dot <= 80 && !cgbHw()) {
         if (g.dot == 1) { g.sprN = 0; g.scanIdx = 0; g.scanLine = g.ly + 1; }
@@ -2737,7 +2765,17 @@ static void ppuDot(void) {
                 ppuProbeMode(0);
 #endif
                 updateStat();
-                if (g.hdmaActive) hdmaBlock();
+                /* Riko's CGB-D (ROM11 cond00/06, 2026-12-29): the
+                   HBlank DMA block becomes visible 3 sweep units
+                   (12T) later than an instant copy at the mode 3->0
+                   transition; a 16-dot delay reproduces both
+                   boundaries exactly (cond00 fc22, cond06 fc6).
+                   The mode-0 notification and VRAM unblock keep their
+                   earlier timing; only the DMA copy lags. A block
+                   started during mode 0 before the delay expires
+                   waits for it (ioWrite $FF55); started after, or
+                   with the LCD off, it copies at once as before. */
+                g.hdmaDelay = 16;
             }
         }
 #ifndef GB_SCANLINE
@@ -2789,6 +2827,17 @@ static void ppuDot(void) {
             g.lycCoincNext = 4;
             g.lycCoincDelay = 2;
         } else {
+            /* Riko's CGB-D (ROM14 v3 cond09, 2026-12-29): the STAT
+               coincidence bit still reads 1 one sweep unit (4T) after
+               LY has moved past LYC, while her DMG reads it clear at
+               the same point (ROM14 v2 DMG cond09 fc6 vs CGB-D fc7)
+               and the LYC interrupt source does not re-fire there
+               (ROM11 cond07 scenario 6). So on CGB hardware the bit-2
+               read view holds for 2 dots after the line wrap; the IRQ
+               latch clears immediately as before. Delaying the latch
+               itself instead breaks ROM11 scenario 6, and holding the
+               view on DMG breaks lcdon_timing-GS. */
+            if (g.lycCoinc && cgbHw()) g.lycCoincRegHold = 2;
             g.lycCoinc = 0;
             g.lycCoincDelay = 0;
         }
@@ -3480,7 +3529,7 @@ static uint8_t ioRead(uint16_t a) {
     case 0xFF0F: return g.IF | 0xE0;
     case 0xFF40: return g.lcdc;
     case 0xFF41: {
-        uint8_t v = 0x80 | (g.stat & 0x78) | g.lycCoinc | ((g.lcdc & 0x80) ? g.regMode : 0);
+        uint8_t v = 0x80 | (g.stat & 0x78) | (g.lycCoinc || g.lycCoincRegHold ? 4 : 0) | ((g.lcdc & 0x80) ? g.regMode : 0);
         return v;
     }
     case 0xFF42: return g.scy;
@@ -3620,6 +3669,17 @@ static void ioWrite(uint16_t a, uint8_t v) {
     case 0xFF0F: g.IF = v & 0x1F; return;
     case 0xFF40: {
         int was = g.lcdc & 0x80;
+        /* Riko's DMG (ROM13 v3 cond06, 2026-12-29): the OBJ-enable
+           fetch-stall boundary sits one sweep unit (4T) earlier than
+           the live-register model -- an enable write at delay 11 is
+           already too late to stall, where the core still stalls.
+           The sprite fetcher sees a rising LCDC.1 4 dots late on
+           DMG hardware; the register readback and pixel output keep
+           the live value, and disabling stays immediate (cond07).
+           Delays 4-6 all reproduce cond06; 4 (1 M-cycle) is the
+           smallest that does, so the exact value is a blank. */
+        if (!cgbHw() && !(g.lcdc & 2) && (v & 2)) g.objEnDelay = 4;
+        if (!(v & 2)) g.objEnDelay = 0;
         if ((g.lcdc & 0x20) && !(v & 0x20) && g.winFetching) g.noWinGlitch = 1;
         if (!cgbHw() && (g.lcdc & 2) && !(v & 2) && objFetching()) {
             /* DMG: switching objects off mid-fetch abandons the object; the PPU resumes at once */
@@ -3654,7 +3714,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
     case 0xFF42: g.scy = v; return;
     case 0xFF43: g.scx = v; return;
     case 0xFF44: return;
-    case 0xFF45: g.lyc = v; if (g.lcdc & 0x80) g.lycCoinc = (g.ly == g.lyc) ? 4 : 0; updateStat(); return;
+    case 0xFF45: g.lyc = v; g.lycCoincRegHold = 0; if (g.lcdc & 0x80) g.lycCoinc = (g.ly == g.lyc) ? 4 : 0; updateStat(); return;
     case 0xFF46:
         g.dmaReg = v;
         if (g.dmaActive && g.dmaIdx >= 1) {
@@ -3747,7 +3807,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
             g.hdmaRemain = (v & 0x7F) + 1;
             if (v & 0x80) {
                 g.hdmaActive = 1;
-                if (!(g.lcdc & 0x80) || (g.mode == 0 && g.ly < 144)) hdmaBlock();
+                if (!(g.lcdc & 0x80) || (g.mode == 0 && g.ly < 144 && !g.hdmaDelay)) hdmaBlock();
             } else {
                 /* general-purpose DMA: CPU stalls 8 M-cycles (16 in double speed) per 16 bytes */
                 while (g.hdmaRemain > 0) {
