@@ -254,7 +254,10 @@ typedef struct {
     uint16_t dmaPendSrc; /* Phase 2 (T9): pending OAM DMA restart source */
     int dmaPend; /* Phase 2 (T9): M-cycles until the pending restart takes effect (0 = none) */
     int chSupp; /* Phase 5: square channels 0/1 trigger-suppressed (bit i), output held at 0
-                   until the first duty step after the trigger (SameBoy sample_surpressed) */
+                   until the first duty step after the trigger (SameBoy sample_surpressed).
+                   Bit i+2: E2b first-expiry dutyPos hold. Bit i+4: DAC was
+                   turned off, so the duty timer stops while the channel is
+                   off even in double speed (see apuTick). */
     /* CH4 counter model (accuracy_ch4 Phase A/B): SameBoy 14-bit free-running
        counter clocking the LFSR on rising edges of counter bit `shift`.
        Counts are apu_cycles (2 T); apuTick advances them by rt/2 per M-cycle.
@@ -3131,7 +3134,7 @@ static void apuWrite(uint16_t a, uint8_t v) {
             g.ch4DidStep = 0; g.ch4StartedDacDis = 0;
             /* H3 (0.8.9): record APU enable time for the trigger-delay
                phase (see apuOnCyc). */
-            g.apuOnCyc = g.cycles; g.ch[2].sample = 0;
+            g.apuOnCyc = g.cycles; g.ch[2].sample = 0; g.chSupp &= ~0x30;
         }
         g.power = p;
         return;
@@ -3164,6 +3167,7 @@ static void apuWrite(uint16_t a, uint8_t v) {
         c->dac = (v & 0xF8) != 0;
         if (!c->dac) {
             c->on = 0;
+            if (a != 0xFF21) g.chSupp |= (1 << ((a == 0xFF12 ? 0 : 1) + 4));
             /* CH4: DAC off stops the counter (SameBoy GB_IO_NR42). */
             if (a == 0xFF21) { g.ch4CntActive = 0; g.ch4BgActive = 0; }
         } else if (c->on) {
@@ -3300,7 +3304,16 @@ static void apuTick(void) {
     if (g.power) {
         for (int i = 0; i < 2; i++) {
             Chan *c = &g.ch[i];
-            if (!c->on && !g.dbl) continue;
+            /* Riko's CGB-D (ROM12 cond0F, 2026-12-29): in double
+               speed a wasOff trigger after a DAC-off gap exposes the
+               duty sample frozen at the DAC-off point (bitmap
+               FFFF0000, exposure poll $2B), where a free-running
+               duty timer gives a phase pattern (99990000, poll 0).
+               The timer still free-runs before the first DAC-off
+               (SameSuite align/duty depend on it), so only a DAC-off
+               stops it; APU power-on clears the stop. Whether a
+               length/sweep expiry stop behaves the same is a blank. */
+            if (!c->on && (!g.dbl || (g.chSupp & (1 << (i + 4))))) continue;
             c->timer -= rt;
             while (c->timer <= 0) {
                 c->timer += (2048 - c->freq) * 4;
