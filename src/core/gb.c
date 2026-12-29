@@ -231,7 +231,10 @@ typedef struct {
     int faddr;   /* BG/window fetcher: VRAM address latched in the first dot of each 2-dot step */
     uint8_t lycCoincRegHold; /* CGB hardware: dots the STAT bit-2 read view stays set
                    after LY leaves LYC. The IRQ latch (lycCoinc) clears at
-                   once; only the register view lags (see ppuDot). */
+                   once; only the register view lags (see ppuDot).
+                   (This is the old spare0 byte; hdmaDelay/objEnDelay are
+                   carved from reserved[] below instead, so the three
+                   2026-12-29 fields do not share one byte.) */
     uint8_t noWinGlitch; /* DMG: window switched off while its first tile was being fetched */
     uint8_t sprLo, sprHi;
     int scanIdx, scanLine; /* OAM scan progress (mode 2 checks one object every 2 dots) */
@@ -397,7 +400,13 @@ typedef struct {
        Falsification: a hardware record showing $FF6C reads $FF
        after writing $00 in CGB mode. */
     uint8_t opri;
-    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 16 - 1];
+    /* HBlank DMA delay (2026-12-29, Riko's CGB-D ROM11): dots until
+       the HBlank DMA block fires after the mode 3->0 transition (see
+       ppuDot). Carved from reserved[] (1 byte) so sizeof(GB) is
+       unchanged; old states hold 0 here, i.e. no pending delay, and
+       the last bytes of reserved[] keep their offsets. */
+    uint8_t hdmaDelay;
+    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 16 - 1 - 1];
 } GB;
 
 /* The host reads g.mbc out of save states at a fixed offset (cart.go
@@ -2650,6 +2659,7 @@ static void ppuDot(void) {
         updateStat();
     }
     if (g.lycCoincRegHold > 0) g.lycCoincRegHold--;
+    if (g.hdmaDelay > 0 && --g.hdmaDelay == 0 && g.hdmaActive && g.mode == 0 && g.ly < 144) hdmaBlock();
     int wxJustPrev = g.wxJust;
     if (g.ly < 144 && g.dot <= 80 && !cgbHw()) {
         if (g.dot == 1) { g.sprN = 0; g.scanIdx = 0; g.scanLine = g.ly + 1; }
@@ -2740,7 +2750,17 @@ static void ppuDot(void) {
                 ppuProbeMode(0);
 #endif
                 updateStat();
-                if (g.hdmaActive) hdmaBlock();
+                /* Riko's CGB-D (ROM11 cond00/06, 2026-12-29): the
+                   HBlank DMA block becomes visible 3 sweep units
+                   (12T) later than an instant copy at the mode 3->0
+                   transition; a 16-dot delay reproduces both
+                   boundaries exactly (cond00 fc22, cond06 fc6).
+                   The mode-0 notification and VRAM unblock keep their
+                   earlier timing; only the DMA copy lags. A block
+                   started during mode 0 before the delay expires
+                   waits for it (ioWrite $FF55); started after, or
+                   with the LCD off, it copies at once as before. */
+                g.hdmaDelay = 16;
             }
         }
 #ifndef GB_SCANLINE
@@ -3761,7 +3781,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
             g.hdmaRemain = (v & 0x7F) + 1;
             if (v & 0x80) {
                 g.hdmaActive = 1;
-                if (!(g.lcdc & 0x80) || (g.mode == 0 && g.ly < 144)) hdmaBlock();
+                if (!(g.lcdc & 0x80) || (g.mode == 0 && g.ly < 144 && !g.hdmaDelay)) hdmaBlock();
             } else {
                 /* general-purpose DMA: CPU stalls 8 M-cycles (16 in double speed) per 16 bytes */
                 while (g.hdmaRemain > 0) {
