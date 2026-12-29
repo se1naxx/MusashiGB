@@ -14,6 +14,14 @@
  *  - Cartridge extension API (cart API v1, 0.8.1): a cartridge type
  *    the core does not handle can be provided by an external DLL
  *    (sdk/emu_cart.h); the core only exposes the generic interface.
+ *
+ * Provenance note (2026-12-29): several current forms above are
+ * supported by Riko's DMG/CGB-D discrimination-ROM measurements
+ * (ROM9-ROM14). "Supported" means the current form matched those
+ * observations under those conditions; it is not proof of the
+ * underlying mechanism. See
+ * tests/real_hardware_provenance_2026-12-29.md for the supported
+ * list and the blanks that remain blank.
  */
 #include <stdint.h>
 #include <stddef.h>
