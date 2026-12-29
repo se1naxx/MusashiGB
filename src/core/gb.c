@@ -229,7 +229,9 @@ typedef struct {
        state size never changes and older 1.x states keep loading (missing fields read as 0). */
     int sprWait; /* object fetch: BG fetcher steps still to run before the 5-dot OAM/VRAM read */
     int faddr;   /* BG/window fetcher: VRAM address latched in the first dot of each 2-dot step */
-    uint8_t spare0;
+    uint8_t lycCoincRegHold; /* CGB hardware: dots the STAT bit-2 read view stays set
+                   after LY leaves LYC. The IRQ latch (lycCoinc) clears at
+                   once; only the register view lags (see ppuDot). */
     uint8_t noWinGlitch; /* DMG: window switched off while its first tile was being fetched */
     uint8_t sprLo, sprHi;
     int scanIdx, scanLine; /* OAM scan progress (mode 2 checks one object every 2 dots) */
@@ -2647,6 +2649,7 @@ static void ppuDot(void) {
         g.lycCoinc = g.lycCoincNext;
         updateStat();
     }
+    if (g.lycCoincRegHold > 0) g.lycCoincRegHold--;
     int wxJustPrev = g.wxJust;
     if (g.ly < 144 && g.dot <= 80 && !cgbHw()) {
         if (g.dot == 1) { g.sprN = 0; g.scanIdx = 0; g.scanLine = g.ly + 1; }
@@ -2789,6 +2792,17 @@ static void ppuDot(void) {
             g.lycCoincNext = 4;
             g.lycCoincDelay = 2;
         } else {
+            /* Riko's CGB-D (ROM14 v3 cond09, 2026-12-29): the STAT
+               coincidence bit still reads 1 one sweep unit (4T) after
+               LY has moved past LYC, while her DMG reads it clear at
+               the same point (ROM14 v2 DMG cond09 fc6 vs CGB-D fc7)
+               and the LYC interrupt source does not re-fire there
+               (ROM11 cond07 scenario 6). So on CGB hardware the bit-2
+               read view holds for 2 dots after the line wrap; the IRQ
+               latch clears immediately as before. Delaying the latch
+               itself instead breaks ROM11 scenario 6, and holding the
+               view on DMG breaks lcdon_timing-GS. */
+            if (g.lycCoinc && cgbHw()) g.lycCoincRegHold = 2;
             g.lycCoinc = 0;
             g.lycCoincDelay = 0;
         }
@@ -3480,7 +3494,7 @@ static uint8_t ioRead(uint16_t a) {
     case 0xFF0F: return g.IF | 0xE0;
     case 0xFF40: return g.lcdc;
     case 0xFF41: {
-        uint8_t v = 0x80 | (g.stat & 0x78) | g.lycCoinc | ((g.lcdc & 0x80) ? g.regMode : 0);
+        uint8_t v = 0x80 | (g.stat & 0x78) | (g.lycCoinc || g.lycCoincRegHold ? 4 : 0) | ((g.lcdc & 0x80) ? g.regMode : 0);
         return v;
     }
     case 0xFF42: return g.scy;
@@ -3654,7 +3668,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
     case 0xFF42: g.scy = v; return;
     case 0xFF43: g.scx = v; return;
     case 0xFF44: return;
-    case 0xFF45: g.lyc = v; if (g.lcdc & 0x80) g.lycCoinc = (g.ly == g.lyc) ? 4 : 0; updateStat(); return;
+    case 0xFF45: g.lyc = v; g.lycCoincRegHold = 0; if (g.lcdc & 0x80) g.lycCoinc = (g.ly == g.lyc) ? 4 : 0; updateStat(); return;
     case 0xFF46:
         g.dmaReg = v;
         if (g.dmaActive && g.dmaIdx >= 1) {
