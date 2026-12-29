@@ -229,7 +229,8 @@ typedef struct {
        state size never changes and older 1.x states keep loading (missing fields read as 0). */
     int sprWait; /* object fetch: BG fetcher steps still to run before the 5-dot OAM/VRAM read */
     int faddr;   /* BG/window fetcher: VRAM address latched in the first dot of each 2-dot step */
-    uint8_t spare0;
+    uint8_t hdmaDelay; /* dots until the HBlank DMA block fires after the
+                   mode 3->0 transition (see ppuDot) */
     uint8_t noWinGlitch; /* DMG: window switched off while its first tile was being fetched */
     uint8_t sprLo, sprHi;
     int scanIdx, scanLine; /* OAM scan progress (mode 2 checks one object every 2 dots) */
@@ -2647,6 +2648,7 @@ static void ppuDot(void) {
         g.lycCoinc = g.lycCoincNext;
         updateStat();
     }
+    if (g.hdmaDelay > 0 && --g.hdmaDelay == 0 && g.hdmaActive && g.mode == 0 && g.ly < 144) hdmaBlock();
     int wxJustPrev = g.wxJust;
     if (g.ly < 144 && g.dot <= 80 && !cgbHw()) {
         if (g.dot == 1) { g.sprN = 0; g.scanIdx = 0; g.scanLine = g.ly + 1; }
@@ -2737,7 +2739,17 @@ static void ppuDot(void) {
                 ppuProbeMode(0);
 #endif
                 updateStat();
-                if (g.hdmaActive) hdmaBlock();
+                /* Riko's CGB-D (ROM11 cond00/06, 2026-12-29): the
+                   HBlank DMA block becomes visible 3 sweep units
+                   (12T) later than an instant copy at the mode 3->0
+                   transition; a 16-dot delay reproduces both
+                   boundaries exactly (cond00 fc22, cond06 fc6).
+                   The mode-0 notification and VRAM unblock keep their
+                   earlier timing; only the DMA copy lags. A block
+                   started during mode 0 before the delay expires
+                   waits for it (ioWrite $FF55); started after, or
+                   with the LCD off, it copies at once as before. */
+                g.hdmaDelay = 16;
             }
         }
 #ifndef GB_SCANLINE
@@ -3747,7 +3759,7 @@ static void ioWrite(uint16_t a, uint8_t v) {
             g.hdmaRemain = (v & 0x7F) + 1;
             if (v & 0x80) {
                 g.hdmaActive = 1;
-                if (!(g.lcdc & 0x80) || (g.mode == 0 && g.ly < 144)) hdmaBlock();
+                if (!(g.lcdc & 0x80) || (g.mode == 0 && g.ly < 144 && !g.hdmaDelay)) hdmaBlock();
             } else {
                 /* general-purpose DMA: CPU stalls 8 M-cycles (16 in double speed) per 16 bytes */
                 while (g.hdmaRemain > 0) {
