@@ -5,7 +5,7 @@ English below.
 **性格悪く、正確に。**
 *Honest to the hardware's quirks.*
 
-**最新版：v0.9.1** — [リリースノート](https://github.com/se1naxx/MusashiGB/releases) / [変更履歴](CHANGELOG.txt)
+**最新版：v0.9.1a** — [リリースノート](https://github.com/se1naxx/MusashiGB/releases) / [変更履歴](CHANGELOG.txt)
 
 <p align="center"><img src="docs/musashi-icon.jpg" alt="MusashiGB のマスコット、愛犬ムサシ" width="240"></p>
 
@@ -13,11 +13,11 @@ English below.
 
 ### 遊ぶだけなら、zip はこの 2 つ
 
-1. [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から **`musashigb-v0.9.1.zip`** を落として、展開します。
+1. [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から **`musashigb-v0.9.1a.zip`** を落として、展開します。
 2. [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases) から **`etc_Plug-in-v1.2.0a.zip`** を落として、中の `plugins` フォルダを MusashiGB のフォルダに上書きします（MBC7・MMM01・GB メモリカートリッジを遊ぶときや、吸い出し・書き込みをするときに要ります）。
 3. 自分で吸い出した ROM を `roms` フォルダに入れて、`MusashiGB.exe` を起動します。
 
-合わせる番号は、**本体 v0.9.1 と etc_Plug-in v1.4.0** の 2 つだけです。チビ 0.8.3 やムッピー 0.5.4 などは部品ごとの番号なので、気にしなくて大丈夫です。
+合わせる番号は、**本体 v0.9.1a と etc_Plug-in v1.4.0** の 2 つだけです。チビ 0.8.3 やムッピー 0.5.4 などは部品ごとの番号なので、気にしなくて大丈夫です。
 
 ### 名前の一覧
 
@@ -79,6 +79,10 @@ The copyright holder does not consent to, and does not authorize, using the cont
 - カートリッジ拡張：`plugins` フォルダに `cart_*.dll` を置くと、その種類のカートリッジが動きます（MBC7・MMM01・GB メモリカートリッジは etc_Plug-in のプラグインが必要です）
 - 吸い出し機プラグイン：`dumper_*.dll` でカートリッジのROM・セーブを吸い出せます
 - 画面フィルター：内蔵5種＋プラグイン（`filter_*.dll`）
+
+## 更新履歴（v0.9.1a）
+
+- 実機で測った細部を直した小さな更新です。DMG／CGB-Dで測った読み戻しの細部（SC、OPRI、パレット読み）を実機に合わせ、画面のタイミングで実機とずれていた所を直しました。測定スコアは248/264のまま変わりません。プラグインの間口は変えていません。
 
 ## 更新履歴（v0.9.1）
 
@@ -301,7 +305,7 @@ HuC1専用テストは外部ROMを必要とせず、`src/test/huc1_test.c` と `
 
 ## ダウンロード
 
-- 本体： [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新のzipをダウンロードして展開してください。最新版は v0.9.1 です。プラグインは etc_Plug-in v1.4.0（MusashiGB 0.9.1 用）の zip から入れてください。
+- 本体： [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から最新のzipをダウンロードして展開してください。最新版は v0.9.1a です。プラグインは etc_Plug-in v1.4.0の zip から入れてください。
 - プラグイン： [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases) からzipをダウンロードし、`plugins` フォルダをMusashiGBのフォルダに上書きしてください。
 
 ROMは同梱されていません。自分で吸い出したROMを `roms` フォルダに入れて遊んでください。
@@ -380,17 +384,17 @@ Donating is completely optional, and every feature of MusashiGB is free. Donatio
 
 **Honest to the hardware's quirks.**
 
-**Latest: v0.9.1** — [Release notes](https://github.com/se1naxx/MusashiGB/releases) / [Changelog](CHANGELOG.txt)
+**Latest: v0.9.1a** — [Release notes](https://github.com/se1naxx/MusashiGB/releases) / [Changelog](CHANGELOG.txt)
 
 ## New here?
 
 ### Just want to play? You need two zips
 
-1. Download **`musashigb-v0.9.1.zip`** from [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases) and extract it.
+1. Download **`musashigb-v0.9.1a.zip`** from [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases) and extract it.
 2. Download **`etc_Plug-in-v1.2.0a.zip`** from [etc_Plug-in Releases](https://github.com/se1naxx/etc_Plug-in/releases) and copy its `plugins` folder over the one in your MusashiGB folder. You need this to play MBC7, MMM01, and GB Memory cartridges, and to dump or write cartridges.
 3. Put ROMs you dumped yourself in the `roms` folder and start `MusashiGB.exe`.
 
-Only two version numbers have to match: **MusashiGB v0.9.1 and etc_Plug-in v1.4.0**. Numbers such as Chibi 0.8.3 or Muppi 0.5.4 belong to individual parts, and you can ignore them.
+Only two version numbers have to match: **MusashiGB v0.9.1a and etc_Plug-in v1.4.0**. Numbers such as Chibi 0.8.3 or Muppi 0.5.4 belong to individual parts, and you can ignore them.
 
 ### Who's who
 
@@ -440,6 +444,10 @@ The copyright holder does not consent to, and does not authorize, using the cont
 - Cartridge extensions: put `cart_*.dll` in the `plugins` folder (MBC7, MMM01, and GB Memory Cartridge need etc_Plug-in plugins)
 - Dumper plugins: `dumper_*.dll` dump cartridge ROM and saves
 - Screen filters: 5 built-in + plugins (`filter_*.dll`)
+
+## Changelog (v0.9.1a)
+
+- A small update correcting details measured on real hardware. Read-back details measured on a DMG and a CGB-D (SC, OPRI, and palette reads) now match the real hardware, and a screen-timing offset was corrected. The measured score stays 248/264. The plugin interface is unchanged.
 
 ## Changelog (v0.9.1)
 
@@ -577,7 +585,7 @@ cc -O2 -o run run_testrom.c
 
 ## Download
 
-- Main: download and extract the latest zip from [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases). Latest is v0.9.1. Plugins come from the etc_Plug-in v1.4.0 (for MusashiGB 0.9.1) zip.
+- Main: download and extract the latest zip from [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases). Latest is v0.9.1a. Plugins come from the etc_Plug-in v1.4.0 zip.
 - Plugins: download from [etc_Plug-in Releases](https://github.com/se1naxx/etc_Plug-in/releases) and overwrite the `plugins` folder in the MusashiGB folder.
 
 No ROMs are bundled; put ROMs you dumped yourself in the `roms` folder. No boot ROM is bundled; if you use one, put your own in the `bios` folder. See README.txt (Japanese) / README_EN.txt (English) in the zip.

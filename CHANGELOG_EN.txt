@@ -1,6 +1,14 @@
 MusashiGB Change Log
 ====================
 
+CHANGES IN v0.9.1a (details measured on real hardware)
+
+  - Read-back details measured on a DMG and a CGB-D (SC, OPRI, and
+    palette reads) now match the real hardware.
+  - A screen-timing offset from the real hardware was corrected. The
+    measured score stays 248/264.
+  - The plugin interface is unchanged.
+
 CHANGES IN v0.9.1 (SGB menu, safer saves, Buddy and Rosie)
 
   Removed
