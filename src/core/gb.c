@@ -184,9 +184,11 @@ typedef struct {
        (mode-0 IRQ at dot 256, not 252). The STAT register's mode bits
        lag by only 1 dot (regMode): lcdon_timing-GS pass 2 reads mode 3
        just 2 dots after the 2->3 transition, so a 4-dot register lag
-       is too long. The LYC coincidence flag also lags by 4 dots after
+       is too long. The LYC coincidence flag lags by 2 dots after
        an LY increment (lcdon_timing-GS STAT LYC=0 pass 2 read 4: the
-       flag is still 0 at dot 0 of the LYC line, 1 by dot 80).
+       flag is still 0 at dot 0 of the LYC line, 1 by dot 80; the
+       2-dot value is from Riko's real-hardware measurement,
+       2026-12-28, see the LYC update in ppuDot).
        statModeDelay/regModeDelay/lycCoincDelay count down in ppuDot.
        (Placed after mbc: offsetof(GB, mbc) must stay 141920, cart API.) */
     int statMode, statModeDelay, regMode, regModeDelay;
@@ -2172,6 +2174,35 @@ static void updateStat(void) {
     if (g.lcdc & 0x80) {
         if (g.statMode == 0 && (g.stat & 0x08) && !g.lcdOnFirst) line = 1;
         if (g.statMode == 2 && (g.stat & 0x20)) line = 1;
+        /* The mode-2 STAT source is already true 2 dots before the
+           line ends (dot 454) when the next line is a visible line.
+           Real-hardware basis (Riko's DMG 1 unit + CGB-D 1 unit,
+           2026-12-28, blank-cart probe ROMs ROM1 mode2 / ROM7 PPU
+           sweep, LY=60, normal speed): the relative boundary from
+           the mode-2 / LYC interrupt landing to the VRAM write block
+           (ROM1 first-reject 13/12, ROM7 cond00 fc4), the STAT
+           mode-3 bit (cond05 fc5) and the mode-3-end write unblock
+           (cond09-0B fc11/11/12) is 1 unit (4T) later than this core
+           measured before, while the same boundaries from the
+           mode-0 anchor (cond06/08/0F) were unchanged. That fixes
+           only differences, not absolute dots. The placement used
+           here -- mode-2 source true from dot 454, LYC coincidence
+           lag 2 dots, and the fetch pipeline starting 4 dots early
+           (see ppuDot) so handler writes keep their pixel phase --
+           reproduces the measured ROM1/ROM7 values and leaves the
+           Shootout official-judgement headless reproduction
+           unchanged on all 264 rows (248/264). Moving the mode-3
+           start to dot 84 instead measured 218/264, and delaying
+           only the VRAM write block measured 247/264
+           (lcdon_write_timing-GS). Whether the real offset sits in
+           the notification, the fetch, or the CPU landing phase is
+           not separated by these observations; do not read dot 454
+           as a measured absolute. updateStat is evaluated at
+           dot 454 in ppuDot so the edge lands there; the statLine
+           latch keeps STAT blocking (a line already high from the
+           mode-0 source produces no new edge). */
+        if (g.statMode == 0 && g.dot >= 454 && (g.stat & 0x20) &&
+            (g.ly < 143 || g.ly == 153)) line = 1;
         if (g.statMode == 1 && (g.stat & 0x10)) line = 1;
         /* DMG quirk: the mode 2 (OAM) STAT source also fires when line 144 (VBlank) begins */
         if (g.statMode == 1 && g.ly == 144 && (g.stat & 0x20) && VBL_OAM_IRQ) line = 1;
@@ -2648,7 +2679,25 @@ static void ppuDot(void) {
                breaks the VRAM/OAM access part of lcdon_timing-GS
                (blocked() uses the internal mode: VRAM must already be
                blocked at dot 80). */
+#ifndef GB_SCANLINE
+            /* Normal lines: the fetch pipeline starts at dot 76, 4 dots
+               before the internal mode-3 start (dot 80), so the
+               mode-2 STAT handler -- whose source is true from
+               dot 454 of the previous line (see updateStat; Riko's
+               real-hardware measurement, 2026-12-28) -- lands its
+               mid-scanline writes on the same fetch steps as before.
+               The internal mode, the STAT register view (regMode) and
+               the VRAM/OAM block still change at dot 80/81, and the
+               mode-3->0 transition keeps its dot via the lx threshold
+               below. DMG line 0 already starts mode 3 (and the fetch)
+               at dot 76, and the first line after LCD-on keeps the
+               dot-80 fetch start (lcdon_timing-GS). The OAM scan is
+               finished by mode3Start() at dot 76 on these lines. */
+            if (m3dot == 80 && !g.lcdOnFirst && g.dot == 76) mode3Start();
+            if (m3dot == 80 && !g.lcdOnFirst && g.dot > 76 && g.dot < 80) mode3Dot();
+#endif
             if (g.dot >= m3dot) {
+                int fetchEarly = (m3dot == 80 && !g.lcdOnFirst);
                 g.line0Wait = 0; g.lcdOnFirst = 0;
                 ppuSetMode(3);
 #ifdef PPU_PROBE
@@ -2656,8 +2705,9 @@ static void ppuDot(void) {
 #endif
 #ifdef GB_SCANLINE
                 renderLine();
+                (void)fetchEarly;
 #else
-                mode3Start();
+                if (fetchEarly) mode3Dot(); else mode3Start();
 #endif
                 updateStat();
             }
@@ -2671,8 +2721,16 @@ static void ppuDot(void) {
                still ahead (spritePending) or in progress (objFetching):
                a sprite at screen x>=155 triggers after lx=154, and
                ending mode 3 first would drop its fetch penalty from
-               the measured mode-3 length. */
-            if (g.lx >= 160 - MODE0_EARLY && !spritePending() && !objFetching()) {
+               the measured mode-3 length. On lines where the fetch
+               started 4 dots early (dot 76, see above) lx is 4 ahead,
+               so the threshold is 4 higher and the transition keeps
+               its dot; DMG line 0 and the LCD-on first line keep the
+               old threshold (their fetch did not move relative to
+               the mode-3 start). */
+            if (g.lx >= ((g.lcdOnLine || (g.ly == 0 && !g.cgb))
+                             ? 160 - MODE0_EARLY
+                             : 164 - MODE0_EARLY) &&
+                !spritePending() && !objFetching()) {
 #endif
                 ppuSetMode(0);
 #ifdef PPU_PROBE
@@ -2696,6 +2754,8 @@ static void ppuDot(void) {
        IRQ only if the line is currently low; the latch keeps it high
        through the dot-456 entry, so there is no double fire. */
     if (g.ly == 143 && g.dot == 452 && cgbHw()) updateStat();
+    /* Evaluate the mode-2 STAT source at dot 454 (see updateStat). */
+    if (g.dot == 454) updateStat();
     if (g.dot >= 456) {
         g.dot -= 456;
         g.ly++;        if (g.ly == 144) {
@@ -2721,11 +2781,13 @@ static void ppuDot(void) {
            is asymmetric (lcdon_timing-GS): clearing the flag when LY
            moves away from LYC is immediate (LY group, LYC=0: the flag
            is already 0 at dot 0 of the new line), but setting it when LY
-           reaches LYC lags by 4 dots (STAT LYC=0 group, LYC=1: still 0
-           at dot 0 of the LYC line, 1 by dot 80). */
+           reaches LYC lags by 2 dots (STAT LYC=0 group, LYC=1: still 0
+           at dot 0 of the LYC line, 1 by dot 80; the 2-dot value
+           matches Riko's real-hardware ROM1 LYC-anchor boundary,
+           2026-12-28, see updateStat). */
         if (g.ly == g.lyc) {
             g.lycCoincNext = 4;
-            g.lycCoincDelay = 4;
+            g.lycCoincDelay = 2;
         } else {
             g.lycCoinc = 0;
             g.lycCoincDelay = 0;
