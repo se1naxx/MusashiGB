@@ -140,6 +140,10 @@ FEATURES
     features (trading, battling, etc.) are unconfirmed.
     Note: link play is not available in original SGB mode (the original SGB has no
     link port); the menu is greyed out in SGB mode. SGB2 works as before.
+    The infrared ports face each other too: on both the Color console port
+    and the cartridge port (HuC1/HuC3), each side sees the other's light
+    as-is. The conversation belongs to the two games; MusashiGB only
+    passes the light (not yet confirmed with a real game).
   - Filters: none / smooth / scanlines / LCD grid / Scale2x, five monochrome palettes,
     LCD ghosting (2-frame blend for flicker effects, or handheld LCD look).
     A filter plugin (filter_*.dll)
