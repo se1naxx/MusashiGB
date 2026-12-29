@@ -3447,10 +3447,18 @@ static uint8_t ioRead(uint16_t a) {
        written out twice, once per branch, with identical bodies).
        KEY1, SVBK, HDMA, RP and BCPD/OCPD stay CGB-mode only below;
        in compat mode they read $FF (SameBoy memory.c; Mooneye
-       misc/boot_hwio-C). */
+       misc/boot_hwio-C). VBK is the exception in that set: measured
+       on Riko's CGB-D (2026-12-29, ROM8 boot probe, 2 power cycles
+       each), VBK read $FE at handover in both CGB-native ($0143=$C0)
+       and DMG-compat ($0143=$00) headers, while KEY1/SVBK/RP/HDMA
+       read $FF in compat. The pre-measurement prediction of $FF for
+       compat VBK was wrong; the read below already matched. In
+       compat the VBK write still does not take effect (the probe's
+       bank-1 scan returned bank 0), so writes stay CGB-mode only.
+       See tests/real_hardware_vbk_2026-12-29.md. */
     if (g.cgb || cgbHwSel()) {
         switch (a) {
-        case 0xFF4F: return (uint8_t)(0xFE | g.vbk);
+        case 0xFF4F: return (uint8_t)(0xFE | g.vbk); /* VBK: CGB-D $FE both headers (above) */
         case 0xFF68: return (uint8_t)(0x40 | g.bgpi);
         case 0xFF6A: return (uint8_t)(0x40 | g.obpi);
         case 0xFF72: return g.cgb72; /* Phase 5: CGB undocumented R/W (unused_hwio-C) */
