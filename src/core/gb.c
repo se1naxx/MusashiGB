@@ -395,7 +395,23 @@ typedef struct {
        Falsification: a hardware record showing $FF6C reads $FF
        after writing $00 in CGB mode. */
     uint8_t opri;
-    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 16 - 1];
+    /* $FEA0-$FEFF retained bytes (trial 2026-12-29, reaudit ROM9 C7):
+       on Riko's CGB-D, $A5 written to $FEA0+idx*8 (idx 0..7) read back
+       as $A5 at all 8 points, twice; the second run also read $A5
+       before writing, consistent with the first run's writes surviving
+       a power cycle. The read-0 form is weakened by that. Carved from
+       reserved[] (96 bytes) so sizeof(GB) is unchanged and the last
+       bytes of reserved[] keep their offsets; old states hold 0 here,
+       matching the power-on initial value below. Blanks kept blank:
+       the true initial values (first run's pre-write reads were a
+       provisional photo reading, excluded from judgement), whether all
+       96 bytes retain or only some, power-off duration dependence,
+       DMG/SGB behaviour, and mode-2/3 or DMA blocking on this range
+       are all unmeasured. Initial value 0 is the memset value, not a
+       measurement. Falsification: a measured read-back differing from
+       the written byte at any of these addresses on that machine. */
+    uint8_t fea0[0x60];
+    uint8_t reserved[1024 - 16 * sizeof(int) - 72 - sizeof(uint16_t) - 8 - 1 - 16 - 1 - 0x60];
 } GB;
 
 /* The host reads g.mbc out of save states at a fixed offset (cart.go
@@ -3812,7 +3828,7 @@ static uint8_t memRead(uint16_t a, int peek) {
     }
     if (a < 0xFE00) return g.wram[wramIdx(a)];
     if (a < 0xFEA0) return g.oam[a - 0xFE00];
-    if (a < 0xFF00) return 0;
+    if (a < 0xFF00) return g.fea0[a - 0xFEA0]; /* ROM9 C7 retained form; see fea0 */
     if (a < 0xFF80) return ioRead(a);
     if (a < 0xFFFF) return g.hram[a - 0xFF80];
     return g.IE;
@@ -3826,7 +3842,7 @@ static void busWrite(uint16_t a, uint8_t v) {
     if (a < 0xC000) { cartRamWrite(a, v); return; }
     if (a < 0xFE00) { g.wram[wramIdx(a)] = v; return; }
     if (a < 0xFEA0) { g.oam[a - 0xFE00] = v; return; }
-    if (a < 0xFF00) return;
+    if (a < 0xFF00) { g.fea0[a - 0xFEA0] = v; return; } /* ROM9 C7; see fea0 */
     if (a < 0xFF80) { ioWrite(a, v); return; }
     if (a < 0xFFFF) { g.hram[a - 0xFF80] = v; return; }
     g.IE = v;
