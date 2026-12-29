@@ -242,6 +242,7 @@ func stopLink() {
 	logf("link play stopped")
 	if app.core != nil {
 		app.core.Call("emu_link_enable", 0)
+		irRelease(app.core) // the partner's light goes out with 2P
 	}
 	p.core.Release()
 	os.Remove(p.tmpPath)
@@ -285,6 +286,7 @@ func emulateLinked(fast bool) {
 	for f := 0; f < frames; f++ {
 		tiltTick() // extension carts: one tilt input per emulated frame (both players)
 		for t := 0; t < 70224; t += linkSlice {
+			irExchange(c1, c2) // each console sees the other's infrared light
 			f1 := int(c1.Call("emu_run_slice", linkSlice))
 			f2 := int(c2.Call("emu_run_slice", linkSlice))
 			p.exchange(c1, c2, f1, f2)
