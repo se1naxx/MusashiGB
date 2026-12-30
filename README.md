@@ -14,7 +14,7 @@ English below.
 ### 遊ぶだけなら、zip はこの 2 つ
 
 1. [MusashiGB の Releases](https://github.com/se1naxx/MusashiGB/releases) から **`musashigb-v0.9.1a.zip`** を落として、展開します。
-2. [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases) から **`etc_Plug-in-v1.2.0a.zip`** を落として、中の `plugins` フォルダを MusashiGB のフォルダに上書きします（MBC7・MMM01・GB メモリカートリッジを遊ぶときや、吸い出し・書き込みをするときに要ります）。
+2. [etc_Plug-in の Releases](https://github.com/se1naxx/etc_Plug-in/releases) から **`etc_Plug-in-v1.4.0.zip`** を落として、中の `plugins` フォルダを MusashiGB のフォルダに上書きします（MBC7・MMM01・GB メモリカートリッジを遊ぶときや、吸い出し・書き込みをするときに要ります）。
 3. 自分で吸い出した ROM を `roms` フォルダに入れて、`MusashiGB.exe` を起動します。
 
 合わせる番号は、**本体 v0.9.1a と etc_Plug-in v1.4.0** の 2 つだけです。チビ 0.8.3 やムッピー 0.5.4 などは部品ごとの番号なので、気にしなくて大丈夫です。
@@ -391,7 +391,7 @@ Donating is completely optional, and every feature of MusashiGB is free. Donatio
 ### Just want to play? You need two zips
 
 1. Download **`musashigb-v0.9.1a.zip`** from [MusashiGB Releases](https://github.com/se1naxx/MusashiGB/releases) and extract it.
-2. Download **`etc_Plug-in-v1.2.0a.zip`** from [etc_Plug-in Releases](https://github.com/se1naxx/etc_Plug-in/releases) and copy its `plugins` folder over the one in your MusashiGB folder. You need this to play MBC7, MMM01, and GB Memory cartridges, and to dump or write cartridges.
+2. Download **`etc_Plug-in-v1.4.0.zip`** from [etc_Plug-in Releases](https://github.com/se1naxx/etc_Plug-in/releases) and copy its `plugins` folder over the one in your MusashiGB folder. You need this to play MBC7, MMM01, and GB Memory cartridges, and to dump or write cartridges.
 3. Put ROMs you dumped yourself in the `roms` folder and start `MusashiGB.exe`.
 
 Only two version numbers have to match: **MusashiGB v0.9.1a and etc_Plug-in v1.4.0**. Numbers such as Chibi 0.8.3 or Muppi 0.5.4 belong to individual parts, and you can ignore them.
