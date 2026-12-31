@@ -14,7 +14,7 @@ import (
 // ROMs from roms/ (the same list the "ROM を選ぶ" dialog shows), so a
 // game can be started without opening a separate window. Single
 // click selects, double-click (or Enter) opens. The « button at the
-// top-left collapses it; » in the same spot (and 表示 > ROMリスト)
+// top-left collapses it; » in the same spot (and 画像 > ROMリスト)
 // brings it back. When hidden the game area widens to fill the
 // window. Visibility is remembered in config.ini (romsidebar=).
 //

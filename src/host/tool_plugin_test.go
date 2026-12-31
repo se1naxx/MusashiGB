@@ -79,6 +79,37 @@ func TestToolMenuIDs(t *testing.T) {
 	}
 }
 
+// The menu bar order is file, emulation, video, audio, state,
+// operation, communication, plugins, dump, debug, help.
+func TestMenuBarOrder(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(src)
+	bar := s[strings.Index(s, "Menu bar order"):]
+	prev := -1
+	for _, label := range []string{"ファイル(&F)", "エミュレーション(&E)", "画像(&V)", "音声(&A)", "ステート(&S)", "操作(&O)", "通信(&C)", "プラグイン(&L)", "ROM吸い出し(&R)", "ROMデバッグ(&D)", "ヘルプ(&H)"} {
+		i := strings.Index(bar, label)
+		if i < 0 || i < prev {
+			t.Errorf("menu %q out of order", label)
+		}
+		prev = i
+	}
+}
+
+// Only Hotaru is listed in the Communication menu.
+func TestToolIsIR(t *testing.T) {
+	for file, want := range map[string]bool{
+		"tool_hotaru.dll": true, "Tool_Hotaru.DLL": true,
+		"tool_rosie.dll": false, "tool_buddy.dll": false, "tool_hotaru2.dll": false, "hotaru.dll": false, "": false,
+	} {
+		if toolIsIR(file) != want {
+			t.Errorf("%q: %v", file, !want)
+		}
+	}
+}
+
 // Only Rosie may open by herself when MusashiGB starts.
 func TestToolMayWake(t *testing.T) {
 	for file, want := range map[string]bool{

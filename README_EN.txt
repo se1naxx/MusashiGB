@@ -132,7 +132,7 @@ FEATURES
     Only one MusashiGB can run per folder (starting a second one brings the first window forward)
   - Boot logo sequence re-implemented from scratch (no Nintendo code included),
     showing the MusashiGB logo; your own boot ROM in the bios folder is used instead if present
-  - Link cable play on one PC: Emulation > Start link play (2P). Two screens side by side;
+  - Link cable play on one PC: Communication > Start link play (2P). Two screens side by side;
     the keyboard controls one console (F2 switches), and the first detected controller
     drives player 1 by default (see Controller settings...).
     With the same ROM on both sides, player 2 saves to <ROM>.2p.sav.
@@ -147,7 +147,7 @@ FEATURES
   - Filters: none / smooth / scanlines / LCD grid / Scale2x, five monochrome palettes,
     LCD ghosting (2-frame blend for flicker effects, or handheld LCD look).
     A filter plugin (filter_*.dll)
-    adds its name and variants to the View > Filter menu
+    adds its name and variants to the Video > Filter menu
   - Pop reduction for clicks when channels switch (can be turned off for exact hardware sound)
   - Save state format is v5; in 0.8.9c the size changed, and states from older versions are converted on load
   - ROM Debug menu: a live debugger (disassembly, registers, memory view,
