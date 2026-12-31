@@ -83,7 +83,8 @@ const (
 	idDumpSysBase      = 850 // dump systems (機種): +0..N, cap 16 -> 850-865 (0.8.7)
 	idAudioLog         = 803 // 音声ログメニュー（UI Phase 6。ROM 未ロード時はグレー表示）
 	idPPUTrace         = 804 // PPUトレース（0.8.7 fix8。ROM 未ロード時はグレー表示）
-	idRomSidebar       = 805 // ROMリストサイドバー（0.8.7 fix14。表示メニュー）
+	idRomSidebar       = 805 // ROMリストサイドバー（0.8.7 fix14。画像メニュー）
+	idIRNone           = 806 // IR（ホタル）プラグインなしの表示（無効化、通信メニュー）
 )
 
 type App struct {
@@ -591,7 +592,6 @@ func buildMenu() uintptr {
 	addItem(file, idOpenLogDir, L("logs フォルダを開く"))
 	addSep(file)
 	addItem(file, idExit, L("終了\tAlt+F4"))
-	addSub(bar, file, L("ファイル(&F)"))
 
 	st := popup()
 	addItem(st, idStateSave, L("ステートセーブ\tF5"))
@@ -600,7 +600,6 @@ func buildMenu() uintptr {
 	for i := 1; i <= 9; i++ {
 		addItem(st, idSlotBase+i, fmt.Sprintf(L("スロット %d\t%d"), i, i))
 	}
-	addSub(bar, st, L("ステート(&S)"))
 
 	view := popup()
 	size := popup()
@@ -644,7 +643,6 @@ func buildMenu() uintptr {
 	addItem(gh, idGhostBase+2, L("実機液晶風（2フレーム合成＋動く物に残像）"))
 	addSub(view, gh, L("液晶の残像"))
 	addItem(view, idColorCorr, L("GBC液晶の色味を再現（色補正）"))
-	addSub(bar, view, L("表示(&V)"))
 
 	emu := popup()
 	addItem(emu, idPause, L("一時停止\tP"))
@@ -660,23 +658,44 @@ func buildMenu() uintptr {
 	addSub(emu, hw, L("機種選択"))
 	addItem(emu, idBootAnim, L("起動時のロゴ演出"))
 	addSep(emu)
-	addItem(emu, idLinkStart, L("通信プレイ（2P）を開始..."))
-	addItem(emu, idLinkStop, L("通信プレイを終了"))
-	la := popup()
-	addItem(la, idLinkAudioBase+0, L("操作中の側だけ（F2で切替）"))
-	addItem(la, idLinkAudioBase+1, L("1Pだけ"))
-	addItem(la, idLinkAudioBase+2, L("両方を混ぜる"))
-	addSub(emu, la, L("通信プレイの音声"))
-	addSep(emu)
 	// Tilt calibration (cart API v1): DS4 accelerometer to milli-g.
 	// Always available — it works before opening an extension cart,
 	// and the values apply when one is opened.
 	addItem(emu, idTiltCalib, L("傾きの校正..."))
-	addSep(emu)
-	addItem(emu, idMute, L("ミュート\tM"))
-	addItem(emu, idPopReduce, L("ポップノイズ軽減（音の切り替え時のプチッを消す）"))
-	addItem(emu, idVolDialog, L("音量..."))
-	addSub(bar, emu, L("エミュレーション(&E)"))
+
+	// Audio menu (2027-01-01, リコ): sound items gathered out of
+	// the Emulation menu, link-play audio with them.
+	audio := popup()
+	addItem(audio, idMute, L("ミュート\tM"))
+	addItem(audio, idVolDialog, L("音量..."))
+	addItem(audio, idPopReduce, L("ポップノイズ軽減（音の切り替え時のプチッを消す）"))
+	addSep(audio)
+	la := popup()
+	addItem(la, idLinkAudioBase+0, L("操作中の側だけ（F2で切替）"))
+	addItem(la, idLinkAudioBase+1, L("1Pだけ"))
+	addItem(la, idLinkAudioBase+2, L("両方を混ぜる"))
+	addSub(audio, la, L("通信プレイの音声"))
+
+	// Communication menu (2027-01-01, リコ): link play and IR
+	// (Hotaru) side by side. Hotaru is a tool plugin, so it moves
+	// here from the Plugins menu; the other tools stay there.
+	// Without it, one disabled item says where to get it, like
+	// the dump menu.
+	comm := popup()
+	addItem(comm, idLinkStart, L("通信プレイ（2P）を開始..."))
+	addItem(comm, idLinkStop, L("通信プレイを終了"))
+	addSep(comm)
+	irTools := 0
+	for i, t := range app.tools {
+		if toolIsIR(t.name) {
+			addItem(comm, idToolBase+i, t.menuText(app.cfg.Lang == 1))
+			irTools++
+		}
+	}
+	if irTools == 0 {
+		addItem(comm, idIRNone, L("IR（ホタル）のプラグインがありません（etc_Plug-in を入れてください）"))
+		pEnableMenuItem.Call(comm, uintptr(idIRNone), uintptr(MF_BYCOMMAND|MF_GRAYED))
+	}
 
 	// Operation menu (0.8.7): unified input settings, moved out of
 	// the Emulation menu. One dialog per player. The device select
@@ -699,7 +718,6 @@ func buildMenu() uintptr {
 	addSub(op, seats, L("SGB マルチプレイ（SGB・SGB2 専用）"))
 	app.menuOp = op
 	addItem(op, idSGBMenu, L("SGB メニュー（SGB・SGB2 専用）\tL+R"))
-	addSub(bar, op, L("操作(&O)"))
 
 	pl := popup()
 	// プラグイン情報 comes first (リコ 2026-12-23).
@@ -717,10 +735,12 @@ func buildMenu() uintptr {
 		addItem(pl, idMuppiRestore, L("GB メモリを控えから戻す..."))
 	}
 	for i, t := range app.tools {
+		if toolIsIR(t.name) {
+			continue // Hotaru lives in the Communication menu
+		}
 		addItem(pl, idToolBase+i, t.menuText(app.cfg.Lang == 1))
 	}
 	addItem(pl, idPluginDir, L("plugins フォルダを開く"))
-	addSub(bar, pl, L("プラグイン(&L)"))
 
 	// ROMデバッグ（ヘルプの左。Windows の慣例でヘルプを最右にする）。
 	// UI Phase 4 で GUI ライブデバッガを搭載し、項目は有効化された。
@@ -732,7 +752,6 @@ func buildMenu() uintptr {
 	// logs/ppu_trace.log without stopping execution. The checkmark is
 	// refreshed by refreshMenuChecks().
 	pAppendMenuW.Call(dbg, MF_STRING, idPPUTrace, uintptr(unsafe.Pointer(u16(L("PPUトレース")))))
-	addSub(bar, dbg, L("ROMデバッグ(&D)"))
 
 	// ROM吸い出し（ROMデバッグの隣、ヘルプの左。UI Phase 7）。
 	// 0.8.5: plugin-only. One item per dumper plugin, named from
@@ -764,7 +783,6 @@ func buildMenu() uintptr {
 		// has not returned yet, so it cannot grey this item.
 		pEnableMenuItem.Call(dump, uintptr(idDumpNone), uintptr(MF_BYCOMMAND|MF_GRAYED))
 	}
-	addSub(bar, dump, L("ROM吸い出し(&R)"))
 
 	help := popup()
 	addItem(help, idKeys, L("操作方法"))
@@ -774,6 +792,21 @@ func buildMenu() uintptr {
 	addItem(lang, idLangEn, "English")
 	addSep(help)
 	addSub(help, lang, "Language / 言語")
+
+	// Menu bar order (2027-01-01, リコ): file, emulation, video,
+	// audio, state, operation, communication, plugins, dump,
+	// debug, help. Construction order above is older and does not
+	// matter; this is the order on the bar.
+	addSub(bar, file, L("ファイル(&F)"))
+	addSub(bar, emu, L("エミュレーション(&E)"))
+	addSub(bar, view, L("画像(&V)"))
+	addSub(bar, audio, L("音声(&A)"))
+	addSub(bar, st, L("ステート(&S)"))
+	addSub(bar, op, L("操作(&O)"))
+	addSub(bar, comm, L("通信(&C)"))
+	addSub(bar, pl, L("プラグイン(&L)"))
+	addSub(bar, dump, L("ROM吸い出し(&R)"))
+	addSub(bar, dbg, L("ROMデバッグ(&D)"))
 	addSub(bar, help, L("ヘルプ(&H)"))
 
 	rebuildRecent()

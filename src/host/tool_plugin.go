@@ -64,6 +64,13 @@ func toolMayWake(file string) bool {
 	return strings.EqualFold(file, "tool_rosie.dll")
 }
 
+// toolIsIR says whether a tool is Hotaru, the infrared tool. It is
+// listed in the Communication menu instead of the Plugins menu
+// (リコ, 2027-01-01); the other tools stay under Plugins.
+func toolIsIR(file string) bool {
+	return strings.EqualFold(file, "tool_hotaru.dll")
+}
+
 // dispName is the tool's name in the given language (cfg.Lang == 1 is
 // English). A missing name falls back to the other language, then to
 // the file name, so a menu line is never empty.
