@@ -117,3 +117,58 @@ func TestMobileConfigChecksum(t *testing.T) {
 		t.Fatal("config192 checksum mismatch")
 	}
 }
+
+func TestMobileIssueAndState(t *testing.T) {
+	a := newMobileAdapter(func() ([]byte, error) {
+		return []byte("RIKORADI0001\xb1\xb2\x4f\xb3\x50"), nil
+	}, nil)
+	// phone state: idle 0, busy 4 while connected
+	if _, p := exchange(t, a, 0x17, nil); p[0] != 0 {
+		t.Fatalf("0x17 idle = %v", p)
+	}
+	exchange(t, a, 0x12, nil)
+	if _, p := exchange(t, a, 0x17, nil); p[0] != 4 {
+		t.Fatalf("0x17 connected = %v, want [4]", p)
+	}
+	// metadata body carries the tail (101-004 guard)
+	req := "GET /cgb/download?name=/01/CGB-BXTJ/news/0001.txt HTTP/1.0\r\n\r\n"
+	exchange(t, a, 0x15, append([]byte{0}, req...))
+	_, p := exchange(t, a, 0x15, []byte{0})
+	if !bytes.HasSuffix(p, []byte{0x00, 0xb0, 0x00, 0x00, 0xff, 0x50}) {
+		t.Fatalf("metadata tail missing: % x", p[len(p)-8:])
+	}
+	exchange(t, a, 0x15, []byte{0})
+	// issue download: generated reading screen
+	req = "GET /issue.txt HTTP/1.0\r\n\r\n"
+	exchange(t, a, 0x15, append([]byte{0}, req...))
+	_, p = exchange(t, a, 0x15, []byte{0})
+	body := p[1:]
+	i := bytes.Index(body, []byte("\r\n\r\n"))
+	issue := body[i+4:]
+	if len(issue) < 6 || issue[0] != 0 || issue[1] != 0xa0 {
+		t.Fatalf("issue header = % x", issue[:6])
+	}
+	ck := int(issue[2]) | int(issue[3])<<8
+	ln := int(issue[4]) | int(issue[5])<<8
+	if ln != len(issue)-6 {
+		t.Fatalf("issue size %d, body %d", ln, len(issue)-6)
+	}
+	sum := 0
+	for _, b := range issue[6:] {
+		sum += int(b)
+	}
+	if sum&0xffff != ck {
+		t.Fatalf("issue checksum %04x, sum %04x", ck, sum&0xffff)
+	}
+	if !bytes.Contains(issue, []byte{0xb1, 0xb2, 0x50}) || !bytes.Contains(issue, []byte{0xd4, 0xd2, 0xd8, 0x50}) {
+		t.Fatalf("issue strings missing: % x", issue)
+	}
+	exchange(t, a, 0x15, []byte{0})
+	// logout / hang up: empty success
+	if rc, p := exchange(t, a, 0x22, nil); rc != 0xa2 || len(p) != 0 {
+		t.Fatalf("0x22 = 0x%02x %v", rc, p)
+	}
+	if rc, p := exchange(t, a, 0x13, nil); rc != 0x93 || len(p) != 0 {
+		t.Fatalf("0x13 = 0x%02x %v", rc, p)
+	}
+}

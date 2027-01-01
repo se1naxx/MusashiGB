@@ -23,26 +23,31 @@ import (
 // and TCP are answered locally, and the only real fetch is a fixed
 // HTTPS GET of the リコラジ weekday text (mobileFetchNews).
 //
-// Blank: the weekday text is UTF-8 on the server, but the game body
-// is GB character codes (harness body "RIKORADI0001" + codes + 0x50).
-// The UTF-8 -> GB code conversion is not done yet, so fetched text
-// will not read correctly in game until that table exists. A body
-// that already starts with RIKORADI is passed through unchanged.
+// The server converts the weekday text to GB character codes
+// ("RIKORADI0001" + codes + 0x50). The host appends the metadata
+// tail and generates the issue (reading screen) locally from the
+// same codes; the screen layout was determined 2027-01-01 from an
+// actual issue's screen-config section (リコ許可、資料コピー削除済み)
+// and verified on a copy save: the reading screen opens, A/B exit,
+// no 101-004.
 
 // mobileFetch returns the news body bytes for "0001.txt".
 type mobileFetch func() ([]byte, error)
 
 type mobileAdapter struct {
-	state string // probe / pkt / tail1 / tail2 / resp / rtail2
-	pkt   []byte
-	need  int
-	cmd   byte
-	out   []byte
-	cfg   [192]byte
-	req   []byte
-	polls int
-	fetch mobileFetch
-	logf  func(string, ...any)
+	state     string // probe / pkt / tail1 / tail2 / resp / rtail2
+	pkt       []byte
+	need      int
+	cmd       byte
+	out       []byte
+	cfg       [192]byte
+	req       []byte
+	polls     int
+	connected bool
+	newsBody  []byte // fetched metadata body, for issue generation
+	served    int    // news HTTP responses served this connection
+	fetch     mobileFetch
+	logf      func(string, ...any)
 }
 
 func newMobileAdapter(fetch mobileFetch, logf func(string, ...any)) *mobileAdapter {
@@ -169,7 +174,19 @@ func (a *mobileAdapter) handle(cmd byte, payload []byte) (byte, []byte) {
 		return 0xa3, []byte{1}
 	case 0x15: // send / receive poll
 		return a.handleData(payload)
-	case 0x11, 0x12, 0x17, 0x21: // dial / hang up / profile, seen in log
+	case 0x12: // dial
+		a.connected = true
+		a.served = 0
+		return 0x92, []byte{0}
+	case 0x13, 0x22: // hang up / logout: empty success (harness log)
+		a.connected = false
+		return cmd + 0x80, nil
+	case 0x17: // phone state: busy (4) while connected, else 0
+		if a.connected {
+			return 0x97, []byte{4}
+		}
+		return 0x97, []byte{0}
+	case 0x11, 0x21: // seen in log
 		return cmd + 0x80, []byte{0}
 	default:
 		if a.logf != nil {
@@ -199,34 +216,119 @@ func (a *mobileAdapter) handleData(payload []byte) (byte, []byte) {
 	return 0x9f, []byte{0}
 }
 
-// httpBody serves only the two news paths the game asks for. The
-// index is synthesized locally; the body comes from the fixed fetch.
+// httpBody serves only the news paths the game asks for. The index
+// is synthesized locally (4 lines; upload/ranking lines empty so no
+// personal data is sent), the metadata body comes from the fixed
+// fetch plus the metadata tail, and the issue (reading screen) is
+// generated locally from the same codes.
 func (a *mobileAdapter) httpBody(req string) []byte {
 	switch {
 	case strings.Contains(req, "news/index.txt"):
-		return []byte("http://gameboy.datacenter.ne.jp/cgb/download?name=/01/CGB-BXTJ/news/0001.txt\r\n\r\n\r\n/0001.txt\r\n")
+		return []byte("http://gameboy.datacenter.ne.jp/cgb/download?name=/01/CGB-BXTJ/news/0001.txt\r\n\r\n\r\n/issue.txt\r\n")
+	case strings.Contains(req, "issue"):
+		return mobileIssue(a.newsBody)
 	case strings.Contains(req, "news/0001.txt"):
-		if a.fetch == nil {
-			return []byte("RIKORADI0001\x50")
+		a.served++
+		if a.served >= 3 {
+			// Third 0001 request is the issue download (index line 4
+			// in older form); serve the generated issue.
+			return mobileIssue(a.newsBody)
 		}
-		body, err := a.fetch()
-		if err != nil {
-			if a.logf != nil {
-				a.logf("mobile: news fetch failed: %v", err)
+		body := []byte("RIKORADI0001\x50")
+		if a.fetch != nil {
+			b, err := a.fetch()
+			if err != nil {
+				if a.logf != nil {
+					a.logf("mobile: news fetch failed: %v", err)
+				}
+			} else if bytes.HasPrefix(b, []byte("RIKORADI")) {
+				body = b
 			}
-			return []byte("RIKORADI0001\x50")
 		}
-		if bytes.HasPrefix(body, []byte("RIKORADI")) {
-			return body
-		}
-		// UTF-8 -> GB character codes is still blank (see top).
-		return append([]byte("RIKORADI0001"), append(body, 0x50)...)
+		a.newsBody = body
+		// Metadata tail: ranking address B000, ranking length 0,
+		// save-select end FF, ranking-select end 50. Without it the
+		// game stops with 101-004 after "はい".
+		return append(append([]byte{}, body...), 0x00, 0xb0, 0x00, 0x00, 0xff, 0x50)
 	default:
 		if a.logf != nil {
 			a.logf("mobile: refused request %q", req)
 		}
 		return nil
 	}
+}
+
+// mobileIssue builds the news issue (reading screen) from the
+// metadata body codes. Layout (2027-01-01, copy-save verified):
+// header 00 A0 + checksum dw + size dw (little endian, checksum =
+// plain sum of body), then the screen config directly (the game
+// loads the first screen at offset 6; an entry loadscreen script
+// leaves the screen white). Screen: music, 0 custom palettes,
+// 2 boxes, 2 strings (the two lines), menu config, 8 button
+// script pointers relative to screen start, 1 menu item (やめる)
+// with text/script/description pointers. A and B both exit.
+func mobileIssue(meta []byte) []byte {
+	desc := []byte{0x50}
+	if len(meta) > 12 {
+		desc = meta[12:]
+	}
+	desc = bytes.TrimSuffix(desc, []byte{0x50})
+	lines := bytes.SplitN(desc, []byte{0x4f}, 2)
+	for len(lines) < 2 {
+		lines = append(lines, nil)
+	}
+	aScript := []byte{0x03, 0x07, 0x30, 0xff} // playsound, exit, end
+	bScript := []byte{0x03, 0x06, 0x30, 0xff}
+	upScript := []byte{0x0e, 0xff}
+	downScript := []byte{0x0f, 0xff}
+	itemText := []byte{0xd4, 0xd2, 0xd8, 0x50} // やめる
+	itemScript := []byte{0x30, 0xff}
+	itemDesc := append(append([]byte{}, lines[0]...), 0x50)
+
+	screen := []byte{0x32, 0x00} // music, custom palettes
+	screen = append(screen, 2, 0, 3, 20, 10, 1, 3, 0, 12, 20, 6, 2, 4)
+	screen = append(screen, 2)
+	screen = append(screen, 0x51, 0x00)
+	screen = append(screen, lines[0]...)
+	screen = append(screen, 0x50, 0x79, 0x00)
+	screen = append(screen, lines[1]...)
+	screen = append(screen, 0x50)
+	screen = append(screen, 2, 9, 1, 1, 0, 2, 0x12, 0x04, 0x07, 0x04, 0x02, 0x04)
+	ptrPos := len(screen)
+	screen = append(screen, make([]byte, 16)...)
+	screen = append(screen, 1, 0x19, 0x01, 0x12, 0x04, 0x00)
+	itemPtrPos := len(screen)
+	screen = append(screen, make([]byte, 6)...)
+	off := len(screen)
+	rel := map[string]int{}
+	for _, kv := range []struct {
+		name string
+		data []byte
+	}{{"a", aScript}, {"b", bScript}, {"up", upScript}, {"down", downScript},
+		{"itext", itemText}, {"iscript", itemScript}, {"idesc", itemDesc}} {
+		rel[kv.name] = off
+		off += len(kv.data)
+	}
+	put := func(pos, q int) {
+		screen[pos] = byte(q)
+		screen[pos+1] = byte(q >> 8)
+	}
+	for i, q := range []int{rel["a"], rel["b"], 0xffff, 0xffff, 0xffff, 0xffff, rel["up"], rel["down"]} {
+		put(ptrPos+2*i, q)
+	}
+	for i, q := range []int{rel["itext"], rel["iscript"], rel["idesc"]} {
+		put(itemPtrPos+2*i, q)
+	}
+	body := append([]byte{}, screen...)
+	for _, d := range [][]byte{aScript, bScript, upScript, downScript, itemText, itemScript, itemDesc} {
+		body = append(body, d...)
+	}
+	ck := 0
+	for _, b := range body {
+		ck += int(b)
+	}
+	hdr := []byte{0, 0xa0, byte(ck), byte(ck >> 8), byte(len(body)), byte(len(body) >> 8)}
+	return append(hdr, body...)
 }
 
 var mobileWeekday = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
