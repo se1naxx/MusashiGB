@@ -34,6 +34,25 @@ import (
 // mobileFetch returns the news body bytes for "0001.txt".
 type mobileFetch func() ([]byte, error)
 
+// mobileCommonBody is the common text 「きょうは おやすみだよ。」
+// in the server's converted form (same codes as an empty weekday
+// on the server). An empty body breaks the game (他エラー点検
+// 2027-01-01), so a failed fetch or a body that fails validation
+// serves this instead of an empty description.
+var mobileCommonBody = []byte("RIKORADI0001\xb7\xe2\xb3\xca\x7f\xb5\xd4\xbd\xd0\xe5\xc0\xd6\xe8\x50")
+
+// mobileValidNewsBody reports whether b is a converted news body
+// the game can read: RIKORADI0001 prefix, a non-empty description,
+// and a single terminating 0x50.
+func mobileValidNewsBody(b []byte) bool {
+	if !bytes.HasPrefix(b, []byte("RIKORADI0001")) {
+		return false
+	}
+	desc := b[12:]
+	return len(desc) >= 2 && desc[len(desc)-1] == 0x50 &&
+		bytes.IndexByte(desc, 0x50) == len(desc)-1
+}
+
 type mobileAdapter struct {
 	state     string // probe / pkt / tail1 / tail2 / resp / rtail2
 	pkt       []byte
@@ -238,15 +257,20 @@ func (a *mobileAdapter) httpBody(req string) []byte {
 			// in older form); serve the generated issue.
 			return mobileIssue(a.newsBody)
 		}
-		body := []byte("RIKORADI0001\x50")
+		body := append([]byte{}, mobileCommonBody...)
 		if a.fetch != nil {
 			b, err := a.fetch()
-			if err != nil {
+			switch {
+			case err != nil:
 				if a.logf != nil {
-					a.logf("mobile: news fetch failed: %v", err)
+					a.logf("mobile: news fetch failed, serving common text: %v", err)
 				}
-			} else if bytes.HasPrefix(b, []byte("RIKORADI")) {
+			case mobileValidNewsBody(b):
 				body = b
+			default:
+				if a.logf != nil {
+					a.logf("mobile: news body failed validation (%d bytes), serving common text", len(b))
+				}
 			}
 		}
 		a.newsBody = body
@@ -277,6 +301,11 @@ func mobileIssue(meta []byte) []byte {
 		desc = meta[12:]
 	}
 	desc = bytes.TrimSuffix(desc, []byte{0x50})
+	if len(desc) == 0 {
+		// No (or empty) metadata: an empty description breaks
+		// the reading screen, so fall back to the common text.
+		desc = mobileCommonBody[12 : len(mobileCommonBody)-1]
+	}
 	lines := bytes.SplitN(desc, []byte{0x4f}, 2)
 	for len(lines) < 2 {
 		lines = append(lines, nil)

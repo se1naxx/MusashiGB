@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -181,5 +182,42 @@ func TestMobileIssueAndState(t *testing.T) {
 	}
 	if rc, p := exchange(t, a, 0x13, nil); rc != 0x93 || len(p) != 0 {
 		t.Fatalf("0x13 = 0x%02x %v", rc, p)
+	}
+}
+
+// A failed fetch or a body that fails validation must serve the
+// common text, never an empty description (empty breaks the game).
+func TestMobileNewsFallbackCommon(t *testing.T) {
+	req := "GET /cgb/download?name=/01/CGB-BXTJ/news/0001.txt HTTP/1.0\r\n\r\n"
+	cases := map[string]mobileFetch{
+		"fetch error": func() ([]byte, error) { return nil, errors.New("boom") },
+		"no fetch":    nil,
+		"raw utf8": func() ([]byte, error) {
+			return []byte("あけましておめでとう。"), nil
+		},
+		"empty desc": func() ([]byte, error) {
+			return []byte("RIKORADI0001\x50"), nil
+		},
+		"no terminator": func() ([]byte, error) {
+			return []byte("RIKORADI0001\xb1\xb2"), nil
+		},
+	}
+	for name, fetch := range cases {
+		a := newMobileAdapter(fetch, nil)
+		body := a.httpBody(req)
+		if !bytes.HasPrefix(body, mobileCommonBody) {
+			t.Fatalf("%s: body = % x, want common text", name, body)
+		}
+		if !bytes.HasSuffix(body, []byte{0x00, 0xb0, 0x00, 0x00, 0xff, 0x50}) {
+			t.Fatalf("%s: metadata tail missing: % x", name, body)
+		}
+		issue := a.httpBody("GET /issue.txt HTTP/1.0\r\n\r\n")
+		if !bytes.Contains(issue, mobileCommonBody[12:len(mobileCommonBody)-1]) {
+			t.Fatalf("%s: issue lacks common text: % x", name, issue)
+		}
+	}
+	// Issue generation alone (no metadata yet) also falls back.
+	if issue := mobileIssue(nil); !bytes.Contains(issue, mobileCommonBody[12:len(mobileCommonBody)-1]) {
+		t.Fatalf("mobileIssue(nil) lacks common text: % x", issue)
 	}
 }
