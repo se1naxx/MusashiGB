@@ -26,7 +26,10 @@ func lightReady(p *Plugin, port int) int32 {
 	if p == nil {
 		return lightNoGame
 	}
-	if app.p2 != nil || app.paused {
+	// The mobile adapter owns the serial port and the frame run
+	// while attached; a light talk accepted now would stall
+	// instead of answering, so say busy (レコ review 2027-01-01).
+	if app.p2 != nil || app.mobile != nil || app.paused {
 		return lightBusy
 	}
 	for _, f := range []string{lightRunNames[port][0], lightRunNames[port][1], "emu_debug_read", "emu_state_save", "emu_state_load"} {
@@ -98,9 +101,10 @@ func lightTick() {
 	lights.tick(lightGame, time.Now())
 }
 
-// remoteBusy: another game or a talk needs the light, or time stands still.
+// remoteBusy: another game or a talk needs the light, the mobile
+// adapter owns the frame run, or time stands still.
 func remoteBusy() bool {
-	return app.p2 != nil || app.paused || atomic.LoadInt32(lights.busy) != 0
+	return app.p2 != nil || app.mobile != nil || app.paused || atomic.LoadInt32(lights.busy) != 0
 }
 
 // remoteReady tells whether the running game can take the light of a

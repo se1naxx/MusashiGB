@@ -72,6 +72,10 @@ func startLink() {
 	if app.p2 != nil {
 		return
 	}
+	if app.mobile != nil {
+		msgBox(app.hwnd, L("モバイルGBアダプタ（リコラジ）がつながっています。先に外してください。"), appName, MB_ICONINFORMATION)
+		return
+	}
 	if app.cfg.Hardware == hwSGB {
 		// fix29: the original SGB has no link port (only SGB2 does).
 		msgBox(app.hwnd, L(linkTextNoSGB), appName, MB_ICONINFORMATION)

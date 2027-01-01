@@ -85,6 +85,7 @@ const (
 	idPPUTrace         = 804 // PPUトレース（0.8.7 fix8。ROM 未ロード時はグレー表示）
 	idRomSidebar       = 805 // ROMリストサイドバー（0.8.7 fix14。画像メニュー）
 	idIRNone           = 806 // IR（ホタル）プラグインなしの表示（無効化、通信メニュー）
+	idMobile           = 807 // モバイルGBアダプタ（リコラジ）着脱（通信メニュー、2027-01-01）
 )
 
 type App struct {
@@ -147,8 +148,9 @@ type App struct {
 	xinputSetState *syscall.LazyProc // XInputSetState (same DLL as XInputGetState)
 	audioBuf       []int16
 	p2             *Player2
-	active         int // which console the keyboard controls in link play
-	bindIdx        int // key binding wizard step (-1 = off)
+	mobile         *mobileAdapter // モバイルGBアダプタ（リコラジ）、nil = 外れている
+	active         int            // which console the keyboard controls in link play
+	bindIdx        int            // key binding wizard step (-1 = off)
 	bindBackup     [8]int
 	// modeless volume slider window (volwin.go)
 	volWin   uintptr
@@ -684,6 +686,7 @@ func buildMenu() uintptr {
 	comm := popup()
 	addItem(comm, idLinkStart, L("通信プレイ（2P）を開始..."))
 	addItem(comm, idLinkStop, L("通信プレイを終了"))
+	addItem(comm, idMobile, L("モバイルGBアダプタ（リコラジ）"))
 	addSep(comm)
 	irTools := 0
 	for i, t := range app.tools {
@@ -919,6 +922,8 @@ func refreshMenuChecks() {
 	check(idLangEn, app.cfg.Lang == 1)
 	linkMenuItem()
 	enable(idLinkStop, app.p2 != nil)
+	check(idMobile, app.mobile != nil)
+	enable(idMobile, app.core != nil && app.p2 == nil && app.cfg.Hardware != hwSGB)
 	checkRadio(idLinkAudioBase, app.cfg.LinkAudio, 3)
 	enable(idForceDMG, app.core == nil || app.dualGame)
 	check(idPause, app.paused)
@@ -1259,6 +1264,7 @@ func closeROM() {
 	if app.core == nil {
 		return
 	}
+	stopMobile()
 	stopLink()
 	writeSRAM()
 	clear(saveFailed)
@@ -1398,6 +1404,7 @@ func loadState() {
 		msgBox(app.hwnd, L("旧バージョンのステートを、新しい形式に変換して読み込みました。\n元のファイルは変更していません。次にセーブすると新しい形式で保存されます。"), L("ステートの読み込み"), MB_ICONINFORMATION)
 	}
 	app.prev = nil
+	mobileReset()        // a loaded game and the adapter must forget old bytes together
 	filterResetAll()     // plugin filters: forget the pre-load screen
 	dbgInvalidateMem()   // new state: no false "changed" bytes in the debugger
 	audioLogInvalidate() // new state: no false changes in the audio log
@@ -1961,6 +1968,7 @@ func command(id int) {
 		if app.core != nil {
 			writeSRAM()
 			app.core.Call("emu_reset")
+			mobileReset()
 			if app.p2 != nil {
 				writeSRAM2()
 				app.p2.reset()
@@ -1984,6 +1992,8 @@ func command(id int) {
 			stopLink()
 			showOSD(L("通信プレイを終了しました"))
 		}
+	case id == idMobile:
+		toggleMobile()
 	case id == idClose:
 		if saveSafeToClose() {
 			closeROM()
@@ -2057,6 +2067,7 @@ func command(id int) {
 			writeSRAM()
 			setOption(app.core, "force_dmg", app.cfg.ForceDMG)
 			app.core.Call("emu_reset")
+			mobileReset()
 			if app.p2 != nil { // both start again, or the two are out of step
 				writeSRAM2()
 				setOption(app.p2.core, "force_dmg", app.cfg.ForceDMG)
@@ -2075,7 +2086,7 @@ func command(id int) {
 		// Core Phase 7: hardware model selection. Unlike force_dmg this
 		// affects every ROM (JOYP/DIV/NR52 initial values), so a loaded
 		// game restarts on the newly selected model.
-		if app.p2 != nil && id-idHwBase == hwSGB {
+		if (app.p2 != nil || app.mobile != nil) && id-idHwBase == hwSGB {
 			msgBox(app.hwnd, L(linkTextNoSGB), appName, MB_ICONINFORMATION)
 			return
 		}
@@ -2085,6 +2096,7 @@ func command(id int) {
 			writeSRAM()
 			setOptionInt(app.core, "hardware", app.cfg.Hardware)
 			app.core.Call("emu_reset")
+			mobileReset()
 			if app.p2 != nil {
 				writeSRAM2()
 				setOptionInt(app.p2.core, "hardware", app.cfg.Hardware)
@@ -2642,9 +2654,11 @@ func emulateFrame(fast bool) {
 	keys := gameKeys()
 	p.Call("emu_set_time", uintptr(time.Now().Unix()))
 	for i := 0; i < frames; i++ {
-		p.Call("emu_set_input", uintptr(turbo.frame(keys)))        // rapid fire changes from frame to frame, in fast-forward too
-		tiltTick()                                                 // extension carts: one tilt input per emulated frame
-		if !lights.frame(lightGame, time.Now()) && !tapeFrame(p) { // a tool waits for the game's light, or shows one
+		p.Call("emu_set_input", uintptr(turbo.frame(keys))) // rapid fire changes from frame to frame, in fast-forward too
+		tiltTick()                                          // extension carts: one tilt input per emulated frame
+		if app.mobile != nil {                              // リコラジ: slice run, adapter on the serial port
+			mobileRunFrame()
+		} else if !lights.frame(lightGame, time.Now()) && !tapeFrame(p) { // a tool waits for the game's light, or shows one
 			p.Call("emu_run_frame")
 		}
 		videoFrame()     // a tool that watches the picture gets every frame

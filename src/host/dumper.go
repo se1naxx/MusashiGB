@@ -629,6 +629,7 @@ func dumpTick() {
 				// 呼ばない。dumpSaveFile が書いたばかりのファイルを
 				// 同じ内容で上書きするだけの無駄な書き込みになるため。
 				app.core.Call("emu_reset")
+				mobileReset()
 				tiltReset(1)         // extension carts: re-take the level (neutral)
 				filterResetAll()     // plugin filters: forget the previous screen
 				dbgInvalidateMem()   // new game state: no false "changed" bytes
