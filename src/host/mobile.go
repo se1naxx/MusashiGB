@@ -224,7 +224,11 @@ func (a *mobileAdapter) handleData(payload []byte) (byte, []byte) {
 func (a *mobileAdapter) httpBody(req string) []byte {
 	switch {
 	case strings.Contains(req, "news/index.txt"):
-		return []byte("http://gameboy.datacenter.ne.jp/cgb/download?name=/01/CGB-BXTJ/news/0001.txt\r\n\r\n\r\n/issue.txt\r\n")
+		// Line 4 must be a full URL like line 1: a relative
+		// "/issue.txt" cannot be parsed by the game and the
+		// issue download stops with 20-000 (リコ Windows
+		// 試し版 2027-01-01, reproduced on a copy save).
+		return []byte("http://gameboy.datacenter.ne.jp/cgb/download?name=/01/CGB-BXTJ/news/0001.txt\r\n\r\n\r\nhttp://gameboy.datacenter.ne.jp/cgb/download?name=/01/CGB-BXTJ/news/issue.txt\r\n")
 	case strings.Contains(req, "issue"):
 		return mobileIssue(a.newsBody)
 	case strings.Contains(req, "news/0001.txt"):

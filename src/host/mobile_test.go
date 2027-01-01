@@ -79,6 +79,12 @@ func TestMobileNewsFlow(t *testing.T) {
 		if path == "news/0001.txt" && !strings.Contains(string(p), "RIKORADI0001") {
 			t.Fatalf("news body missing: %q", p)
 		}
+		// Index line 4 (issue download) must be a full URL:
+		// a relative "/issue.txt" stops the game with 20-000.
+		if path == "news/index.txt" && !strings.Contains(string(p),
+			"\r\n\r\n\r\nhttp://gameboy.datacenter.ne.jp/cgb/download?name=/01/CGB-BXTJ/news/issue.txt\r\n") {
+			t.Fatalf("index line 4 is not a full issue URL: %q", p)
+		}
 		if rc, p := exchange(t, a, 0x15, []byte{0}); rc != 0x9f || p[0] != 0 {
 			t.Fatalf("close poll = 0x%02x %v", rc, p)
 		}
