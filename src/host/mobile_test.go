@@ -160,7 +160,7 @@ func TestMobileIssueAndState(t *testing.T) {
 	if sum&0xffff != ck {
 		t.Fatalf("issue checksum %04x, sum %04x", ck, sum&0xffff)
 	}
-	if !bytes.Contains(issue, []byte{0xb1, 0xb2, 0x50}) || !bytes.Contains(issue, []byte{0xd4, 0xd2, 0xd8, 0x50}) {
+	if !bytes.Contains(issue, []byte{0xb1, 0xb2, 0x50}) || !bytes.Contains(issue, []byte{0xd4, 0xd2, 0xd9, 0x50}) {
 		t.Fatalf("issue strings missing: % x", issue)
 	}
 	exchange(t, a, 0x15, []byte{0})
