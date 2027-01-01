@@ -444,10 +444,17 @@ func mobileIssue(meta []byte) []byte {
 
 var mobileWeekday = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 
+// mobileWeekdayJST picks the weekday in Japan time (UTC+9, no DST),
+// not the PC's local timezone (Riko decision 2027-01-02). A fixed
+// offset avoids depending on a timezone database being present.
+func mobileWeekdayJST(now time.Time) string {
+	return mobileWeekday[int(now.UTC().Add(9*time.Hour).Weekday())]
+}
+
 // mobileFetchNews is the only real network access: a fixed HTTPS GET
 // of today's リコラジ text. The game cannot choose the host or path.
 func mobileFetchNews(now time.Time) ([]byte, error) {
-	url := "https://kuroiloliko.com/rikoraji/news/" + mobileWeekday[int(now.Weekday())] + ".txt"
+	url := "https://kuroiloliko.com/rikoraji/news/" + mobileWeekdayJST(now) + ".txt"
 	return mobileFetchNewsURL(url)
 }
 
