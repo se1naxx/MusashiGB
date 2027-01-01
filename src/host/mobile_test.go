@@ -163,6 +163,11 @@ func TestMobileIssueAndState(t *testing.T) {
 	if !bytes.Contains(issue, []byte{0xb1, 0xb2, 0x50}) || !bytes.Contains(issue, []byte{0xd4, 0xd2, 0xd9, 0x50}) {
 		t.Fatalf("issue strings missing: % x", issue)
 	}
+	// Lines sit on tile rows 5/7 so a dakuten (drawn one row above
+	// its base glyph) stays inside the box, not in the border.
+	if !bytes.Contains(issue, []byte{0x65, 0x00, 0xb1, 0xb2, 0x50, 0x8d, 0x00, 0xb3, 0x50}) {
+		t.Fatalf("issue line offsets = % x, want rows 5/7 (0x65/0x8d)", issue)
+	}
 	exchange(t, a, 0x15, []byte{0})
 	// logout / hang up: empty success
 	if rc, p := exchange(t, a, 0x22, nil); rc != 0xa2 || len(p) != 0 {

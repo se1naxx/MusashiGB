@@ -288,9 +288,14 @@ func mobileIssue(meta []byte) []byte {
 	screen := []byte{0x32, 0x00} // music, custom palettes
 	screen = append(screen, 2, 0, 3, 20, 10, 1, 3, 0, 12, 20, 6, 2, 4)
 	screen = append(screen, 2)
-	screen = append(screen, 0x51, 0x00)
+	// String rows 5 and 7 (tilemap offsets 0x65/0x8d), one row
+	// below the box top: a dakuten (0xE5) is drawn in the tile row
+	// above its base glyph, so a first line on row 4 puts the
+	// dakuten into the box border (リコ指摘 2027-01-01, the green
+	// blob above で in あけましておめでとう).
+	screen = append(screen, 0x65, 0x00)
 	screen = append(screen, lines[0]...)
-	screen = append(screen, 0x50, 0x79, 0x00)
+	screen = append(screen, 0x50, 0x8d, 0x00)
 	screen = append(screen, lines[1]...)
 	screen = append(screen, 0x50)
 	screen = append(screen, 2, 9, 1, 1, 0, 2, 0x12, 0x04, 0x07, 0x04, 0x02, 0x04)
