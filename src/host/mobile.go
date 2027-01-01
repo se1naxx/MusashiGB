@@ -42,15 +42,74 @@ type mobileFetch func() ([]byte, error)
 var mobileCommonBody = []byte("RIKORADI0001\xb7\xe2\xb3\xca\x7f\xb5\xd4\xbd\xd0\xe5\xc0\xd6\xe8\x50")
 
 // mobileValidNewsBody reports whether b is a converted news body
-// the game can read: RIKORADI0001 prefix, a non-empty description,
-// and a single terminating 0x50.
+// the game can read. The host does not trust the server conversion
+// alone (レコ review 2027-01-01): the description must fit the
+// 1行18文字・2行・改行込み37コード以内の basis, use only codes
+// the server conversion can emit (plus newline 0x4F and the single
+// terminating 0x50), and a dakuten 0xE5 must precede a base glyph
+// it can actually voice. Anything else serves the common text, so
+// a long or control-code body cannot overflow the 1-byte packet
+// length or break the reading screen.
 func mobileValidNewsBody(b []byte) bool {
 	if !bytes.HasPrefix(b, []byte("RIKORADI0001")) {
 		return false
 	}
 	desc := b[12:]
-	return len(desc) >= 2 && desc[len(desc)-1] == 0x50 &&
-		bytes.IndexByte(desc, 0x50) == len(desc)-1
+	// At least 2 codes (an empty or 1-code description breaks the
+	// game), at most 37 codes, then the terminator.
+	if len(desc) < 3 || len(desc) > 38 || desc[len(desc)-1] != 0x50 ||
+		bytes.IndexByte(desc, 0x50) != len(desc)-1 {
+		return false
+	}
+	codes := desc[:len(desc)-1]
+	lines, glyphs := 1, 0
+	for i := 0; i < len(codes); i++ {
+		c := codes[i]
+		switch {
+		case c == 0x4f: // newline
+			lines++
+			if lines > 2 {
+				return false
+			}
+			glyphs = 0
+		case c == 0xe5: // dakuten: one glyph with its base
+			if i+1 >= len(codes) || !mobileDakutenBase(codes[i+1]) {
+				return false
+			}
+			i++
+			glyphs++
+		case mobileNewsCode(c):
+			glyphs++
+		default:
+			return false
+		}
+		if glyphs > 18 {
+			return false
+		}
+	}
+	return true
+}
+
+// mobileNewsCode reports whether c is a single-glyph code the
+// server conversion emits: katakana 0x80-0xAB, small katakana
+// 0xAC-0xB0, hiragana 0xB1-0xDE, small hiragana and ー？
+// 0xDF-0xE4, ！。ぁぅぇ 0xE7-0xEB, digits 0xF6-0xFF, and the
+// symbols ：「」『』… space ・. Control codes, 0xE6 and the
+// unused symbol slots are not convertible text.
+func mobileNewsCode(c byte) bool {
+	switch c {
+	case 0x6d, 0x70, 0x71, 0x72, 0x73, 0x75, 0x7f, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xf2:
+		return true
+	}
+	return (c >= 0x80 && c <= 0xe4) || c >= 0xf6
+}
+
+// mobileDakutenBase reports whether c can follow a dakuten 0xE5:
+// the か・さ・た・は rows in both kana (katakana has no ヘ, so
+// ベ is not convertible; hiragana へ is 0xCD, inside 0xCA-0xCE).
+func mobileDakutenBase(c byte) bool {
+	return (c >= 0x85 && c <= 0x93) || (c >= 0x99 && c <= 0x9c) ||
+		(c >= 0xb6 && c <= 0xc4) || (c >= 0xca && c <= 0xce)
 }
 
 type mobileAdapter struct {
@@ -166,6 +225,14 @@ func (a *mobileAdapter) feed(b byte) byte {
 	return 0x4b
 }
 
+// resetSession forgets everything one dial session accumulated:
+// the half-sent HTTP request, poll count, served count and the
+// fetched body the issue is generated from.
+func (a *mobileAdapter) resetSession(connected bool) {
+	a.req, a.polls, a.served, a.newsBody = nil, 0, 0, nil
+	a.connected = connected
+}
+
 // handle answers one command packet. Only the news flow observed in
 // the harness log is served; see the fences at the top of the file.
 func (a *mobileAdapter) handle(cmd byte, payload []byte) (byte, []byte) {
@@ -187,18 +254,24 @@ func (a *mobileAdapter) handle(cmd byte, payload []byte) (byte, []byte) {
 		}
 		return 0xa8, []byte{127, 0, 0, 1}
 	case 0x23: // TCP connect: only the fake news endpoint, port 80
+		// A new TCP connection starts a new HTTP request: drop any
+		// half-sent request and poll count from the last one, so
+		// stopping midway and reconnecting cannot resume stale
+		// state (レコ review 2027-01-01). served/newsBody stay:
+		// index, metadata and issue arrive over separate TCP
+		// connections inside one dial session.
+		a.req, a.polls = nil, 0
 		if len(payload) >= 6 && payload[4] == 0 && payload[5] == 80 {
 			return 0xa3, []byte{0}
 		}
 		return 0xa3, []byte{1}
 	case 0x15: // send / receive poll
 		return a.handleData(payload)
-	case 0x12: // dial
-		a.connected = true
-		a.served = 0
+	case 0x12: // dial: a new session forgets the last one whole
+		a.resetSession(true)
 		return 0x92, []byte{0}
 	case 0x13, 0x22: // hang up / logout: empty success (harness log)
-		a.connected = false
+		a.resetSession(false)
 		return cmd + 0x80, nil
 	case 0x17: // phone state: busy (4) while connected, else 0
 		if a.connected {
@@ -375,7 +448,19 @@ var mobileWeekday = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 // of today's リコラジ text. The game cannot choose the host or path.
 func mobileFetchNews(now time.Time) ([]byte, error) {
 	url := "https://kuroiloliko.com/rikoraji/news/" + mobileWeekday[int(now.Weekday())] + ".txt"
-	client := &http.Client{Timeout: 5 * time.Second}
+	return mobileFetchNewsURL(url)
+}
+
+func mobileFetchNewsURL(url string) ([]byte, error) {
+	// Fixed URL only means fixed: a redirect to another host or
+	// path is a failed fetch (common text), never followed
+	// (レコ review 2027-01-01).
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err

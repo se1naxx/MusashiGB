@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -51,7 +53,7 @@ func TestMobileNewsFlow(t *testing.T) {
 	fetched := false
 	a := newMobileAdapter(func() ([]byte, error) {
 		fetched = true
-		return []byte("RIKORADI0001\x01\x02\x50"), nil
+		return []byte("RIKORADI0001\xb1\xb2\x50"), nil
 	}, nil)
 
 	if rc, p := exchange(t, a, 0x10, nil); rc != 0x90 || string(p) != "NINTENDO" {
@@ -219,5 +221,107 @@ func TestMobileNewsFallbackCommon(t *testing.T) {
 	// Issue generation alone (no metadata yet) also falls back.
 	if issue := mobileIssue(nil); !bytes.Contains(issue, mobileCommonBody[12:len(mobileCommonBody)-1]) {
 		t.Fatalf("mobileIssue(nil) lacks common text: % x", issue)
+	}
+}
+
+// レコ review 2027-01-01: the host validates the body itself, not
+// only the server conversion. Long bodies, unused/control codes,
+// orphan dakuten and over-wide lines all fall back to common text.
+func TestMobileValidNewsBody(t *testing.T) {
+	body := func(codes ...byte) []byte {
+		return append(append([]byte("RIKORADI0001"), codes...), 0x50)
+	}
+	valid := map[string][]byte{
+		"common":       mobileCommonBody,
+		"dakuten de":   body(0xe5, 0xc3, 0xb1),       // であ
+		"dakuten ji":   body(0xe5, 0x8b, 0xb1),       // ジあ
+		"dakuten be":   body(0xe5, 0xcd, 0xb1),       // べあ (hiragana へ)
+		"symbols":      body(0x70, 0xb1, 0x71, 0xf6), // 「あ」0
+		"full 18x2":    body(append(append(bytes.Repeat([]byte{0xb1}, 18), 0x4f), bytes.Repeat([]byte{0xb2}, 18)...)...),
+		"dakuten line": body(bytes.Repeat([]byte{0xe5, 0xc3}, 18)...),
+	}
+	for name, b := range valid {
+		if !mobileValidNewsBody(b) {
+			t.Fatalf("%s: % x rejected, want valid", name, b)
+		}
+	}
+	invalid := map[string][]byte{
+		"38 codes":      body(bytes.Repeat([]byte{0xb1}, 38)...),
+		"long packet":   body(bytes.Repeat([]byte{0xb1}, 300)...),
+		"control 00":    body(0x00, 0xb1),
+		"control 15":    body(0x15, 0xb1),
+		"unused 52":     body(0x52, 0xb1),
+		"unused 3f":     body(0x3f, 0xb1),
+		"unused e6":     body(0xe6, 0xb1),
+		"unused f3":     body(0xf3, 0xb1),
+		"orphan e5":     body(0xb1, 0xe5),
+		"e5 before a":   body(0xe5, 0xb1, 0xb2),
+		"e5 before nl":  body(0xe5, 0x4f, 0xb1),
+		"19 glyphs":     body(bytes.Repeat([]byte{0xb1}, 19)...),
+		"19 dakuten":    body(bytes.Repeat([]byte{0xe5, 0xc3}, 19)...),
+		"three lines":   body(0xb1, 0x4f, 0xb2, 0x4f, 0xb3),
+		"one code":      body(0xb1),
+		"inner 50":      body(0xb1, 0x50, 0xb2),
+		"no terminator": []byte("RIKORADI0001\xb1\xb2"),
+	}
+	for name, b := range invalid {
+		if mobileValidNewsBody(b) {
+			t.Fatalf("%s: % x accepted, want invalid", name, b)
+		}
+	}
+}
+
+// レコ review 2027-01-01: stopping midway and reconnecting must not
+// resume stale state. Dial/hang-up/logout forget the session; a
+// new TCP connection forgets only the half-sent HTTP request.
+func TestMobileSessionReset(t *testing.T) {
+	a := newMobileAdapter(nil, nil)
+	dirty := func() {
+		a.req, a.polls, a.served = []byte("GET /partial"), 1, 2
+		a.newsBody = []byte("RIKORADI0001\xb1\xb2\x50")
+	}
+	dirty()
+	exchange(t, a, 0x12, nil) // dial
+	if !a.connected || a.req != nil || a.polls != 0 || a.served != 0 || a.newsBody != nil {
+		t.Fatalf("after dial: connected=%v req=%q polls=%d served=%d newsBody=%q",
+			a.connected, a.req, a.polls, a.served, a.newsBody)
+	}
+	dirty()
+	exchange(t, a, 0x23, []byte{127, 0, 0, 1, 0, 80}) // TCP connect
+	if a.req != nil || a.polls != 0 {
+		t.Fatalf("after TCP connect: req=%q polls=%d, want cleared", a.req, a.polls)
+	}
+	if a.served != 2 || a.newsBody == nil {
+		t.Fatalf("after TCP connect: served=%d newsBody=%q, want kept for the issue", a.served, a.newsBody)
+	}
+	for _, cmd := range []byte{0x22, 0x13} { // logout, hang up
+		dirty()
+		a.connected = true
+		exchange(t, a, cmd, nil)
+		if a.connected || a.req != nil || a.polls != 0 || a.served != 0 || a.newsBody != nil {
+			t.Fatalf("after 0x%02x: connected=%v req=%q polls=%d served=%d newsBody=%q",
+				cmd, a.connected, a.req, a.polls, a.served, a.newsBody)
+		}
+	}
+}
+
+// レコ review 2027-01-01: the fixed news URL is never redirected
+// elsewhere; a redirect is a failed fetch.
+func TestMobileFetchNoRedirect(t *testing.T) {
+	targetHit := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/target" {
+			targetHit = true
+			w.Write([]byte("RIKORADI0001\xb1\xb2\x50"))
+			return
+		}
+		http.Redirect(w, r, "/target", http.StatusFound)
+	}))
+	defer srv.Close()
+	if _, err := mobileFetchNewsURL(srv.URL + "/fri.txt"); err == nil {
+		t.Fatal("redirect fetch succeeded, want error")
+	}
+	if targetHit {
+		t.Fatal("redirect target was fetched")
 	}
 }
