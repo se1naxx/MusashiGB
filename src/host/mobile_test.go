@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // exchange plays one command packet through the adapter the way the
@@ -323,5 +324,28 @@ func TestMobileFetchNoRedirect(t *testing.T) {
 	}
 	if targetHit {
 		t.Fatal("redirect target was fetched")
+	}
+}
+
+// The weekday is Japan time (UTC+9), whatever the PC timezone is
+// (Riko decision 2027-01-02). 2027-01-01 is a Friday in Japan.
+func TestMobileWeekdayJST(t *testing.T) {
+	cases := []struct {
+		now  time.Time
+		want string
+	}{
+		{time.Date(2027, 1, 1, 14, 59, 0, 0, time.UTC), "fri"}, // JST Fri 23:59
+		{time.Date(2027, 1, 1, 15, 0, 0, 0, time.UTC), "sat"},  // JST Sat 00:00
+		// A PC west of Japan still gets the Japan weekday:
+		// UTC-5 Fri 20:00 is already Sat in Japan.
+		{time.Date(2027, 1, 1, 20, 0, 0, 0, time.FixedZone("UTC-5", -5*3600)), "sat"},
+		// A PC east of Japan does not run ahead:
+		// UTC+14 Sat 02:00 is still Fri in Japan.
+		{time.Date(2027, 1, 2, 2, 0, 0, 0, time.FixedZone("UTC+14", 14*3600)), "fri"},
+	}
+	for _, c := range cases {
+		if got := mobileWeekdayJST(c.now); got != c.want {
+			t.Fatalf("mobileWeekdayJST(%v) = %q, want %q", c.now, got, c.want)
+		}
 	}
 }
